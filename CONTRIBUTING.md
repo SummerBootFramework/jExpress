@@ -1,3 +1,18 @@
+**English** | [简体中文](CONTRIBUTING_zh-CN.md)
+
+## Overview of Directory Structure
+
+```text
+jexpress-build/                   <-- Root build aggregator POM (packaging: pom)
+├── jexpress-dependencies/        <-- Module 1: Bill of Materials (BOM) for dependency management (packaging: pom)
+├── jexpress-starter-parent/      <-- Module 2: Parent POM for downstream applications (packaging: pom)
+├── jexpress-core/                <-- Module 3: Pure core implementation with clean dependencies (packaging: jar)
+├── jexpress-starter/             <-- Module 4: 3.0 standard OOTB starter (core + enforced security overrides)
+└── jexpress/                     <-- Module 5: [Backward-Compatible Facade] Delegates directly to jexpress-starter
+```
+
+---
+
 ## Dependency Management & Governance (3.0.0+)
 
 To uphold **"Enforcement-as-Code"** and prevent transitive CVEs or version downgrades across downstream projects, all dependency additions and module expansions must follow these rules:

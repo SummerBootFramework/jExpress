@@ -1,3 +1,5 @@
+**English** | [简体中文](README_zh-CN.md)
+
 - **[Maven Central Repository][1]**
 - **[Apache Central Repository][2]**
 - **[mvnrepository.com][3]**
@@ -12,17 +14,6 @@
 
 An enterprise-ready, mission-critical microservice foundation built on the architectural philosophy of **"Enforcement-as-Code"** and **"Out-of-the-Box (OOTB) Readiness"**. This
 platform is designed to decouple corporate technology compliance from external talent volatility, locking in strict security bounds and high-throughput baselines by default.
-
-- Overview of Directory Structure
-
-```text
-jexpress-build/                   <-- Root build aggregator POM (packaging: pom)
-├── jexpress-dependencies/        <-- Module 1: Bill of Materials (BOM) for dependency management (packaging: pom)
-├── jexpress-starter-parent/      <-- Module 2: Parent POM for downstream applications (packaging: pom)
-├── jexpress-core/                <-- Module 3: Pure core implementation with clean dependencies (packaging: jar)
-├── jexpress-starter/             <-- Module 4: 3.0 standard OOTB starter (core + enforced security overrides)
-└── jexpress/                     <-- Module 5: [Backward-Compatible Facade] Delegates directly to jexpress-starter
-```
 
 ---
 

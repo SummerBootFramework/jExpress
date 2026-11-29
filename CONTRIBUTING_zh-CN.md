@@ -1,3 +1,18 @@
+[English](CONTRIBUTING.md) | **简体中文**
+
+## 目录结构总览
+
+```text
+jexpress-build/                   <-- 根构建父工程 (packaging: pom)
+├── jexpress-dependencies/        <-- 模块1：BOM 版本清单 (packaging: pom)
+├── jexpress-starter-parent/      <-- 模块2：对外业务父 POM (packaging: pom)
+├── jexpress-core/                <-- 模块3：纯净核心代码 (packaging: jar)
+├── jexpress-starter/             <-- 模块4：3.0 标准启动器 (core + 安全补丁覆盖)
+└── jexpress/                     <-- 模块5：【向后兼容门面】直接依赖 jexpress-starter
+```
+
+---
+
 ## 依赖管理与治理规范（3.0.0+）
 
 为贯彻 **“Enforcement-as-Code（代码即强制规范）”** 理念，防止下游业务应用引入传递依赖漏洞（CVE）或发生版本降级，所有新增依赖与模块扩展必须遵循以下多模块管理规范：
