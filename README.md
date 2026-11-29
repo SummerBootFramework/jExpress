@@ -1,10 +1,12 @@
+**English** | [简体中文](README_zh-CN.md)
+
 - **[Maven Central Repository][1]**
 - **[Apache Central Repository][2]**
 - **[mvnrepository.com][3]**
 
-[1]: https://central.sonatype.com/artifact/org.summerboot/jexpress/2.8.2
-[2]: https://repo.maven.apache.org/maven2/org/summerboot/jexpress/2.8.2
-[3]: https://mvnrepository.com/artifact/org.summerboot/jexpress/2.8.2
+[1]: https://central.sonatype.com/artifact/org.summerboot/jexpress/3.0.0
+[2]: https://repo.maven.apache.org/maven2/org/summerboot/jexpress/3.0.0
+[3]: https://mvnrepository.com/artifact/org.summerboot/jexpress/3.0.0
 
 [View Changelog (CHANGES)](CHANGES.md)
 

@@ -1,6 +1,73 @@
 ## 📅 CHANGES
 
-## Version 2.8.2 (2026-12-28)
+## Version 3.0.0 (2026-11-28)
+
+### 💥 Architecture & Dependency Governance
+
+- 💡 **Overview of Directory Structure**
+
+  ```text
+  jexpress-build/                   <-- Root build aggregator POM (packaging: pom)
+  ├── jexpress-dependencies/        <-- Module 1: Bill of Materials (BOM) for dependency management (packaging: pom)
+  ├── jexpress-starter-parent/      <-- Module 2: Parent POM for downstream applications (packaging: pom)
+  ├── jexpress-core/                <-- Module 3: Pure core implementation with clean dependencies (packaging: jar)
+  ├── jexpress-starter/             <-- Module 4: 3.0 standard OOTB starter (core + enforced security overrides)
+  └── jexpress/                     <-- Module 5: [Backward-Compatible Facade] Delegates directly to jexpress-starter
+  ```
+
+- 🔧 **Migration Guide**
+    - **Option 1 (Recommended)**: Inherit directly from `jexpress-starter-parent` for out-of-the-box compiler baselines and dependency management:
+
+      ```xml
+      <parent>
+          <groupId>org.summerboot</groupId>
+          <artifactId>jexpress-starter-parent</artifactId>
+          <version>3.0.0</version>
+          <relativePath/>
+      </parent>
+  
+      <dependencies>
+          <dependency>
+              <groupId>org.summerboot</groupId>
+              <artifactId>jexpress-starter</artifactId>
+          </dependency>
+      </dependencies>
+      ```
+
+    - **Option 2 (Custom Corporate Parent POM)**: If your business application must inherit from a unified internal parent project and cannot modify `<parent>`, import the `jexpress-dependencies` BOM:
+
+      ```xml
+      <dependencyManagement>
+          <dependencies>
+              <dependency>
+                  <groupId>org.summerboot</groupId>
+                  <artifactId>jexpress-dependencies</artifactId>
+                  <version>3.0.0</version>
+                  <type>pom</type>
+                  <scope>import</scope>
+              </dependency>
+          </dependencies>
+      </dependencyManagement>
+  
+      <dependencies>
+          <dependency>
+              <groupId>org.summerboot</groupId>
+              <artifactId>jexpress-starter</artifactId>
+          </dependency>
+      </dependencies>
+      ```
+
+    - **Option 3 (Seamless `2.x` Backward Compatibility)**: Existing applications can upgrade to `3.0.0` without changing coordinates:
+
+      ```xml
+      <dependency>
+          <groupId>org.summerboot</groupId>
+          <artifactId>jexpress</artifactId>
+          <version>3.0.0</version>
+      </dependency>
+      ```
+
+## Version 2.8.2 (2026-11-28)
 
 - 🔒 Fixed vulnerabilities from dependencies:
     - [CVE-2022-34169](https://mvnrepository.com/vulnerabilities/CVE-2022-34169)
