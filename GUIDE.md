@@ -7,8 +7,6 @@ other powerful reusable non-functional features. Since 2011, it has been adopted
 
 Its sub-project, **jExpress** (a.k.a. Summer Boot Framework Core), focuses on solving the following non-functional and operational maintainability requirements.
 
-![Summer Boot Overview](SummerBootOverview.png)
-
 **Open Source History:** jExpress was initially open-sourced on MS MySpace in Sep 2006. Due to the shutdown of MySpace, this framework was migrated to a server sponsored by one of the law firms in
 October 2011, then to GitLab in Dec 2016, and eventually to GitHub in Sep 2021.
 
