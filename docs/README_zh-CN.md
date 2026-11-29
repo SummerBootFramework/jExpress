@@ -1,10 +1,12 @@
+[English](../README.md) | **简体中文**
+
 - **[Maven Central Repository][1]**
 - **[Apache Central Repository][2]**
 - **[mvnrepository.com][3]**
 
-[1]: https://central.sonatype.com/artifact/org.summerboot/jexpress/2.8.2
-[2]: https://repo.maven.apache.org/maven2/org/summerboot/jexpress/2.8.2
-[3]: https://mvnrepository.com/artifact/org.summerboot/jexpress/2.8.2
+[1]: https://central.sonatype.com/artifact/org.summerboot/jexpress/3.0.0
+[2]: https://repo.maven.apache.org/maven2/org/summerboot/jexpress/3.0.0
+[3]: https://mvnrepository.com/artifact/org.summerboot/jexpress/3.0.0
 
 [View Changelog (CHANGES)](CHANGES.md)
 
@@ -12,6 +14,7 @@
 
 jExpress Framework 是一个面向企业关键业务的微服务基础平台，秉持 **“规范即代码（Enforcement-as-Code）”** 和 **“开箱即用（Out-of-the-Box，OOTB）”**
 的架构理念。该平台旨在降低企业技术合规对外部人员流动的依赖，并通过默认机制确立严格的安全边界和高吞吐能力基线。
+
 
 ---
 

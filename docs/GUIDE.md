@@ -7,8 +7,6 @@ other powerful reusable non-functional features. Since 2011, it has been adopted
 
 Its sub-project, **jExpress** (a.k.a. Summer Boot Framework Core), focuses on solving the following non-functional and operational maintainability requirements.
 
-![Summer Boot Overview](SummerBootOverview.png)
-
 **Open Source History:** jExpress was initially open-sourced on MS MySpace in Sep 2006. Due to the shutdown of MySpace, this framework was migrated to a server sponsored by one of the law firms in
 October 2011, then to GitLab in Dec 2016, and eventually to GitHub in Sep 2021.
 
@@ -17,35 +15,58 @@ October 2011, then to GitLab in Dec 2016, and eventually to GitHub in Sep 2021.
 
 ---
 
-## Maven Dependency
+### maven
 
-```xml
+    - **Option 1 (Recommended)**: Inherit directly from `jexpress-starter-parent` for out-of-the-box compiler baselines and dependency management:
 
-<dependency>
-    <groupId>org.summerboot</groupId>
-    <artifactId>jexpress</artifactId>
-    <version>2.8.2</version>
-</dependency>
-```
+      ```xml
+      <parent>
+          <groupId>org.summerboot</groupId>
+          <artifactId>jexpress-starter-parent</artifactId>
+          <version>3.0.0</version>
+          <relativePath/>
+      </parent>
+  
+      <dependencies>
+          <dependency>
+              <groupId>org.summerboot</groupId>
+              <artifactId>jexpress-starter</artifactId>
+          </dependency>
+      </dependencies>
+      ```
 
-SNAPSHOT repository:
+    - **Option 2 (Custom Corporate Parent POM)**: If your business application must inherit from a unified internal parent project and cannot modify `<parent>`, import the `jexpress-dependencies` BOM:
 
-```xml
+      ```xml
+      <dependencyManagement>
+          <dependencies>
+              <dependency>
+                  <groupId>org.summerboot</groupId>
+                  <artifactId>jexpress-dependencies</artifactId>
+                  <version>3.0.0</version>
+                  <type>pom</type>
+                  <scope>import</scope>
+              </dependency>
+          </dependencies>
+      </dependencyManagement>
+  
+      <dependencies>
+          <dependency>
+              <groupId>org.summerboot</groupId>
+              <artifactId>jexpress-starter</artifactId>
+          </dependency>
+      </dependencies>
+      ```
 
-<repositories>
-    <repository>
-        <id>maven.snapshots</id>
-        <name>Maven Snapshot Repository</name>
-        <url>https://s01.oss.sonatype.org/content/repositories/snapshots/</url>
-        <releases>
-            <enabled>false</enabled>
-        </releases>
-        <snapshots>
-            <enabled>true</enabled>
-        </snapshots>
-    </repository>
-</repositories>
-```
+    - **Option 3 (Seamless `2.x` Backward Compatibility)**: Existing applications can upgrade to `3.0.0` without changing coordinates:
+
+      ```xml
+      <dependency>
+          <groupId>org.summerboot</groupId>
+          <artifactId>jexpress</artifactId>
+          <version>3.0.0</version>
+      </dependency>
+      ```
 
 ---
 
