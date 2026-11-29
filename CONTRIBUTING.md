@@ -1,17 +1,7 @@
 **English** | [简体中文](CONTRIBUTING_zh-CN.md)
 
-## Overview of Directory Structure
-
-```text
-jexpress-build/                   <-- Root build aggregator POM (packaging: pom)
-├── jexpress-dependencies/        <-- Module 1: Bill of Materials (BOM) for dependency management (packaging: pom)
-├── jexpress-starter-parent/      <-- Module 2: Parent POM for downstream applications (packaging: pom)
-├── jexpress-core/                <-- Module 3: Pure core implementation with clean dependencies (packaging: jar)
-├── jexpress-starter/             <-- Module 4: 3.0 standard OOTB starter (core + enforced security overrides)
-└── jexpress/                     <-- Module 5: [Backward-Compatible Facade] Delegates directly to jexpress-starter
-```
-
----
+> 💡 **Architectural Context:** To understand the design rationale and trade-offs behind the 3.0.0 6-POM multi-module topology, please review [ADR-0001](docs/adr/0001-multi-module-maven-topology.md) or
+> browse the full [Architecture Decision Records (ADR) Index](docs/adr/README.md).
 
 ## Dependency Management & Governance (3.0.0+)
 

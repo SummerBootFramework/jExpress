@@ -1,17 +1,7 @@
 [English](CONTRIBUTING.md) | **简体中文**
 
-## 目录结构总览
-
-```text
-jexpress-build/                   <-- 根构建父工程 (packaging: pom)
-├── jexpress-dependencies/        <-- 模块1：BOM 版本清单 (packaging: pom)
-├── jexpress-starter-parent/      <-- 模块2：对外业务父 POM (packaging: pom)
-├── jexpress-core/                <-- 模块3：纯净核心代码 (packaging: jar)
-├── jexpress-starter/             <-- 模块4：3.0 标准启动器 (core + 安全补丁覆盖)
-└── jexpress/                     <-- 模块5：【向后兼容门面】直接依赖 jexpress-starter
-```
-
----
+> 💡 **架构设计背景：** 如需了解 3.0.0 六模块拓扑架构的设计初衷、构建顺序与优缺点权衡，请参阅 [ADR-0001：3.0.0 多模块拓扑架构](docs/adr/0001-multi-module-maven-topology_zh-CN.md)
+> 或浏览完整的 [架构决策记录（ADR）索引](docs/adr/README_zh-CN.md)。
 
 ## 依赖管理与治理规范（3.0.0+）
 
