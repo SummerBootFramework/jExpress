@@ -1,6 +1,6 @@
 ## 📅 CHANGES
 
-## Version 2.8.2 (2026-12-24)
+## Version 2.8.2 (2026-12-28)
 
 - 🔒 Fixed vulnerabilities from dependencies:
     - [CVE-2022-34169](https://mvnrepository.com/vulnerabilities/CVE-2022-34169)
