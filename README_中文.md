@@ -2,9 +2,9 @@
 - **[Apache Central Repository][2]**
 - **[mvnrepository.com][3]**
 
-[1]: https://central.sonatype.com/artifact/org.summerboot/jexpress/2.8.2
-[2]: https://repo.maven.apache.org/maven2/org/summerboot/jexpress/2.8.2
-[3]: https://mvnrepository.com/artifact/org.summerboot/jexpress/2.8.2
+[1]: https://central.sonatype.com/artifact/org.summerboot/jexpress/3.0.0
+[2]: https://repo.maven.apache.org/maven2/org/summerboot/jexpress/3.0.0
+[3]: https://mvnrepository.com/artifact/org.summerboot/jexpress/3.0.0
 
 [View Changelog (CHANGES)](CHANGES.md)
 
@@ -12,6 +12,17 @@
 
 jExpress Framework 是一个面向企业关键业务的微服务基础平台，秉持 **“规范即代码（Enforcement-as-Code）”** 和 **“开箱即用（Out-of-the-Box，OOTB）”**
 的架构理念。该平台旨在降低企业技术合规对外部人员流动的依赖，并通过默认机制确立严格的安全边界和高吞吐能力基线。
+
+- 目录结构总览
+
+```text
+jexpress-build/                   <-- 根构建父工程 (packaging: pom)
+├── jexpress-dependencies/        <-- 模块1：BOM 版本清单 (packaging: pom)
+├── jexpress-starter-parent/      <-- 模块2：对外业务父 POM (packaging: pom)
+├── jexpress-core/                <-- 模块3：纯净核心代码 (packaging: jar)
+├── jexpress-starter/             <-- 模块4：3.0 标准启动器 (core + 安全补丁覆盖)
+└── jexpress/                     <-- 模块5：【向后兼容门面】直接依赖 jexpress-starter
+```
 
 ---
 
