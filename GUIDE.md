@@ -20,12 +20,41 @@ October 2011, then to GitLab in Dec 2016, and eventually to GitHub in Sep 2021.
 ## Maven Dependency
 
 ```xml
+<parent>
+    <groupId>org.summerboot</groupId>
+    <artifactId>jexpress-starter-parent</artifactId>
+    <version>3.0.0</version>
+</parent>
 
+<dependencies>
 <dependency>
     <groupId>org.summerboot</groupId>
-    <artifactId>jexpress</artifactId>
-    <version>2.8.2</version>
+    <artifactId>jexpress-starter</artifactId>
 </dependency>
+</dependencies>
+```
+
+or if your business app is required to inherit from a unified internal parent project (and you cannot modify the `<parent>` element):
+
+```xml
+<dependencyManagement>
+    <dependencies>
+        <dependency>
+            <groupId>org.summerboot</groupId>
+            <artifactId>jexpress-dependencies</artifactId>
+            <version>${jexpress.version}</version>
+            <type>pom</type>
+            <scope>import</scope>
+        </dependency>
+    </dependencies>
+</dependencyManagement>
+
+<dependencies>
+<dependency>
+    <groupId>org.summerboot</groupId>
+    <artifactId>jexpress-starter</artifactId>
+</dependency>
+</dependencies>
 ```
 
 SNAPSHOT repository:

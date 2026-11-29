@@ -2,9 +2,9 @@
 - **[Apache Central Repository][2]**
 - **[mvnrepository.com][3]**
 
-[1]: https://central.sonatype.com/artifact/org.summerboot/jexpress/2.8.2
-[2]: https://repo.maven.apache.org/maven2/org/summerboot/jexpress/2.8.2
-[3]: https://mvnrepository.com/artifact/org.summerboot/jexpress/2.8.2
+[1]: https://central.sonatype.com/artifact/org.summerboot/jexpress/3.0.0
+[2]: https://repo.maven.apache.org/maven2/org/summerboot/jexpress/3.0.0
+[3]: https://mvnrepository.com/artifact/org.summerboot/jexpress/3.0.0
 
 [View Changelog (CHANGES)](CHANGES.md)
 
@@ -12,6 +12,17 @@
 
 An enterprise-ready, mission-critical microservice foundation built on the architectural philosophy of **"Enforcement-as-Code"** and **"Out-of-the-Box (OOTB) Readiness"**. This
 platform is designed to decouple corporate technology compliance from external talent volatility, locking in strict security bounds and high-throughput baselines by default.
+
+- Overview of Directory Structure
+
+```text
+jexpress-build/                   <-- Root build aggregator POM (packaging: pom)
+├── jexpress-dependencies/        <-- Module 1: Bill of Materials (BOM) for dependency management (packaging: pom)
+├── jexpress-starter-parent/      <-- Module 2: Parent POM for downstream applications (packaging: pom)
+├── jexpress-core/                <-- Module 3: Pure core implementation with clean dependencies (packaging: jar)
+├── jexpress-starter/             <-- Module 4: 3.0 standard OOTB starter (core + enforced security overrides)
+└── jexpress/                     <-- Module 5: [Backward-Compatible Facade] Delegates directly to jexpress-starter
+```
 
 ---
 
