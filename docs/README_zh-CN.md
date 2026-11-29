@@ -1,4 +1,4 @@
-[English](README.md) | **简体中文**
+[English](../README.md) | **简体中文**
 
 - **[Maven Central Repository][1]**
 - **[Apache Central Repository][2]**

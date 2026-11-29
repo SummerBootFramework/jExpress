@@ -1,4 +1,4 @@
-**English** | [简体中文](CONTRIBUTING_zh-CN.md)
+**English** | [简体中文](docs/CONTRIBUTING_zh-CN.md)
 
 > 💡 **Architectural Context:** To understand the design rationale and trade-offs behind the 3.0.0 6-POM multi-module topology, please review [ADR-0001](docs/adr/0001-multi-module-maven-topology.md) or
 > browse the full [Architecture Decision Records (ADR) Index](docs/adr/README.md).

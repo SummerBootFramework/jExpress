@@ -1,4 +1,4 @@
-**English** | [简体中文](README_zh-CN.md)
+**English** | [简体中文](docs/README_zh-CN.md)
 
 - **[Maven Central Repository][1]**
 - **[Apache Central Repository][2]**
@@ -8,7 +8,7 @@
 [2]: https://repo.maven.apache.org/maven2/org/summerboot/jexpress/3.0.0
 [3]: https://mvnrepository.com/artifact/org.summerboot/jexpress/3.0.0
 
-[View Changelog (CHANGES)](CHANGES.md)
+[View Changelog (CHANGES)](docs/CHANGES.md)
 
 # Strategic Evaluation: Standardizing Microservice Development & Maximizing ROI via jExpress Framework
 
