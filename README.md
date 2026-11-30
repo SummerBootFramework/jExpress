@@ -1,12 +1,14 @@
+**English** | [简体中文](docs/README_zh-CN.md)
+
 - **[Maven Central Repository][1]**
 - **[Apache Central Repository][2]**
 - **[mvnrepository.com][3]**
 
-[1]: https://central.sonatype.com/artifact/org.summerboot/jexpress/2.8.2
-[2]: https://repo.maven.apache.org/maven2/org/summerboot/jexpress/2.8.2
-[3]: https://mvnrepository.com/artifact/org.summerboot/jexpress/2.8.2
+[1]: https://central.sonatype.com/artifact/org.summerboot/jexpress/3.0.0
+[2]: https://repo.maven.apache.org/maven2/org/summerboot/jexpress/3.0.0
+[3]: https://mvnrepository.com/artifact/org.summerboot/jexpress/3.0.0
 
-[View Changelog (CHANGES)](CHANGES.md)
+[View Changelog (CHANGES)](docs/CHANGES.md)
 
 # Strategic Evaluation: Standardizing Microservice Development & Maximizing ROI via jExpress Framework
 
@@ -22,7 +24,7 @@ Under high-turnover engineering cycles, traditional human-centric oversight fail
 exposures.
 
 The **jExpress Framework** eliminates these systemic vulnerabilities. By hardcoding corporate security definitions, asynchronous observability pipelines, self-healing routing
-rules, and high-concurrency optimization routines directly into the low-level runtime engine, we substitute the volatility of human variance with the certainty of standard
+rules, and high-concurrency optimization routines directly into the low-level runtime engine, we substitute human inconsistency with the certainty of standard
 engineering infrastructure. This establishes an environment where external talent requires zero specialized optimization training while the enterprise guarantees a high-grade
 delivery baseline and ironclad regulatory alignment.
 
@@ -86,7 +88,7 @@ default._
 - **Staging & Testing Sandboxing (Access Filters):** Integrated IP and Caller-Token blacklist/whitelist infrastructure blocks unauthorized network traffic, malicious scanning
   engines, or scrapers from executing staging or integration environments during early-stage cross-team testing cycles.
 - **Secure Admin Governance Portal:** The platform exposes an authenticated Administrative Dashboard. This secure boundary permits authorized auditors and operations personnel to
-  inspect runtime infrastructure statuses and extract protected metadataâ€”such as software internal version strings required for formal **ISO Compliance Audits**â€”without
+  inspect runtime infrastructure statuses and extract protected metadata-such as software internal version strings required for formal **ISO Compliance Audits**-without
   exposing source blocks or raw configurations to external contractors.
 
 ### Pillar 3: Intelligent Operations & Self-Healing Resilience (High Availability)
@@ -158,4 +160,5 @@ While Spring Boot is an excellent general-purpose technology, replacing our infr
 - **Maximizing Organizational Scalability:** During peak business seasons, we can instantly scale up contract development teams. Because jExpress is fully "plug-and-play," new
   developers become productive immediately without burdening our core staff or leaving behind an unmaintainable legacy footprint.
 
-### Bottom Line: By leveraging the certainty of the jExpress Framework, we do not just regulate the codebase quality of external vendors—we lock in a performance floor of 100K+ TPS, achieving the ultimate technology management goal: Low-barrier development paired with high-standard delivery.
+### Bottom Line
+- By leveraging the certainty of the jExpress Framework, we do not just regulate the codebase quality of external vendors—we lock in a performance floor of 100K+ TPS, achieving the ultimate technology management goal: Low-barrier development paired with high-standard delivery.
