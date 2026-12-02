@@ -1,4 +1,3 @@
-
 [English](0001-multi-module-maven-topology.md) | **简体中文**
 
 # ADR-0001: 面向 Spring Boot 开发者零阻力迁移的六模块 Maven 架构

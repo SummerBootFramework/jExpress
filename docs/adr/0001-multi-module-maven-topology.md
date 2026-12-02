@@ -1,4 +1,3 @@
-
 **English** | [简体中文](0001-multi-module-maven-topology_zh-CN.md)
 
 # ADR-0001: Multi-Module Maven Topology for Zero-Friction Adoption by Spring Boot Developers
