@@ -179,7 +179,7 @@ public class BackOffice extends BootConfig {
     private boolean errorCodeAsInt = false;
 
     /**
-     * Which constructor Jackson uses when a class has BOTH a default constructor and a public multi-arg constructor
+     *  REF283-1: Which constructor Jackson uses when a class has BOTH a default constructor and a public multi-arg constructor
      * (javac {@code -parameters} enabled or maven-compiler-plugin {@code  <arg>-parameters</arg>} enabled).
      * <ul>
      * <li>{@code true}: Jackson 2 behavior, the default constructor + setters is used (field initializers are kept).</li>

@@ -2,7 +2,7 @@
 
 ## Version 2.8.3 (2026-11-28)
 
-- ### 🐛 Jackson 3 deserialization: restore Jackson 2 constructor selection (default constructor + setters)
+- ### 🐛 REF283-1: Jackson 3 deserialization: restore Jackson 2 constructor selection (default constructor + setters)
 
   - ✨ **New config `jackson.deserialization.preferDefaultConstructor`** (BackOffice, `etc/boot.conf`, default `true`): when a class has both a default constructor and a public
   multi-arg constructor and `javac -parameters` is enabled, Jackson 3 picks the multi-arg constructor by parameter names (missing JSON properties become `null`/`0`, field
@@ -12,7 +12,7 @@
     - Not affected: records, classes without a default constructor, and constructors annotated with `@JsonCreator`
     - Applied via `ConstructorDetector.withAllowImplicitWithDefaultConstructor(...)` in `BeanUtil` JSON/XML mappers
 
-- ### ♻️  Architecture & Dependency Governance
+- ### ♻️ ADR-0001: Architecture & Dependency Governance
   - 💡 Overview of Directory Structure**
 
   ```text
