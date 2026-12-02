@@ -1,3 +1,4 @@
+
 ## 📅 CHANGES
 
 ## Version 2.8.3 (2026-11-28)
@@ -20,10 +21,26 @@
   ├── jexpress-dependencies/        <-- Module 1: Bill of Materials (BOM) for dependency management (packaging: pom)
   ├── jexpress-starter-parent/      <-- Module 2: Parent POM for downstream applications (packaging: pom)
   ├── jexpress-core/                <-- Module 3: Pure core implementation with clean dependencies (packaging: jar)
-  ├── jexpress-starter/             <-- Module 4: 3.0 standard OOTB starter (core + enforced security overrides)
-  └── jexpress/                     <-- Module 5: [Backward-Compatible Facade] Delegates directly to jexpress-starter
+  ├── jexpress-pdf/                 <-- Module 4: Optional PDF & FreeMarker support (iText, openhtmltopdf, PDFBox, Batik overrides)
+  ├── jexpress-starter/             <-- Module 5: 3.0 standard OOTB starter (core + enforced security overrides, no PDF)
+  └── jexpress/                     <-- Module 6: [Backward-Compatible Facade] jexpress-starter + jexpress-pdf
   ```
 
+  - 📦 **PDF & FreeMarker moved to the new optional module `jexpress-pdf`**
+    - Moved from `jexpress-core`: `org.summerboot.jexpress.integration.pdf.*`, `org.summerboot.jexpress.integration.template.freemarker.FreeMarker` and
+    `org.summerboot.jexpress.util.format.PageCssUtil`. Package names are unchanged, so no `import` changes are needed.
+    - Moved dependencies: freemarker, jsoup, iText (`provided`), html2pdf (`provided`), openhtmltopdf, PDFBox, xmpbox and the Batik/xmlgraphics overrides.
+    - `jexpress-core` and `jexpress-starter` no longer bring any PDF/FreeMarker dependencies, so no `<exclusions>` are needed. Applications that use them add:
+
+    ```xml
+    <dependency>
+        <groupId>org.summerboot</groupId>
+        <artifactId>jexpress-pdf</artifactId>
+    </dependency>
+    ```
+
+    - The legacy `jexpress` artifact keeps them out of the box (depends on `jexpress-starter` + `jexpress-pdf`). To drop PDF, switch to `jexpress-starter`.
+---
   - 🔧 Migration Guide**
     - Option 1 (Recommended)**: Inherit directly from `jexpress-starter-parent` for out-of-the-box compiler baselines and dependency management:
 
@@ -99,7 +116,7 @@
         </dependency>
     </dependencies>
     ```
-
+---
 
 ## Version 2.8.2 (2026-11-28)
 
