@@ -37,6 +37,7 @@
         <module>jexpress-dependencies</module>
         <module>jexpress-starter-parent</module>
         <module>jexpress-core</module>
+        <module>jexpress-pdf</module>
         <module>jexpress-starter</module>
         <module>jexpress</module>
     </modules>
