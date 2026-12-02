@@ -356,7 +356,6 @@
         <dependency>
             <groupId>com.veracode.annotation</groupId>
             <artifactId>VeracodeAnnotations</artifactId>
-            <scope>provided</scope>
         </dependency>
 
         <!-- Testing -->
