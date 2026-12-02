@@ -21,7 +21,7 @@ and Java 21+ runtime standards, several limitations emerged:
 
 ## Decision
 
-Starting with version **2.8.3**, jExpress transitions to a **7-POM multi-module topology** designed for zero-friction adoption by Spring Boot developers, while preserving a 100% backward-compatible upgrade path for `2.x` users:
+Starting with version **2.8.3**, jExpress transitions to a **7-POM multi-module topology** designed for zero-friction adoption by Spring Boot developers, while preserving a 100% backward-compatible upgrade path for `2.8.2 and earlier` users:
 
 
 ### 1. Inheritance & Maven Reactor Build Order
@@ -33,7 +33,7 @@ Starting with version **2.8.3**, jExpress transitions to a **7-POM multi-module 
 ├── [4/7] jexpress-core/                <-- Module 3: Core Microkernel (packaging: jar): Inherits build; compiles core Java sources with clean direct dependencies
 ├── [5/7] jexpress-pdf/                 <-- Module 4: Optional PDF & FreeMarker (packaging: jar): Inherits build; depends on jexpress-core; owns iText/openhtmltopdf/PDFBox/Batik dependencies
 ├── [6/7] jexpress-starter/             <-- Module 5: 3.0 Standard Starter (packaging: jar): Inherits build; bundles jexpress-core (no PDF) with enforced security overrides
-└── [7/7] jexpress/                     <-- Module 6: Backward-Compatible Facade (packaging: jar): Inherits build; jexpress-starter + jexpress-pdf for zero-change 2.x upgrades
+└── [7/7] jexpress/                     <-- Module 6: Backward-Compatible Facade (packaging: jar): Inherits build; jexpress-starter + jexpress-pdf for zero-change 2.8.2 and earlier upgrades
 ```
 
 ### 2. Downstream Application Resolution Chain
@@ -57,4 +57,4 @@ Business App (jExpressApp)
 |:-------------------------------------------------------------------------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------------------------------------|
 | **Zero-Conflict Arbitration:** Combines centralized BOM locks with short-path overrides to neutralize transitive CVEs.                                 | **Multi-File Synchronization:** High-collision security patches must be mirrored across BOM, Starter, and Facade modules.          |
 | **Modular Extensibility:** Enables future extension starters (e.g., `jexpress-starter-pdf`, `jexpress-starter-mqtt`) without bloating `jexpress-core`. | **Reactor Pre-Requisite:** Developers must run `mvn clean install` from the root directory prior to executing single-plugin goals. |
-| **Triple Integration Paths:** Supports parent inheritance, corporate BOM import, and zero-change `2.x` upgrades.                                       | **Release Footprint:** Publishes 7 distinct artifact sets per release to Maven Central and internal Nexus repositories.            |
+| **Triple Integration Paths:** Supports parent inheritance, corporate BOM import, and zero-change `2.8.2 and earlier` upgrades.                                       | **Release Footprint:** Publishes 7 distinct artifact sets per release to Maven Central and internal Nexus repositories.            |

@@ -18,7 +18,7 @@
 
 ## 最终决策 (Decision)
 
-自 `2.8.3` 起，jExpress 重构为面向 Spring Boot 开发者零阻力迁移的 **7-POM 多模块拓扑架构**，同时提供 100% 兼容 `2.x` 的升级路径：
+自 `2.8.3` 起，jExpress 重构为面向 Spring Boot 开发者零阻力迁移的 **7-POM 多模块拓扑架构**，同时提供 100% 兼容 `2.8.2 及更早版本` 的升级路径：
 
 ### 1. 继承关系与 Maven Reactor 构建顺序
 
@@ -29,7 +29,7 @@
 ├── [4/7] jexpress-core/                <-- 模块3：纯净核心代码 (packaging: jar)：继承 build，编译打包核心 Java 源文件，生成纯净微内核 JAR
 ├── [5/7] jexpress-pdf/                 <-- 模块4：可选 PDF 与 FreeMarker (packaging: jar)：继承 build，依赖 jexpress-core，独占 iText/openhtmltopdf/PDFBox/Batik 等依赖
 ├── [6/7] jexpress-starter/             <-- 模块5：3.0 标准启动器 (packaging: jar)：继承 build，依赖 jexpress-core（不含 PDF）并绑定安全补丁覆盖包
-└── [7/7] jexpress/                     <-- 模块6：向后兼容门面 (packaging: jar)：继承 build，透传 jexpress-starter + jexpress-pdf，保持 2.x 坐标零改动升级
+└── [7/7] jexpress/                     <-- 模块6：向后兼容门面 (packaging: jar)：继承 build，透传 jexpress-starter + jexpress-pdf，保持 2.8.2 及更早版本零改动升级
 ```
 
 ### 2. 下游业务 App 调用链路
