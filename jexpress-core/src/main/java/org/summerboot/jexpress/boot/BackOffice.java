@@ -183,9 +183,9 @@ public class BackOffice extends BootConfig {
      * (javac {@code -parameters} enabled or maven-compiler-plugin {@code  <arg>-parameters</arg>} enabled).
      * <ul>
      * <li>{@code true}: Jackson 2 behavior, the default constructor + setters is used (field initializers are kept).</li>
-     * </ul>
      * <li>{@code false}: Jackson 3 default behavior, the multi-arg constructor is picked by parameter names
      * (missing JSON properties become null/0, field initializers are lost).</li>
+     * </ul>
      * A constructor annotated with {@code @JsonCreator} is always honored regardless of this setting.
      */
     @Config(key = "jackson.deserialization.preferDefaultConstructor", defaultValue = "true",
