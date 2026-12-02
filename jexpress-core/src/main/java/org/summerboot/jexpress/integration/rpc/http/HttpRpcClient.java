@@ -32,6 +32,7 @@ import org.summerboot.jexpress.util.runtime.ApplicationUtil;
 import javax.net.ssl.SSLException;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -115,41 +116,43 @@ public abstract class HttpRpcClient implements RpcClient, IdleEventMonitor.IdleE
 
         // 3. Do the actual HTTP request and handle the response
         HttpResponse<B> httpResponse = null;
+
+        URI uri = httpRequest.uri();
         String candidateIps = "n/a";
         try {
             HttpClient sharedHttpClient = httpCfg.getHttpClient();
             if (context != null) {
                 context.poi(requestId + BootPoi.RPC_BEGIN);
             }
-            candidateIps = HttpClientUtil.resolveHostIps(httpRequest.uri()); // immediate to send to capture the full list of candidate IP addresses resolved for the current domain name
+            candidateIps = HttpClientUtil.resolveHostIps(uri); // immediate to send to capture the full list of candidate IP addresses resolved for the current domain name
 
             // WARNING#1 - streaming: response body is not logged unless an error occurs; caller must consume or close RpcResult
             // WARNING#2 - streaming: concurrentRequestLimiter is released once headers/initial response arrive
             httpResponse = sharedHttpClient.send(httpRequest, responseBodyHandler);
-            String accessedBy = (context == null ? "" : context.txId()) + " " + httpRequest.uri() + " @HttpClient#" + requestSeq;
+            String accessedBy = (context == null ? "" : context.txId()) + " " + uri + " @HttpClient#" + requestSeq;
             idleEventMonitor.resetIdleTimer(accessedBy);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
 
-            String msg = buildError(requestId, ex, "HttpClient interrupted", BootErrorCode.APP_INTERRUPTED, HttpResponseStatus.SERVICE_UNAVAILABLE, updateContext, context);
+            String msg = buildError(requestId, ex, "HttpClient interrupted @" + uri, BootErrorCode.APP_INTERRUPTED, HttpResponseStatus.SERVICE_UNAVAILABLE, updateContext, context);
             CancellationException cancelEx = new CancellationException(msg);
             cancelEx.initCause(ex);
             throw cancelEx;
         } catch (HttpTimeoutException ex) {
-            String msg = buildError(requestId, ex, "HttpClient gateway timeout [ips=" + candidateIps + "]", BootErrorCode.HTTP_REQUEST_TIMEOUT, HttpResponseStatus.GATEWAY_TIMEOUT, updateContext, context);
+            String msg = buildError(requestId, ex, "HttpClient gateway timeout @" + uri + " [ips=" + candidateIps + "]", BootErrorCode.HTTP_REQUEST_TIMEOUT, HttpResponseStatus.GATEWAY_TIMEOUT, updateContext, context);
             throw new IOException(msg, ex);
         } /*catch (SSLException ex) {
-            String candidateIps = UrlSanitizer.resolveHostIps(httpRequest.uri());
+            String candidateIps = UrlSanitizer.resolveHostIps(uri);
             String msg = buildError(requestId, ex, "HttpClient SSL handshake failed [ips=" + candidateIps + "]", BootErrorCode.IO_BASE, HttpResponseStatus.BAD_GATEWAY, updateContext, context);
             throw new IOException(msg, ex);
         }*/ catch (Throwable ex) {
             final String msg;
             if (ApplicationUtil.hasCauseOfType(ex, HttpTimeoutException.class)) {
-                msg = buildError(requestId, ex, "HttpClient gateway timeout [ips=" + candidateIps + "]", BootErrorCode.HTTP_REQUEST_TIMEOUT, HttpResponseStatus.GATEWAY_TIMEOUT, updateContext, context);
+                msg = buildError(requestId, ex, "HttpClient gateway timeout @" + uri + " [ips=" + candidateIps + "]", BootErrorCode.HTTP_REQUEST_TIMEOUT, HttpResponseStatus.GATEWAY_TIMEOUT, updateContext, context);
             } else if (ApplicationUtil.hasCauseOfType(ex, SSLException.class)) {
-                msg = buildError(requestId, ex, "HttpClient SSL handshake failed [ips=" + candidateIps + "]", BootErrorCode.IO_BASE, HttpResponseStatus.BAD_GATEWAY, updateContext, context);
+                msg = buildError(requestId, ex, "HttpClient SSL handshake failed @" + uri + " [ips=" + candidateIps + "]", BootErrorCode.IO_BASE, HttpResponseStatus.BAD_GATEWAY, updateContext, context);
             } else {
-                msg = buildError(requestId, ex, "HttpClient exception [ips=" + candidateIps + "]", BootErrorCode.IO_BASE, HttpResponseStatus.BAD_GATEWAY, updateContext, context);
+                msg = buildError(requestId, ex, "HttpClient exception @" + uri + " [ips=" + candidateIps + "]", BootErrorCode.IO_BASE, HttpResponseStatus.BAD_GATEWAY, updateContext, context);
             }
             throw new IOException(msg, ex);
         } finally {

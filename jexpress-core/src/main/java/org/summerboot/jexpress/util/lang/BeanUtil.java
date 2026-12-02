@@ -28,6 +28,7 @@ import tools.jackson.databind.JavaType;
 import tools.jackson.databind.MapperFeature;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.SerializationFeature;
+import tools.jackson.databind.cfg.ConstructorDetector;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.ser.FilterProvider;
 import tools.jackson.databind.ser.std.SimpleBeanPropertyFilter;
@@ -55,6 +56,9 @@ public class BeanUtil {
     protected static boolean isSerializationIgnoreNull;
     protected static boolean isSerializationPretty;
 
+    // REF283-1: with -parameters, prefer the default constructor + setters over an implicit parameter-name based constructor
+    private static final ConstructorDetector CONSTRUCTOR_DETECTOR = ConstructorDetector.DEFAULT.withAllowImplicitWithDefaultConstructor(!BootConstants.CFG_PREFER_DEFAULT_CONSTRUCTOR);
+
     public static JsonMapper JSONMapperIncludeNull;
     public static JsonMapper JSONMapper;
     public static XmlMapper XMLMapper;
@@ -76,6 +80,7 @@ public class BeanUtil {
                                                      boolean deserializationCaseInsensitive, boolean ignoreEmptyArray, boolean ignoreNull, boolean showRefInServiceError) {
         JsonMapper.Builder builder = JsonMapper.builder()
                 .defaultTimeZone(timeZone)
+                .constructorDetector(CONSTRUCTOR_DETECTOR) // REF283-1
                 .disable(SerializationFeature.FAIL_ON_EMPTY_BEANS)
                 .disable(DeserializationFeature.FAIL_ON_IGNORED_PROPERTIES)
                 .enable(MapperFeature.SORT_CREATOR_PROPERTIES_FIRST);
@@ -114,6 +119,7 @@ public class BeanUtil {
                                                    boolean deserializationCaseInsensitive, boolean ignoreEmptyArray, boolean ignoreNull, boolean showRefInServiceError) {
         XmlMapper.Builder builder = XmlMapper.builder()
                 .defaultTimeZone(timeZone)
+                .constructorDetector(CONSTRUCTOR_DETECTOR) // REF283-1
                 .disable(SerializationFeature.FAIL_ON_EMPTY_BEANS)
                 .disable(DeserializationFeature.FAIL_ON_IGNORED_PROPERTIES)
                 .enable(MapperFeature.SORT_CREATOR_PROPERTIES_FIRST);

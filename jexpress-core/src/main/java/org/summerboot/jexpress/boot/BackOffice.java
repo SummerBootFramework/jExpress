@@ -178,6 +178,20 @@ public class BackOffice extends BootConfig {
     @Config(key = "type.errorCodeAsInt", defaultValue = "false")
     private boolean errorCodeAsInt = false;
 
+    /**
+     *  REF283-1: Which constructor Jackson uses when a class has BOTH a default constructor and a public multi-arg constructor
+     * (javac {@code -parameters} enabled or maven-compiler-plugin {@code  <arg>-parameters</arg>} enabled).
+     * <ul>
+     * <li>{@code true}: Jackson 2 behavior, the default constructor + setters is used (field initializers are kept).</li>
+     * </ul>
+     * <li>{@code false}: Jackson 3 default behavior, the multi-arg constructor is picked by parameter names
+     * (missing JSON properties become null/0, field initializers are lost).</li>
+     * A constructor annotated with {@code @JsonCreator} is always honored regardless of this setting.
+     */
+    @Config(key = "jackson.deserialization.preferDefaultConstructor", defaultValue = "true",
+            desc = "true: Jackson 2 behavior, a class with a default constructor is deserialized by the default constructor + setters even if it also has a public multi-arg constructor; false: Jackson 3 behavior, the multi-arg constructor is picked by parameter names (requires javac -parameters), missing properties become null/0 and field initializers are lost. Records and classes without a default constructor are not affected")
+    private boolean preferDefaultConstructor = true;
+
     @Config(key = "jwt.Aud.AsCSV", defaultValue = "true", desc = "Parse JWT Audience value as CSV for JWT backward compatibility")
     private boolean jwtAudAsCSV = true;
 
@@ -445,6 +459,10 @@ public class BackOffice extends BootConfig {
 
     public boolean isErrorCodeAsInt() {
         return errorCodeAsInt;
+    }
+
+    public boolean isPreferDefaultConstructor() {
+        return preferDefaultConstructor;
     }
 
     public boolean isJwtAudAsCSV() {
