@@ -170,10 +170,11 @@ abstract public class HttpClientConfig extends BootConfig {
     @Config(key = ID + ".proxy.userPwd", validate = Config.Validate.Encrypted)
     protected volatile String proxyUserPwd;
 
-    @Config(key = "jdk.http.auth.tunneling.disabledSchemes", trim = false, defaultValue = "Basic", desc = "By default, basic authentication with the proxy is disabled when tunneling through an authenticating proxy since java 8u111. " +
-            "\nTo enable basic authentication with the proxy when tunneling through an authenticating proxy, set this property to an empty string. " +
-            "\nTo disable most of the authentication schemes, set this property to Basic, Digest, NTLM, or Kerberos. ")
-    protected volatile String proxyAuthTunnelingDisabledSchemes = "Basic";
+    @Config(key = "jdk.http.auth.tunneling.disabledSchemes", trim = false, defaultValue = "", desc = "The authentication schemes to disable when tunneling HTTPS through an authenticating proxy (JDK property jdk.http.auth.tunneling.disabledSchemes). " +
+            "\nDefault is empty, which enables Basic authentication with the proxy. " +
+            "\nThe JDK itself disables Basic by default since java 8u111; set this property to Basic to restore that behavior (the proxy will then return 407 for Basic credentials). " +
+            "\nValid values: Basic, Digest, NTLM, Kerberos (comma separated).")
+    protected volatile String proxyAuthTunnelingDisabledSchemes = "";
 
     @Config(key = ID + ".proxy.authStrategy", defaultValue = "AUTHENTICATOR",
             desc = "valid values: AUTHENTICATOR (default, sets Authenticator only at the HttpClient level), HEADER (Sets Proxy-Authorization only in the request header)")

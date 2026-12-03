@@ -56,6 +56,12 @@
             <groupId>org.summerboot</groupId>
             <artifactId>jexpress-starter</artifactId>
         </dependency>
+
+        <!-- Optional: add PDF/FreeMarker support -->
+        <dependency>
+            <groupId>org.summerboot</groupId>
+            <artifactId>jexpress-pdf</artifactId>
+        </dependency>
     </dependencies>
     ```
 
