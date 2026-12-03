@@ -174,7 +174,7 @@ abstract public class HttpClientConfig extends BootConfig {
             "\nDefault is empty, which enables Basic authentication with the proxy. " +
             "\nThe JDK itself disables Basic by default since java 8u111; set this property to Basic to restore that behavior (the proxy will then return 407 for Basic credentials). " +
             "\nValid values: Basic, Digest, NTLM, Kerberos (comma separated).")
-    protected volatile String proxyAuthTunnelingDisabledSchemes = "";
+    protected volatile String proxyAuthTunnelingDisabledSchemes = "";// REF283-2： was "Basic" since 2.7.4, now restored to empty (Basic enabled) to fix regression REF283-2
 
     @Config(key = ID + ".proxy.authStrategy", defaultValue = "AUTHENTICATOR",
             desc = "valid values: AUTHENTICATOR (default, sets Authenticator only at the HttpClient level), HEADER (Sets Proxy-Authorization only in the request header)")
