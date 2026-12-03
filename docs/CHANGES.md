@@ -12,6 +12,16 @@
     - Not affected: records, classes without a default constructor, and constructors annotated with `@JsonCreator`
     - Applied via `ConstructorDetector.withAllowImplicitWithDefaultConstructor(...)` in `BeanUtil` JSON/XML mappers
 
+
+- ### 🐛 REF283-2: HttpClient proxy returns 407 for HTTPS via authenticating proxy (regression since 2.7.4)
+
+  - 🔧 **Default of `jdk.http.auth.tunneling.disabledSchemes` restored to empty** (`HttpClientConfig`): since 2.7.4 (#366) the default was `Basic`, which disables Basic proxy
+  authentication when tunneling HTTPS through an authenticating proxy (JDK default since 8u111), so requests failed with `407 Proxy Authentication Required`. Up to 2.7.3
+  the framework always set it to an empty string.
+    - Default is now empty (Basic enabled), same as 2.6.x / 2.7.3
+    - Set it to `Basic` to restore the JDK behavior (disable Basic)
+    - Updated the config description to state the default and valid values
+
 - ### ♻️ ADR-0001: Architecture & Dependency Governance
   - 💡 Overview of Directory Structure**
 
@@ -55,6 +65,12 @@
         <dependency>
             <groupId>org.summerboot</groupId>
             <artifactId>jexpress-starter</artifactId>
+        </dependency>
+
+        <!-- Optional: add PDF/FreeMarker support -->
+        <dependency>
+            <groupId>org.summerboot</groupId>
+            <artifactId>jexpress-pdf</artifactId>
         </dependency>
     </dependencies>
     ```
