@@ -31,7 +31,11 @@
 - ✨ **Key strength check**: a warning is logged for keystore entries with RSA < 3072 bits or EC < 384 bits (quantum-vulnerable); plan migration to ML-DSA (FIPS 204) when the TLS stack supports it.
 - 🔧 `EncryptorUtil.generateKeyPair`: fixed typo `EDSA`, now supports `Ed25519`, `Ed448`, `EdDSA`; `DSA` is rejected; unsupported EC sizes throw instead of silently falling back to P-256;
   `generateKeyPairEC()` defaults to P-384.
-- 🔧 `SslUtil` uses `KeyManagerFactory.getDefaultAlgorithm()` instead of the legacy `SunX509`.
+- 🔧 `SslUtil` uses `KeyManagerFactory.getDefaultAlgorithm()` instead of the legacy `SunX509`; trust managers now use `PKIX` (verified by `TlsLoopbackTest`).
+- ✨ **JWT ML-DSA**: `MlDsaJwsAlgorithm` (ML-DSA-44/65/87), `JwtUtil.buildParser(Key)`; `createJWT` auto-selects ML-DSA for ML-DSA keys; `AuthConfig` builds its parser with it.
+- ✨ `PqcKemUtil`: defaults to ML-KEM-1024, hybrid ML-KEM + X25519 (`encryptHybrid`/`decryptHybrid`), sender authentication (`encryptAndSign`/`decryptAndVerify`).
+- 🔧 Shared `BcProvider`; `EncryptorUtil` falls back to BouncyCastle `KeyFactory` for ML-DSA/ML-KEM keys on JDK < 24; one-time warning when RSA is used for asymmetric encryption.
+- ✨ gRPC server: new `ssl.Protocols`, `ssl.Groups`, `ssl.Provider` settings (same semantics as the NIO server), and it now binds to the configured address when TLS is on.
 
 ### ♻️ ADR-0001: Architecture & Dependency Governance
 

@@ -123,7 +123,7 @@ public class EncryptorUtil {
 
 
     // security provider
-    public static final BouncyCastleProvider PROVIDER = new BouncyCastleProvider();
+    public static final BouncyCastleProvider PROVIDER = BcProvider.get(); // REF283-5
 
     public enum KeyFileType {
         X509, Certificate, PKCS12, JKS, PKCS8
@@ -489,12 +489,12 @@ public class EncryptorUtil {
     public static KeyPair generateKeyPair(String keyfactoryAlgorithm, int size) throws NoSuchAlgorithmException, InvalidKeySpecException, InvalidAlgorithmParameterException, NoSuchProviderException {
         if (keyfactoryAlgorithm == null) {
             keyfactoryAlgorithm = "EC";
-            size = 256; // default to EC with 256 bits
+            size = 384; // default to EC-384
         }
         keyfactoryAlgorithm = keyfactoryAlgorithm.toUpperCase();
         // REF283-3.P1
-        if (keyfactoryAlgorithm.startsWith("ML-KEM")) { // post-quantum KEM, size is ignored: ML-KEM-768 (default) or ML-KEM-1024
-            return PqcKemUtil.generateKeyPair("ML-KEM-1024".equals(keyfactoryAlgorithm) ? PqcKemUtil.KemType.ML_KEM_1024 : PqcKemUtil.KemType.ML_KEM_768);
+        if (keyfactoryAlgorithm.startsWith("ML-KEM")) { // post-quantum KEM, size is ignored: ML-KEM-1024 (default) or ML-KEM-768
+            return PqcKemUtil.generateKeyPair("ML-KEM-768".equals(keyfactoryAlgorithm) ? PqcKemUtil.KemType.ML_KEM_768 : PqcKemUtil.KemType.ML_KEM_1024); // ML-KEM or ML-KEM-1024 (default, CNSA 2.0)
         }
 
         KeyPairGenerator kpg;
@@ -676,9 +676,18 @@ public class EncryptorUtil {
         // Turn the encoded key into a real RSA public key.
         // Public keys are encoded in X.509.
         EncodedKeySpec keySpec = new X509EncodedKeySpec(permData);
-        KeyFactory keyFactory = KeyFactory.getInstance(algorithm);
-        return keyFactory.generatePublic(keySpec);
+        return keyFactory(algorithm).generatePublic(keySpec); // REF283-5
     }
+
+    // REF283-5
+    private static KeyFactory keyFactory(String algorithm) throws NoSuchAlgorithmException {
+        try {
+            return KeyFactory.getInstance(algorithm);
+        } catch (NoSuchAlgorithmException ex) { // e.g. ML-DSA / ML-KEM on JDK < 24
+            return KeyFactory.getInstance(algorithm, BcProvider.provider());
+        }
+    }
+
 
     public static PrivateKey loadPrivateKey(File pemFile) throws IOException, InvalidKeySpecException, NoSuchAlgorithmException {
         return loadPrivateKey(pemFile, ALGORITHM_ASYMMETRIC_KEY);
@@ -692,7 +701,8 @@ public class EncryptorUtil {
     public static PrivateKey loadPrivateKey(byte[] pkcs8Data, String algorithm) throws InvalidKeySpecException, NoSuchAlgorithmException {
         // Turn the encoded key into a real RSA private key.
         // Private keys are encoded in PKCS#8.
-        KeyFactory keyFactory = KeyFactory.getInstance(algorithm);
+        //KeyFactory keyFactory = KeyFactory.getInstance(algorithm);
+        KeyFactory keyFactory = keyFactory(algorithm); // REF283-5
         PKCS8EncodedKeySpec keySpec = new PKCS8EncodedKeySpec(pkcs8Data);
         PrivateKey privateKey = keyFactory.generatePrivate(keySpec);
 
@@ -779,6 +789,20 @@ public class EncryptorUtil {
         return pkcs8Data;
     }
 
+    // REF283-5
+    private static final java.util.concurrent.atomic.AtomicBoolean PQC_WARNED = new java.util.concurrent.atomic.AtomicBoolean();
+
+    // REF283-5
+    private static void warnQuantumVulnerableOnce(Key key) {
+        if (PQC_WARNED.compareAndSet(false, true)) {
+            org.apache.logging.log4j.LogManager.getLogger(EncryptorUtil.class).warn(
+                    "Asymmetric encryption with {} is vulnerable to 'harvest now, decrypt later' quantum attacks, "
+                            + "migrate to post-quantum ML-KEM-1024: set algorithm.Asymmetric=ML-KEM-1024 and re-generate keys",
+                    key.getAlgorithm());
+        }
+    }
+
+
     /**
      * @param cipherMode    Cipher.ENCRYPT_MODE(1) or Cipher.DECRYPT_MODE(2)
      * @param asymmetricKey
@@ -805,6 +829,7 @@ public class EncryptorUtil {
             }
         }
 
+        warnQuantumVulnerableOnce(asymmetricKey); // REF283-5
         Cipher rsaCipher = Cipher.getInstance(CIPHERS_TRANSFORMATION_ASYMMETRIC);
 
         // REF274-1

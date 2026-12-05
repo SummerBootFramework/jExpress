@@ -1030,14 +1030,20 @@ String safeFilename = SecurityUtil.escape4Filename(userInput);
 | Asymmetric     | RSA/None/OAEPWithSHA-256AndMGF1Padding |
 | Symmetric      | AES/GCM/NoPadding                      |
 | Secret key     | PBKDF2WithHmacSHA256                   |
-| EC curve       | secp256r1                              |
+| EC curve       | secp384r1 (P-384)                      |
 
 ### 18.5 Post-Quantum Readiness
 
-- Key exchange: `ssl.Groups` prefers `X25519MLKEM768` (requires `ssl.Provider=OPENSSL`, or JDK 24+).
+- Key exchange: `ssl.Groups` prefers `X25519MLKEM768` (requires `ssl.Provider=OPENSSL`, or JDK 24+). To reject all non-PQC key exchange, set `ssl.Groups=X25519MLKEM768` only. Applies to the NIO
+  server, gRPC client and gRPC server.
 - Protocols: `ssl.Protocols` defaults to `TLSv1.3` only (no TLSv1.2 downgrade). Adding TLSv1.2 back disables ML-KEM for those peers.
-- Certificates and JWT signatures are still classical (RSA/EC): use RSA-3072+ / P-384+ for now; a startup warning flags weaker keys. Migrate to ML-DSA once supported by your PKI and JDK.
-- `PqcKemUtil` provides ML-KEM + AES-256-GCM data envelopes.
+- Certificates are still classical (RSA/EC): use RSA-3072+ / P-384+ for now; a startup warning flags weaker keys. Migrate to ML-DSA certificates once supported by your PKI and JDK.
+- JWT: `ML-DSA-44/65/87` (FIPS 204) signatures are supported. Generate keys with OpenSSL 3.5+ (`openssl genpkey -algorithm ML-DSA-65`), and set `algorithm.Asymmetric=ML-DSA` so the public key can be
+  loaded.
+- Data encryption: `algorithm.Asymmetric=ML-KEM-1024` switches `EncryptorUtil` to ML-KEM + AES-256-GCM. The default stays `RSA` for backward compatibility with existing key files, and a one-time
+  warning is logged when RSA is used.
+- `PqcKemUtil`: ML-KEM envelopes, hybrid ML-KEM + X25519 (`encryptHybrid`), and sender authentication (`encryptAndSign` / `decryptAndVerify` with ML-DSA, EdDSA or ECDSA).
+- Trust managers use `PKIX` (full chain validation), not the legacy `SunX509`.
 
 ---
 

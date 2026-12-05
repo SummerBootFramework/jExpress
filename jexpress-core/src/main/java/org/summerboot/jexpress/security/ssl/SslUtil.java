@@ -16,6 +16,12 @@
  */
 package org.summerboot.jexpress.security.ssl;
 
+import io.grpc.netty.shaded.io.grpc.netty.GrpcSslContexts;
+import io.grpc.netty.shaded.io.netty.handler.ssl.ClientAuth;
+import io.grpc.netty.shaded.io.netty.handler.ssl.OpenSslContextOption;
+import io.grpc.netty.shaded.io.netty.handler.ssl.SslContext;
+import io.grpc.netty.shaded.io.netty.handler.ssl.SslContextBuilder;
+import io.grpc.netty.shaded.io.netty.handler.ssl.SslProvider;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -26,6 +32,7 @@ import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.KeyManager;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSession;
 import javax.net.ssl.TrustManager;
@@ -40,6 +47,7 @@ import java.security.PrivateKey;
 import java.security.SecureRandom;
 import java.security.cert.Certificate;
 import java.security.cert.X509Certificate;
+import java.util.Arrays;
 
 /**
  * @author Changski Tie Zheng Zhang 张铁铮, 魏泽北, 杜旺财, 杜富贵
@@ -51,7 +59,7 @@ public class SslUtil {
 
     public static final String DEFAULT_PROTOCOL = "TLSv1.3";
     //public static final String DEFAULT_PROTOCOLS = "TLSv1.2, TLSv1.3";
-    public static final String DEFAULT_PROTOCOLS = DEFAULT_PROTOCOL; // TLSv1.2 removed: it cannot negotiate the post-quantum hybrid key exchange (ML-KEM)
+    public static final String DEFAULT_PROTOCOLS = DEFAULT_PROTOCOL; // REF283-5: TLSv1.2 removed: it cannot negotiate the post-quantum hybrid key exchange (ML-KEM)
 
     /**
      * REF283-3.P1: Builds SSL parameters with the specified key exchange groups.`
@@ -236,7 +244,7 @@ public class SslUtil {
         try (InputStream truststoreIn = new FileInputStream(trustStorePath);) {
             KeyStore tks = EncryptorUtil.getKeystoreInstance();
             tks.load(truststoreIn, trustStorePwd);
-            tf = TrustManagerFactory.getInstance("SunX509");
+            tf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()); // REF283-5 PKIX: validates chain, validity, constrains
             tf.init(tks);
             //trustManagers = tf.getTrustManagers();
         } finally {
@@ -272,6 +280,35 @@ public class SslUtil {
         // Initialize the SSLContext to work with key and trust managers.
         ret.init(kms, tms, SecureRandom.getInstanceStrong());
         return ret;
+    }
+
+    // REF283-5
+    public static SslContext buildGrpcSslContext(KeyManagerFactory kmf, TrustManagerFactory tmf, String[] tlsProtocols, String[] tlsGroups, SslProvider sslProvider) throws SSLException {
+        SslContextBuilder sslBuilder = GrpcSslContexts.configure(SslContextBuilder.forServer(kmf));
+        if (sslProvider != null) {
+            sslBuilder.sslProvider(sslProvider);
+        }
+        if (tmf != null) {
+            sslBuilder.trustManager(tmf).clientAuth(ClientAuth.REQUIRE);
+        } else {
+            sslBuilder.clientAuth(ClientAuth.NONE);
+        }
+        if (tlsProtocols != null && tlsProtocols.length > 0 && !tlsProtocols[0].isEmpty()) {
+            sslBuilder.protocols(tlsProtocols);
+        }
+        if (tlsGroups != null && tlsGroups.length > 0 && !tlsGroups[0].isEmpty()) {
+            if (sslProvider == null || sslProvider == SslProvider.OPENSSL || sslProvider == SslProvider.OPENSSL_REFCNT) {
+                try {
+                    return sslBuilder.option(OpenSslContextOption.GROUPS, tlsGroups).build();
+                } catch (Exception ex) {
+                    log.warn("TLS key exchange groups " + Arrays.asList(tlsGroups) + " are not supported by the SSL library, fall back to its default groups: " + ex);
+                    sslBuilder.option(OpenSslContextOption.GROUPS, null);
+                }
+            } else {
+                log.warn("ssl.Groups is ignored because ssl.Provider=" + sslProvider + " (only OPENSSL supports it)");
+            }
+        }
+        return sslBuilder.build();
     }
 
 }

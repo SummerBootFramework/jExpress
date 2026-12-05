@@ -179,7 +179,7 @@ public class BackOffice extends BootConfig {
     private boolean errorCodeAsInt = false;
 
     /**
-     *  REF283-1: Which constructor Jackson uses when a class has BOTH a default constructor and a public multi-arg constructor
+     * REF283-1: Which constructor Jackson uses when a class has BOTH a default constructor and a public multi-arg constructor
      * (javac {@code -parameters} enabled or maven-compiler-plugin {@code  <arg>-parameters</arg>} enabled).
      * <ul>
      * <li>{@code true}: Jackson 2 behavior, the default constructor + setters is used (field initializers are kept).</li>
@@ -403,10 +403,12 @@ public class BackOffice extends BootConfig {
 
     @ConfigHeader(title = "5.3 Security Settings: asymmetric key (public/private key pair)")
     @Config(key = "algorithm.Asymmetric", defaultValue = "RSA",
-            desc = "Asymmetric key algorithm, valid values: RSA (default), DSA, EC, DiffieHellman, Ed25519, Ed448, etc.")
+            // REF283-5
+            desc = "Asymmetric key algorithm, valid values: RSA (default, quantum-vulnerable), ML-KEM-1024 / ML-KEM-768 (post-quantum encryption), ML-DSA (post-quantum JWT signature), EC, Ed25519, Ed448. DSA is not supported.")
     private String algorithmAsymmetricKey = "RSA";
     @Config(key = "transformation.Asymmetric", defaultValue = "RSA/ECB/OAEPPadding",
-            desc = "Asymmetric cipher transformation, valid values: RSA/None/OAEPPadding (default, identical to RSA/ECB/OAEPPadding), RSA/ECB/OAEPPadding, RSA/None/OAEPWithSHA-256AndMGF1Padding, RSA/ECB/PKCS1Padding, RSA/ECB/OAEPWithSHA-1AndMGF1Padding, RSA/ECB/OAEPWithSHA-256AndMGF1Padding, DSA/None/PKCS1Padding, EC/None/PKCS1Padding, etc."
+            // REF283-5
+            desc = "Asymmetric cipher transformation, valid values: RSA/None/OAEPPadding (default, identical to RSA/ECB/OAEPPadding), RSA/ECB/OAEPPadding, RSA/None/OAEPWithSHA-256AndMGF1Padding, RSA/ECB/PKCS1Padding, RSA/ECB/OAEPWithSHA-1AndMGF1Padding, RSA/ECB/OAEPWithSHA-256AndMGF1Padding (RSA transformations only; for ML-KEM the transformation is ignored)"
                     + "\n PKCS1Padding is weak. ECB is weak with symmetric only (AES/ECB/***), but not with asymmetric (RSA/ECB/***)."
                     + "\n STRONGLY RECOMMENDED: Prioritize the short transformation string \"RSA/ECB/OAEPPadding\". The SDK automatically reinforces this mode with the highest security specification (Dual SHA-256) and ensures perfect cross-platform compatibility for decryption in multi-language backends such as Go, Python, and C#."
                     + "\n NOT RECOMMENDED: Avoid using long transformation strings that explicitly contain WITH (e.g., \"RSA/None/OAEPWithSHA-256AndMGF1Padding\"). This triggers Java's legacy underlying behavior, which silently falls back to the outdated SHA-1 for the internal MGF1 hash.")
