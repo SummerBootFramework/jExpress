@@ -471,7 +471,7 @@ public class EncryptorUtil {
     }
 
     public static KeyPair generateKeyPairEC() throws NoSuchAlgorithmException, InvalidKeySpecException, InvalidAlgorithmParameterException, NoSuchProviderException {
-        return generateKeyPair("EC", 256);// secp256r1 , secp384r1, secp521r1
+        return generateKeyPair("EC", 384);// secp384r1; 256-bit curves are the first to be affected by quantum attacks
     }
 
     /**
@@ -499,16 +499,17 @@ public class EncryptorUtil {
 
         KeyPairGenerator kpg;
         switch (keyfactoryAlgorithm) {
-            case "RSA", "DSA", "DH" -> {
+            case "RSA", "DH" -> {
                 if (size < 2048) {
-                    throw new InvalidAlgorithmParameterException("RSA key size must be at least 2048 bits.");
+                    throw new InvalidAlgorithmParameterException(keyfactoryAlgorithm + " key size must be at least 2048 bits."); // REF283-5
                 }
                 kpg = KeyPairGenerator.getInstance(keyfactoryAlgorithm);
                 kpg.initialize(size);
             }
-            case "EDSA" -> {
-                kpg = KeyPairGenerator.getInstance(keyfactoryAlgorithm, "BC");
-            }
+            // REF283-5
+            case "DSA" -> throw new NoSuchAlgorithmException("DSA is deprecated and not supported, use EC, Ed25519 or RSA instead.");
+            // REF283-5
+            case "ED25519", "ED448", "EDDSA" -> kpg = KeyPairGenerator.getInstance("EDDSA".equals(keyfactoryAlgorithm) ? "Ed25519" : keyfactoryAlgorithm.replace("ED", "Ed"));
             case "EC" -> {
                 if (size < 256) {
                     throw new InvalidAlgorithmParameterException("EC key size must be at least 256 bits.");
@@ -523,12 +524,12 @@ public class EncryptorUtil {
         return kpg.generateKeyPair();
     }
 
-    private static ECGenParameterSpec getECCurveName(int size) {
+    private static ECGenParameterSpec getECCurveName(int size) throws InvalidAlgorithmParameterException {
         return new ECGenParameterSpec(switch (size) {
             case 256 -> "secp256r1"; // NIST P-256
             case 384 -> "secp384r1";
             case 521 -> "secp521r1";
-            default -> "secp256r1";// use 256 by default
+            default -> throw new InvalidAlgorithmParameterException("Unsupported EC key size: " + size + ", valid values: 256, 384, 521"); // REF283-5
         });
     }
 

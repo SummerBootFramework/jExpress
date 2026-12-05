@@ -74,7 +74,9 @@ October 2011, then to GitLab in Dec 2016, and eventually to GitHub in Sep 2021.
   </dependency>
   ```
 
-- **Option 4 (Shared Library / SDK Development)**: When developing a shared library or SDK (`library-a`) that compiles against jExpress APIs without leaking transitive dependencies to downstream applications, import the `jexpress-dependencies` BOM and declare `jexpress-core` with `<scope>provided</scope>` (downstream business applications consuming this library should supply the runtime via **Option 1** or **Option 2**):
+- **Option 4 (Shared Library / SDK Development)**: When developing a shared library or SDK (`library-a`) that compiles against jExpress APIs without leaking transitive dependencies to downstream
+  applications, import the `jexpress-dependencies` BOM and declare `jexpress-core` with `<scope>provided</scope>` (downstream business applications consuming this library should supply the runtime via
+  **Option 1** or **Option 2**):
 
   ```xml
   <dependencyManagement>
@@ -98,7 +100,8 @@ October 2011, then to GitLab in Dec 2016, and eventually to GitHub in Sep 2021.
   </dependencies>
   ```
 
-> 💡 **Optional PDF & FreeMarker Module (`jexpress-pdf`):** Starting in `2.8.3`, PDF generation (`PdfBuilder`, `PDFBox`, `OpenHTMLToPDF`, optional `iText`) and `FreeMarker` templating live in a separate module (`org.summerboot:jexpress-pdf`). Services that do not generate PDFs omit it and avoid loading unnecessary rendering libraries.
+> 💡 **Optional PDF & FreeMarker Module (`jexpress-pdf`):** Starting in `2.8.3`, PDF generation (`PdfBuilder`, `PDFBox`, `OpenHTMLToPDF`, optional `iText`) and `FreeMarker` templating live in a
+> separate module (`org.summerboot:jexpress-pdf`). Services that do not generate PDFs omit it and avoid loading unnecessary rendering libraries.
 
 
 ---
@@ -1028,6 +1031,13 @@ String safeFilename = SecurityUtil.escape4Filename(userInput);
 | Symmetric      | AES/GCM/NoPadding                      |
 | Secret key     | PBKDF2WithHmacSHA256                   |
 | EC curve       | secp256r1                              |
+
+### 18.5 Post-Quantum Readiness
+
+- Key exchange: `ssl.Groups` prefers `X25519MLKEM768` (requires `ssl.Provider=OPENSSL`, or JDK 24+).
+- Protocols: `ssl.Protocols` defaults to `TLSv1.3` only (no TLSv1.2 downgrade). Adding TLSv1.2 back disables ML-KEM for those peers.
+- Certificates and JWT signatures are still classical (RSA/EC): use RSA-3072+ / P-384+ for now; a startup warning flags weaker keys. Migrate to ML-DSA once supported by your PKI and JDK.
+- `PqcKemUtil` provides ML-KEM + AES-256-GCM data envelopes.
 
 ---
 

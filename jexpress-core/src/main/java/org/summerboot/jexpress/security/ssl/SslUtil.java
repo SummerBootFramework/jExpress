@@ -17,6 +17,8 @@
 package org.summerboot.jexpress.security.ssl;
 
 import org.apache.commons.lang3.StringUtils;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.summerboot.jexpress.security.EncryptorUtil;
 
 import javax.net.ssl.HostnameVerifier;
@@ -44,9 +46,12 @@ import java.security.cert.X509Certificate;
  */
 public class SslUtil {
 
+    protected static final Logger log = LogManager.getLogger(SslUtil.class);
+
 
     public static final String DEFAULT_PROTOCOL = "TLSv1.3";
-    public static final String DEFAULT_PROTOCOLS = "TLSv1.2, TLSv1.3";
+    //public static final String DEFAULT_PROTOCOLS = "TLSv1.2, TLSv1.3";
+    public static final String DEFAULT_PROTOCOLS = DEFAULT_PROTOCOL; // TLSv1.2 removed: it cannot negotiate the post-quantum hybrid key exchange (ML-KEM)
 
     /**
      * REF283-3.P1: Builds SSL parameters with the specified key exchange groups.`
@@ -121,6 +126,40 @@ public class SslUtil {
             }
     };
 
+    /**
+     * REF283-5
+     * Logs a warning (never blocks) for key entries that are weak or quantum-vulnerable: RSA below 3072 bits or EC below 384 bits.
+     * Plan the migration to ML-DSA (FIPS 204) or composite certificates once the TLS stack supports them.
+     */
+    protected static void warnQuantumVulnerableKeys(KeyStore keyStore, String keyStorePath) {
+        try {
+            for (String alias : java.util.Collections.list(keyStore.aliases())) {
+                if (!keyStore.isKeyEntry(alias) || !(keyStore.getCertificate(alias) instanceof X509Certificate cert)) {
+                    continue;
+                }
+                java.security.PublicKey pk = cert.getPublicKey();
+                int bits = -1;
+                if (pk instanceof java.security.interfaces.RSAKey rsa) {
+                    bits = rsa.getModulus().bitLength();
+                    if (bits >= 3072) {
+                        continue;
+                    }
+                } else if (pk instanceof java.security.interfaces.ECKey ec) {
+                    bits = ec.getParams().getOrder().bitLength();
+                    if (bits >= 384) {
+                        continue;
+                    }
+                } else {
+                    continue;
+                }
+                log.warn("Key alias '" + alias + "' in " + keyStorePath + " uses " + pk.getAlgorithm() + "-" + bits
+                        + " (quantum-vulnerable, minimum recommended RSA-3072 / EC P-384), plan migration to post-quantum signature (ML-DSA)");
+            }
+        } catch (Exception ex) {
+            log.debug("skip key strength check: " + ex);
+        }
+    }
+
     public static KeyManagerFactory buildKeyManagerFactory(String keyStorePath, char[] keyStorePwd, String keyAlias, char[] keyPwd) throws GeneralSecurityException, IOException {
         if (StringUtils.isBlank(keyStorePath)) {
             return null;
@@ -159,7 +198,10 @@ public class SslUtil {
                 );
                 originalKeyStore = singleEntryKeyStore; // Use the new keystore with only the specified key entry
             }
-            kmf = KeyManagerFactory.getInstance("SunX509");
+            // REF283-5: warn for quantum-vulnerable keys (RSA < 3072 bits, EC < 384 bits)
+            warnQuantumVulnerableKeys(originalKeyStore, keyStorePath);
+            kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());// // REF283-5
+
             kmf.init(originalKeyStore, keyStorePwd);
         } finally {
             // earse password from RAM

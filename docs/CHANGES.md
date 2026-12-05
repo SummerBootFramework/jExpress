@@ -4,21 +4,34 @@
 
 ### 🐛 REF283-1: Jackson 3 deserialization: restore Jackson 2 constructor selection (default constructor + setters)
 
-- ✨ **New config `jackson.deserialization.preferDefaultConstructor`** (BackOffice, `etc/boot.conf`, default `true`): when a class has both a default constructor and a public multi-arg constructor and `javac -parameters` is enabled, Jackson 3 picks the multi-arg constructor by parameter names (missing JSON properties become `null`/`0`, field initializers are lost), while Jackson 2 and jExpress before 2.7.5 used the default constructor + setters.
-  - `true` (default): default constructor + setters (Jackson 2 behavior)
-  - `false`: Jackson 3 behavior
-  - Not affected: records, classes without a default constructor, and constructors annotated with `@JsonCreator`
-  - Applied via `ConstructorDetector.withAllowImplicitWithDefaultConstructor(...)` in `BeanUtil` JSON/XML mappers
+- ✨ **New config `jackson.deserialization.preferDefaultConstructor`** (BackOffice, `etc/boot.conf`, default `true`): when a class has both a default constructor and a public multi-arg constructor and
+  `javac -parameters` is enabled, Jackson 3 picks the multi-arg constructor by parameter names (missing JSON properties become `null`/`0`, field initializers are lost), while Jackson 2 and jExpress
+  before 2.7.5 used the default constructor + setters.
+    - `true` (default): default constructor + setters (Jackson 2 behavior)
+    - `false`: Jackson 3 behavior
+    - Not affected: records, classes without a default constructor, and constructors annotated with `@JsonCreator`
+    - Applied via `ConstructorDetector.withAllowImplicitWithDefaultConstructor(...)` in `BeanUtil` JSON/XML mappers
 
 ### 🐛 REF283-2: HttpClient proxy returns 407 for HTTPS via authenticating proxy (regression since 2.7.4)
 
-- 🔧 **Default of `jdk.http.auth.tunneling.disabledSchemes` restored to empty** (`HttpClientConfig`): since 2.7.4 (#366) the default was `Basic`, which disables Basic proxy authentication when tunneling HTTPS through an authenticating proxy (JDK default since 8u111), so requests failed with `407 Proxy Authentication Required`. Up to 2.7.3 the framework always set it to an empty string.
-  - Default is now empty (Basic enabled), same as 2.6.x / 2.7.3
-  - Set it to `Basic` to restore the JDK behavior (disable Basic)
-  - Updated the config description to state the default and valid values
+- 🔧 **Default of `jdk.http.auth.tunneling.disabledSchemes` restored to empty** (`HttpClientConfig`): since 2.7.4 (#366) the default was `Basic`, which disables Basic proxy authentication when
+  tunneling HTTPS through an authenticating proxy (JDK default since 8u111), so requests failed with `407 Proxy Authentication Required`. Up to 2.7.3 the framework always set it to an empty string.
+    - Default is now empty (Basic enabled), same as 2.6.x / 2.7.3
+    - Set it to `Basic` to restore the JDK behavior (disable Basic)
+    - Updated the config description to state the default and valid values
 
-### REF283-3: Security patch.
-### REF283-4: Add a handshake-complete listener that logs when a peer negotiates TLS 1.2 or lower.
+### REF283-3: Post-quantum hardening - Security patch.
+
+### REF283-4: Post-quantum hardening - Add a handshake-complete listener that logs when a peer negotiates TLS 1.2 or lower.
+
+### REF283-5: Post-quantum hardening (follow-up of REF283-3)
+
+- ✨ **TLSv1.2 removed from defaults**: `ssl.Protocols` (NIO server, gRPC client) now defaults to `TLSv1.3` only, so TLSv1.2 downgrade cannot bypass the ML-KEM hybrid key exchange. ⚠️ Peers that only
+  support TLSv1.2 can no longer connect; to restore legacy compatibility explicitly set `ssl.Protocols=TLSv1.2, TLSv1.3`.
+- ✨ **Key strength check**: a warning is logged for keystore entries with RSA < 3072 bits or EC < 384 bits (quantum-vulnerable); plan migration to ML-DSA (FIPS 204) when the TLS stack supports it.
+- 🔧 `EncryptorUtil.generateKeyPair`: fixed typo `EDSA`, now supports `Ed25519`, `Ed448`, `EdDSA`; `DSA` is rejected; unsupported EC sizes throw instead of silently falling back to P-256;
+  `generateKeyPairEC()` defaults to P-384.
+- 🔧 `SslUtil` uses `KeyManagerFactory.getDefaultAlgorithm()` instead of the legacy `SunX509`.
 
 ### ♻️ ADR-0001: Architecture & Dependency Governance
 
@@ -35,102 +48,105 @@
   ```
 
 - 📦 **PDF & FreeMarker moved to the new optional module `jexpress-pdf`**
-  - Moved from `jexpress-core`: `org.summerboot.jexpress.integration.pdf.*`, `org.summerboot.jexpress.integration.template.freemarker.FreeMarker`, and `org.summerboot.jexpress.util.format.PageCssUtil`. Package names are unchanged, so no `import` changes are needed.
-  - Moved dependencies: `freemarker`, `jsoup`, `iText` (`provided`), `html2pdf` (`provided`), `openhtmltopdf`, `PDFBox`, `xmpbox`, and the Batik/xmlgraphics overrides.
-  - `jexpress-core` and `jexpress-starter` no longer bring any PDF/FreeMarker dependencies, so no `<exclusions>` are needed. Applications that use them add:
+    - Moved from `jexpress-core`: `org.summerboot.jexpress.integration.pdf.*`, `org.summerboot.jexpress.integration.template.freemarker.FreeMarker`, and
+      `org.summerboot.jexpress.util.format.PageCssUtil`. Package names are unchanged, so no `import` changes are needed.
+    - Moved dependencies: `freemarker`, `jsoup`, `iText` (`provided`), `html2pdf` (`provided`), `openhtmltopdf`, `PDFBox`, `xmpbox`, and the Batik/xmlgraphics overrides.
+    - `jexpress-core` and `jexpress-starter` no longer bring any PDF/FreeMarker dependencies, so no `<exclusions>` are needed. Applications that use them add:
 
-    ```xml
-    <dependency>
-        <groupId>org.summerboot</groupId>
-        <artifactId>jexpress-pdf</artifactId>
-    </dependency>
-    ```
+      ```xml
+      <dependency>
+          <groupId>org.summerboot</groupId>
+          <artifactId>jexpress-pdf</artifactId>
+      </dependency>
+      ```
 
-  - The legacy `jexpress` artifact keeps them out of the box (depends on `jexpress-starter` + `jexpress-pdf`). To drop PDF, switch to `jexpress-starter`.
+    - The legacy `jexpress` artifact keeps them out of the box (depends on `jexpress-starter` + `jexpress-pdf`). To drop PDF, switch to `jexpress-starter`.
 
 ---
 
 - 🔧 **Migration Guide**
-  - **Option 1 (Recommended)**: Inherit directly from `jexpress-starter-parent` for out-of-the-box compiler baselines and dependency management:
+    - **Option 1 (Recommended)**: Inherit directly from `jexpress-starter-parent` for out-of-the-box compiler baselines and dependency management:
 
-    ```xml
-    <parent>
-        <groupId>org.summerboot</groupId>
-        <artifactId>jexpress-starter-parent</artifactId>
-        <version>2.8.3</version>
-        <relativePath/>
-    </parent>
+      ```xml
+      <parent>
+          <groupId>org.summerboot</groupId>
+          <artifactId>jexpress-starter-parent</artifactId>
+          <version>2.8.3</version>
+          <relativePath/>
+      </parent>
+  
+      <dependencies>
+          <dependency>
+              <groupId>org.summerboot</groupId>
+              <artifactId>jexpress-starter</artifactId>
+          </dependency>
+  
+          <!-- Optional: add PDF/FreeMarker support -->
+          <dependency>
+              <groupId>org.summerboot</groupId>
+              <artifactId>jexpress-pdf</artifactId>
+          </dependency>
+      </dependencies>
+      ```
 
-    <dependencies>
-        <dependency>
-            <groupId>org.summerboot</groupId>
-            <artifactId>jexpress-starter</artifactId>
-        </dependency>
+    - **Option 2 (Custom Corporate Parent POM)**: If your business application must inherit from a unified internal parent project and cannot modify `<parent>`, import the `jexpress-dependencies` BOM:
 
-        <!-- Optional: add PDF/FreeMarker support -->
-        <dependency>
-            <groupId>org.summerboot</groupId>
-            <artifactId>jexpress-pdf</artifactId>
-        </dependency>
-    </dependencies>
-    ```
+      ```xml
+      <dependencyManagement>
+          <dependencies>
+              <dependency>
+                  <groupId>org.summerboot</groupId>
+                  <artifactId>jexpress-dependencies</artifactId>
+                  <version>2.8.3</version>
+                  <type>pom</type>
+                  <scope>import</scope>
+              </dependency>
+          </dependencies>
+      </dependencyManagement>
+  
+      <dependencies>
+          <dependency>
+              <groupId>org.summerboot</groupId>
+              <artifactId>jexpress-starter</artifactId>
+          </dependency>
+      </dependencies>
+      ```
 
-  - **Option 2 (Custom Corporate Parent POM)**: If your business application must inherit from a unified internal parent project and cannot modify `<parent>`, import the `jexpress-dependencies` BOM:
+    - **Option 3 (Seamless `<= 2.8.2` Backward Compatibility)**: Existing applications can upgrade to `2.8.3` without changing coordinates:
 
-    ```xml
-    <dependencyManagement>
-        <dependencies>
-            <dependency>
-                <groupId>org.summerboot</groupId>
-                <artifactId>jexpress-dependencies</artifactId>
-                <version>2.8.3</version>
-                <type>pom</type>
-                <scope>import</scope>
-            </dependency>
-        </dependencies>
-    </dependencyManagement>
+      ```xml
+      <dependency>
+          <groupId>org.summerboot</groupId>
+          <artifactId>jexpress</artifactId>
+          <version>2.8.3</version>
+      </dependency>
+      ```
 
-    <dependencies>
-        <dependency>
-            <groupId>org.summerboot</groupId>
-            <artifactId>jexpress-starter</artifactId>
-        </dependency>
-    </dependencies>
-    ```
+    - **Option 4 (Shared Library / SDK Development)**: When developing a shared library or SDK (`library-a`) that compiles against jExpress APIs without leaking transitive dependencies to downstream
+      applications, import the `jexpress-dependencies` BOM and declare `jexpress-core` with `<scope>provided</scope>` (downstream business applications consuming this library should supply the runtime
+      via **Option 1** or **Option 2**):
 
-  - **Option 3 (Seamless `<= 2.8.2` Backward Compatibility)**: Existing applications can upgrade to `2.8.3` without changing coordinates:
-
-    ```xml
-    <dependency>
-        <groupId>org.summerboot</groupId>
-        <artifactId>jexpress</artifactId>
-        <version>2.8.3</version>
-    </dependency>
-    ```
-
-  - **Option 4 (Shared Library / SDK Development)**: When developing a shared library or SDK (`library-a`) that compiles against jExpress APIs without leaking transitive dependencies to downstream applications, import the `jexpress-dependencies` BOM and declare `jexpress-core` with `<scope>provided</scope>` (downstream business applications consuming this library should supply the runtime via **Option 1** or **Option 2**):
-
-    ```xml
-    <dependencyManagement>
-        <dependencies>
-            <dependency>
-                <groupId>org.summerboot</groupId>
-                <artifactId>jexpress-dependencies</artifactId>
-                <version>2.8.3</version>
-                <type>pom</type>
-                <scope>import</scope>
-            </dependency>
-        </dependencies>
-    </dependencyManagement>
-
-    <dependencies>
-        <dependency>
-            <groupId>org.summerboot</groupId>
-            <artifactId>jexpress-core</artifactId>
-            <scope>provided</scope>
-        </dependency>
-    </dependencies>
-    ```
+      ```xml
+      <dependencyManagement>
+          <dependencies>
+              <dependency>
+                  <groupId>org.summerboot</groupId>
+                  <artifactId>jexpress-dependencies</artifactId>
+                  <version>2.8.3</version>
+                  <type>pom</type>
+                  <scope>import</scope>
+              </dependency>
+          </dependencies>
+      </dependencyManagement>
+  
+      <dependencies>
+          <dependency>
+              <groupId>org.summerboot</groupId>
+              <artifactId>jexpress-core</artifactId>
+              <scope>provided</scope>
+          </dependency>
+      </dependencies>
+      ```
 
 ---
 
