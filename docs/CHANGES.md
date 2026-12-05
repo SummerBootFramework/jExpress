@@ -1,29 +1,28 @@
 ## 📅 CHANGES
 
-## Version 2.8.3 (2026-11-28)
+## Version 2.8.3 (2026-12-03)
 
-- ### 🐛 REF283-1: Jackson 3 deserialization: restore Jackson 2 constructor selection (default constructor + setters)
+### 🐛 REF283-1: Jackson 3 deserialization: restore Jackson 2 constructor selection (default constructor + setters)
 
-  - ✨ **New config `jackson.deserialization.preferDefaultConstructor`** (BackOffice, `etc/boot.conf`, default `true`): when a class has both a default constructor and a public
-  multi-arg constructor and `javac -parameters` is enabled, Jackson 3 picks the multi-arg constructor by parameter names (missing JSON properties become `null`/`0`, field
-  initializers are lost), while Jackson 2 and jExpress before 2.7.5 used the default constructor + setters.
-    - `true` (default): default constructor + setters (Jackson 2 behavior)
-    - `false`: Jackson 3 behavior
-    - Not affected: records, classes without a default constructor, and constructors annotated with `@JsonCreator`
-    - Applied via `ConstructorDetector.withAllowImplicitWithDefaultConstructor(...)` in `BeanUtil` JSON/XML mappers
+- ✨ **New config `jackson.deserialization.preferDefaultConstructor`** (BackOffice, `etc/boot.conf`, default `true`): when a class has both a default constructor and a public multi-arg constructor and `javac -parameters` is enabled, Jackson 3 picks the multi-arg constructor by parameter names (missing JSON properties become `null`/`0`, field initializers are lost), while Jackson 2 and jExpress before 2.7.5 used the default constructor + setters.
+  - `true` (default): default constructor + setters (Jackson 2 behavior)
+  - `false`: Jackson 3 behavior
+  - Not affected: records, classes without a default constructor, and constructors annotated with `@JsonCreator`
+  - Applied via `ConstructorDetector.withAllowImplicitWithDefaultConstructor(...)` in `BeanUtil` JSON/XML mappers
 
+### 🐛 REF283-2: HttpClient proxy returns 407 for HTTPS via authenticating proxy (regression since 2.7.4)
 
-- ### 🐛 REF283-2: HttpClient proxy returns 407 for HTTPS via authenticating proxy (regression since 2.7.4)
+- 🔧 **Default of `jdk.http.auth.tunneling.disabledSchemes` restored to empty** (`HttpClientConfig`): since 2.7.4 (#366) the default was `Basic`, which disables Basic proxy authentication when tunneling HTTPS through an authenticating proxy (JDK default since 8u111), so requests failed with `407 Proxy Authentication Required`. Up to 2.7.3 the framework always set it to an empty string.
+  - Default is now empty (Basic enabled), same as 2.6.x / 2.7.3
+  - Set it to `Basic` to restore the JDK behavior (disable Basic)
+  - Updated the config description to state the default and valid values
 
-  - 🔧 **Default of `jdk.http.auth.tunneling.disabledSchemes` restored to empty** (`HttpClientConfig`): since 2.7.4 (#366) the default was `Basic`, which disables Basic proxy
-  authentication when tunneling HTTPS through an authenticating proxy (JDK default since 8u111), so requests failed with `407 Proxy Authentication Required`. Up to 2.7.3
-  the framework always set it to an empty string.
-    - Default is now empty (Basic enabled), same as 2.6.x / 2.7.3
-    - Set it to `Basic` to restore the JDK behavior (disable Basic)
-    - Updated the config description to state the default and valid values
+### REF283-3: Security patch.
+### REF283-4: Add a handshake-complete listener that logs when a peer negotiates TLS 1.2 or lower.
 
-- ### ♻️ ADR-0001: Architecture & Dependency Governance
-  - 💡 Overview of Directory Structure**
+### ♻️ ADR-0001: Architecture & Dependency Governance
+
+- 💡 **Overview of Directory Structure**
 
   ```text
   jexpress-build/                   <-- Root build aggregator POM (packaging: pom)
@@ -31,15 +30,14 @@
   ├── jexpress-starter-parent/      <-- Module 2: Parent POM for downstream applications (packaging: pom)
   ├── jexpress-core/                <-- Module 3: Pure core implementation with clean dependencies (packaging: jar)
   ├── jexpress-pdf/                 <-- Module 4: Optional PDF & FreeMarker support (iText, openhtmltopdf, PDFBox, Batik overrides)
-  ├── jexpress-starter/             <-- Module 5: 3.0 standard OOTB starter (core + enforced security overrides, no PDF)
+  ├── jexpress-starter/             <-- Module 5: Standard OOTB starter (core + enforced security overrides, no PDF)
   └── jexpress/                     <-- Module 6: [Backward-Compatible Facade] jexpress-starter + jexpress-pdf
   ```
 
-  - 📦 **PDF & FreeMarker moved to the new optional module `jexpress-pdf`**
-    - Moved from `jexpress-core`: `org.summerboot.jexpress.integration.pdf.*`, `org.summerboot.jexpress.integration.template.freemarker.FreeMarker` and
-    `org.summerboot.jexpress.util.format.PageCssUtil`. Package names are unchanged, so no `import` changes are needed.
-    - Moved dependencies: freemarker, jsoup, iText (`provided`), html2pdf (`provided`), openhtmltopdf, PDFBox, xmpbox and the Batik/xmlgraphics overrides.
-    - `jexpress-core` and `jexpress-starter` no longer bring any PDF/FreeMarker dependencies, so no `<exclusions>` are needed. Applications that use them add:
+- 📦 **PDF & FreeMarker moved to the new optional module `jexpress-pdf`**
+  - Moved from `jexpress-core`: `org.summerboot.jexpress.integration.pdf.*`, `org.summerboot.jexpress.integration.template.freemarker.FreeMarker`, and `org.summerboot.jexpress.util.format.PageCssUtil`. Package names are unchanged, so no `import` changes are needed.
+  - Moved dependencies: `freemarker`, `jsoup`, `iText` (`provided`), `html2pdf` (`provided`), `openhtmltopdf`, `PDFBox`, `xmpbox`, and the Batik/xmlgraphics overrides.
+  - `jexpress-core` and `jexpress-starter` no longer bring any PDF/FreeMarker dependencies, so no `<exclusions>` are needed. Applications that use them add:
 
     ```xml
     <dependency>
@@ -48,10 +46,12 @@
     </dependency>
     ```
 
-    - The legacy `jexpress` artifact keeps them out of the box (depends on `jexpress-starter` + `jexpress-pdf`). To drop PDF, switch to `jexpress-starter`.
+  - The legacy `jexpress` artifact keeps them out of the box (depends on `jexpress-starter` + `jexpress-pdf`). To drop PDF, switch to `jexpress-starter`.
+
 ---
-  - 🔧 Migration Guide**
-    - Option 1 (Recommended)**: Inherit directly from `jexpress-starter-parent` for out-of-the-box compiler baselines and dependency management:
+
+- 🔧 **Migration Guide**
+  - **Option 1 (Recommended)**: Inherit directly from `jexpress-starter-parent` for out-of-the-box compiler baselines and dependency management:
 
     ```xml
     <parent>
@@ -60,7 +60,7 @@
         <version>2.8.3</version>
         <relativePath/>
     </parent>
-  
+
     <dependencies>
         <dependency>
             <groupId>org.summerboot</groupId>
@@ -75,7 +75,7 @@
     </dependencies>
     ```
 
-    - Option 2 (Custom Corporate Parent POM)**: If your business application must inherit from a unified internal parent project and cannot modify `<parent>`, import the `jexpress-dependencies` BOM:
+  - **Option 2 (Custom Corporate Parent POM)**: If your business application must inherit from a unified internal parent project and cannot modify `<parent>`, import the `jexpress-dependencies` BOM:
 
     ```xml
     <dependencyManagement>
@@ -89,7 +89,7 @@
             </dependency>
         </dependencies>
     </dependencyManagement>
-  
+
     <dependencies>
         <dependency>
             <groupId>org.summerboot</groupId>
@@ -98,7 +98,7 @@
     </dependencies>
     ```
 
-    - Option 3 (Seamless `2.x` Backward Compatibility)**: Existing applications can upgrade to `2.8.3` without changing coordinates:
+  - **Option 3 (Seamless `<= 2.8.2` Backward Compatibility)**: Existing applications can upgrade to `2.8.3` without changing coordinates:
 
     ```xml
     <dependency>
@@ -108,7 +108,7 @@
     </dependency>
     ```
 
-    - Option 4 (Shared Library / SDK Development)**: When developing a shared library or SDK (`library-a`) that compiles against jExpress APIs without leaking transitive dependencies to downstream applications, import the `jexpress-dependencies` BOM and declare `jexpress-core` with `<scope>provided</scope>` (downstream business applications consuming this library should supply the runtime via **Option 1** or **Option 2**):
+  - **Option 4 (Shared Library / SDK Development)**: When developing a shared library or SDK (`library-a`) that compiles against jExpress APIs without leaking transitive dependencies to downstream applications, import the `jexpress-dependencies` BOM and declare `jexpress-core` with `<scope>provided</scope>` (downstream business applications consuming this library should supply the runtime via **Option 1** or **Option 2**):
 
     ```xml
     <dependencyManagement>
@@ -131,6 +131,7 @@
         </dependency>
     </dependencies>
     ```
+
 ---
 
 ## Version 2.8.2 (2026-11-28)

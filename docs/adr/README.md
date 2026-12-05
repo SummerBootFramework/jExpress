@@ -8,7 +8,7 @@ This directory contains the Architecture Decision Records (ADRs) for the **jExpr
 
 | ID                                              | Title                                                  |  Status  |    Date    |
 |:------------------------------------------------|:-------------------------------------------------------|:--------:|:----------:|
-| [ADR-0001](0001-multi-module-maven-topology.md) | Multi-Module Maven Topology for Zero-Friction Adoption by Spring Boot Developers | Accepted | 2026-11-28 |
+| [ADR-0001](0001-multi-module-maven-topology.md) | Modularizing PDF & Template Engines (`jexpress-pdf`) via a Multi-Module Maven Topology | Accepted | 2026-11-28 |
 
 ## How to Add a New ADR
 

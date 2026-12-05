@@ -20,6 +20,8 @@ package org.summerboot.jexpress.security.ssl;
 import javax.net.ssl.KeyManager;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
@@ -31,8 +33,10 @@ import java.security.GeneralSecurityException;
 /**
  * @author Changski Tie Zheng Zhang 张铁铮, 魏泽北, 杜旺财, 杜富贵
  */
+
 public class SslConnectionFactory extends SSLSocketFactory {
     protected final SSLSocketFactory sf;
+    protected final SSLParameters namedGroupsParameters; // REF283-3.P1
 
     /**
      * Creates an SslConnectionFactory with the specified KeyManagerFactory and TrustManagerFactory.
@@ -57,8 +61,16 @@ public class SslConnectionFactory extends SSLSocketFactory {
      * @throws IOException
      */
     public SslConnectionFactory(KeyManager[] kms, TrustManager[] tms, String protocol) throws GeneralSecurityException, IOException {
-        SSLContext sslCtx = SslUtil.buildSSLContext(kms, tms, protocol == null ? "TLSv1.3" : protocol);
+        this(kms, tms, protocol, (String[]) null); // REF283-3.P1
+    }
+
+    /**
+     * @param groups TLS key exchange groups in preference order, JDK default if null or empty
+     */
+    public SslConnectionFactory(KeyManager[] kms, TrustManager[] tms, String protocol, String... groups) throws GeneralSecurityException, IOException {
+        SSLContext sslCtx = SslUtil.buildSSLContext(kms, tms, protocol == null ? SslUtil.DEFAULT_PROTOCOL : protocol);
         sf = sslCtx.getSocketFactory();
+        namedGroupsParameters = SslUtil.buildNamedGroupsParameters(groups); // REF283-3.P1
     }
 
     /**
@@ -68,35 +80,46 @@ public class SslConnectionFactory extends SSLSocketFactory {
      */
     public SslConnectionFactory(SSLSocketFactory sf) {
         this.sf = sf;
+        this.namedGroupsParameters = null;
     }
 
     public SSLSocketFactory getSSLSocketFactory() {
         return sf;
     }
 
+    // REF283-3.P1
+    protected Socket applyNamedGroups(Socket socket) {
+        if (namedGroupsParameters != null && socket instanceof SSLSocket sslSocket) {
+            SSLParameters params = sslSocket.getSSLParameters();
+            params.setNamedGroups(namedGroupsParameters.getNamedGroups());
+            sslSocket.setSSLParameters(params);
+        }
+        return socket;
+    }
+
     @Override
     public Socket createSocket() throws IOException {
-        return sf.createSocket();
+        return applyNamedGroups(sf.createSocket());
     }
 
     @Override
     public Socket createSocket(final String host, final int port) throws IOException {
-        return sf.createSocket(host, port);
+        return applyNamedGroups(sf.createSocket(host, port));
     }
 
     @Override
     public Socket createSocket(String host, int port, InetAddress localHost, int localPort) throws IOException {
-        return sf.createSocket(host, port, localHost, localPort);
+        return applyNamedGroups(sf.createSocket(host, port, localHost, localPort));
     }
 
     @Override
     public Socket createSocket(final InetAddress host, int port) throws IOException {
-        return sf.createSocket(host, port);
+        return applyNamedGroups(sf.createSocket(host, port));
     }
 
     @Override
     public Socket createSocket(InetAddress address, int port, InetAddress localAddress, int localPort) throws IOException {
-        return sf.createSocket(address, port, localAddress, localPort);
+        return applyNamedGroups(sf.createSocket(address, port, localAddress, localPort));
     }
 
     @Override
@@ -111,6 +134,6 @@ public class SslConnectionFactory extends SSLSocketFactory {
 
     @Override
     public Socket createSocket(Socket s, String host, int port, boolean autoClose) throws IOException {
-        return sf.createSocket(s, host, port, autoClose);
+        return applyNamedGroups(sf.createSocket(s, host, port, autoClose));
     }
 }

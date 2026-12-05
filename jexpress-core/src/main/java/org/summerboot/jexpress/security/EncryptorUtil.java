@@ -492,6 +492,11 @@ public class EncryptorUtil {
             size = 256; // default to EC with 256 bits
         }
         keyfactoryAlgorithm = keyfactoryAlgorithm.toUpperCase();
+        // REF283-3.P1
+        if (keyfactoryAlgorithm.startsWith("ML-KEM")) { // post-quantum KEM, size is ignored: ML-KEM-768 (default) or ML-KEM-1024
+            return PqcKemUtil.generateKeyPair("ML-KEM-1024".equals(keyfactoryAlgorithm) ? PqcKemUtil.KemType.ML_KEM_1024 : PqcKemUtil.KemType.ML_KEM_768);
+        }
+
         KeyPairGenerator kpg;
         switch (keyfactoryAlgorithm) {
             case "RSA", "DSA", "DH" -> {
@@ -785,6 +790,20 @@ public class EncryptorUtil {
      * @throws BadPaddingException
      */
     public static byte[] asymmetric(int cipherMode, Key asymmetricKey, byte[] in) throws NoSuchAlgorithmException, InvalidKeyException, NoSuchPaddingException, IllegalBlockSizeException, BadPaddingException, InvalidAlgorithmParameterException {
+        // REF283-3.P1
+        if (asymmetricKey.getAlgorithm() != null && asymmetricKey.getAlgorithm().toUpperCase().startsWith("ML-KEM")) {
+            // post-quantum: ML-KEM encapsulation + AES-256-GCM envelope, see PqcKemUtil
+            try {
+                return cipherMode == Cipher.ENCRYPT_MODE
+                        ? PqcKemUtil.encrypt((PublicKey) asymmetricKey, in)
+                        : PqcKemUtil.decrypt((PrivateKey) asymmetricKey, in);
+            } catch (ClassCastException ex) {
+                throw new InvalidKeyException("ML-KEM requires a public key to encrypt and a private key to decrypt", ex);
+            } catch (GeneralSecurityException ex) {
+                throw new InvalidKeyException(ex);
+            }
+        }
+
         Cipher rsaCipher = Cipher.getInstance(CIPHERS_TRANSFORMATION_ASYMMETRIC);
 
         // REF274-1

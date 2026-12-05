@@ -76,7 +76,7 @@ public abstract class GrpcTestHelper {
         private int port = 8425;
         private String loadBalancingPolicy = GrpcClientConfig.LoadBalancingPolicy.PICK_FIRST.getValue();
         private String loadBalancingTargetScheme = "grpc";
-        private String tlsProtocolClient = "TLSv1.3";
+        private String tlsProtocolClient = SslUtil.DEFAULT_PROTOCOL;
 
         public GrpcSimpleClient(int length) throws GeneralSecurityException, IOException {
             this("GrpcTestHelper " + length, length, "src/test/resources/config/");
@@ -411,7 +411,7 @@ public abstract class GrpcTestHelper {
 
 
         BindableService[] serviceImpls = getServerImpls();
-        String tlsProtocalClient = "TLSv1.3";
+        String tlsProtocalClient = SslUtil.DEFAULT_PROTOCOL;
 
         // test1: // test2: server verify client certificate, client verify server certificate (most restrictive)
         test2WayTLS(host, port, kmfServer, tmfServer, serviceImpls, loadBalancingTargetScheme, tlsProtocalClient, kmfClient, tmfClient, overrideAuthority);

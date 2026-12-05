@@ -29,6 +29,7 @@ import org.summerboot.jexpress.boot.config.ConfigUtil;
 import org.summerboot.jexpress.infra.netty.util.IoMultiplexer;
 import org.summerboot.jexpress.integration.HealthMonitor;
 import org.summerboot.jexpress.security.SecurityUtil;
+import org.summerboot.jexpress.security.ssl.SslUtil;
 import org.summerboot.jexpress.util.lang.BeanUtil;
 import org.summerboot.jexpress.util.net.GeoIpUtil;
 
@@ -158,12 +159,26 @@ public class NioConfig extends BootConfig {
     @Config(key = ID + ".ssl.Provider", defaultValue = "OPENSSL")
     protected volatile SslProvider sslProvider = SslProvider.OPENSSL;
 
-    @Config(key = ID + ".ssl.Protocols", defaultValue = "TLSv1.2, TLSv1.3", desc = DESC_TLS_PROTOCOL) // "TLSv1.2, TLSv1.3"
-    protected String[] tlsProtocols = {"TLSv1.2", "TLSv1.3"};
+    // REF283-3.P1
+    @Config(key = ID + ".ssl.Protocols", defaultValue = SslUtil.DEFAULT_PROTOCOLS, desc = DESC_TLS_PROTOCOL)
+    protected String[] tlsProtocols = SslUtil.DEFAULT_PROTOCOLS.split(",\\s*");
 
     @Config(key = ID + ".ssl.CipherSuites",
             desc = "use system default cipher suites when not specified")
     protected String[] tlsCipherSuites;
+
+    // REF283-3.P1
+    @Config(key = ID + ".ssl.Groups", defaultValue = "X25519MLKEM768, X25519, secp256r1, secp384r1",
+            desc = "TLS key exchange groups in preference order, only applied when ssl.Provider=OPENSSL, the first one is the post-quantum hybrid (ML-KEM).\n"
+                    + "If the SSL library does not support the configured groups, a warning is logged and the library default is used.\n"
+                    + "Set to empty to always use the library default.")
+    protected String[] tlsGroups = {"X25519MLKEM768", "X25519", "secp256r1", "secp384r1"};
+
+    // REF283-3.P1
+    @Config(key = ID + ".ssl.SessionTimeout.second", defaultValue = "0",
+            desc = "TLS session cache lifetime in seconds, limits how long a session can be resumed without a new key exchange.\n"
+                    + "0 = use the SSL library default (OPENSSL/BoringSSL: 300, JDK: 86400).")
+    protected long tlsSessionTimeoutSeconds = 0;
 
     @ConfigHeader(title = "2.2 NIO Security - Filter")
     @Config(key = ID + ".filter.CallerAddress.option", defaultValue = "String", desc = "Filters the caller's network address by type.\n" +
@@ -674,6 +689,14 @@ public class NioConfig extends BootConfig {
 
     public String[] getTlsCipherSuites() {
         return tlsCipherSuites;
+    }
+
+    public String[] getTlsGroups() {
+        return tlsGroups;
+    }
+
+    public long getTlsSessionTimeoutSeconds() {
+        return tlsSessionTimeoutSeconds;
     }
 
     public GeoIpUtil.CallerAddressFilterOption getCallerAddressFilterOption() {

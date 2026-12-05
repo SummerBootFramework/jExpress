@@ -1,6 +1,6 @@
 **English** | [简体中文](docs/CONTRIBUTING_zh-CN.md)
 
-> 💡 **Architectural Context:** To understand the design rationale and trade-offs behind the 6-POM multi-module topology, please review [ADR-0001](docs/adr/0001-multi-module-maven-topology.md) or
+> 💡 **Architectural Context:** To understand the design rationale and trade-offs behind the 7-POM multi-module topology, please review [ADR-0001](docs/adr/0001-multi-module-maven-topology.md) or
 > browse the full [Architecture Decision Records (ADR) Index](docs/adr/README.md).
 
 ## Dependency Management & Governance (2.8.3+)
@@ -18,7 +18,7 @@ To uphold **"Enforcement-as-Code"** and prevent transitive CVEs or version downg
 * **BOM Security Lock (`jexpress-dependencies/pom.xml`)**: Pin the patched version under `<dependencyManagement>` (Section 2) for high-risk or conflict-prone libraries (e.g., `guava`, `woodstox-core`,
   `protobuf-java`).
 * **Starter Enforcement (`jexpress-starter/pom.xml`)**: Declare the unversioned dependency in `<dependencies>` to force safe version propagation to downstream apps.
-* **Legacy Facade (`jexpress/pom.xml`)**: For high-collision libraries prone to deep-tree overrides, re-declare in `<dependencies>` to elevate dependency path priority for `2.x` backward
+* **Legacy Facade (`jexpress/pom.xml`)**: For high-collision libraries prone to deep-tree overrides, re-declare in `<dependencies>` to elevate dependency path priority for `2.8.2 and earlier` backward
   compatibility.
 
 ### 3. Creating New Extension Starters (e.g., `jexpress-starter-*`)

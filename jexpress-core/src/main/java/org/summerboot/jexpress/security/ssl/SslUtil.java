@@ -20,9 +20,11 @@ import org.apache.commons.lang3.StringUtils;
 import org.summerboot.jexpress.security.EncryptorUtil;
 
 import javax.net.ssl.HostnameVerifier;
+import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.KeyManager;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSession;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
@@ -42,13 +44,44 @@ import java.security.cert.X509Certificate;
  */
 public class SslUtil {
 
-    public static String DEFAULT_PROTOCOL = "TLSv1.3";
-    // Create all-trusting host name verifier
+
+    public static final String DEFAULT_PROTOCOL = "TLSv1.3";
+    public static final String DEFAULT_PROTOCOLS = "TLSv1.2, TLSv1.3";
 
     /**
-     * To ignore the host name verification
+     * REF283-3.P1: Builds SSL parameters with the specified key exchange groups.`
+     * Key exchange groups in preference order: the post-quantum hybrid first, then classical fallbacks.
+     * Groups unknown to the SSL library are ignored, the handshake only fails if none is supported.
      */
-    public static final HostnameVerifier IGNORE_HOST_NAME_VERIFIER = (String hostname, SSLSession session) -> true;//(hostname, session) -> true
+    public static final String DEFAULT_TLS_GROUPS = "X25519MLKEM768, X25519, secp256r1, secp384r1";
+
+    /**
+     * REF283-3.P1: Builds SSL parameters with the specified key exchange groups.
+     *
+     * @param groups key exchange groups in preference order
+     * @return SSLParameters carrying only the named groups, or null if groups is null or empty (use the JDK default)
+     */
+    public static SSLParameters buildNamedGroupsParameters(String... groups) {
+        if (groups == null || groups.length == 0) {
+            return null;
+        }
+        SSLParameters params = new SSLParameters();
+        params.setNamedGroups(groups);
+        return params;
+    }
+
+
+    // Create all-trusting host name verifier
+    /**
+     * @deprecated REF283-3.P0 INSECURE: disables hostname verification (enables MITM), do not use in production
+     */
+    @Deprecated
+    public static final HostnameVerifier IGNORE_HOST_NAME_VERIFIER = (String hostname, SSLSession session) -> true;
+    public static final HostnameVerifier hostnameVerifier = (String hostname, SSLSession session) -> {
+        HostnameVerifier hv = HttpsURLConnection.getDefaultHostnameVerifier();
+        return hv.verify(hostname, session);// REF283-3.P0
+    };
+
 
     enum Caller {
         client, server
@@ -56,7 +89,11 @@ public class SslUtil {
 
     protected static final X509Certificate[] TRUSTED_CERTIFICATE = new X509Certificate[0];
 
-    // A trust manager that does not validate certificate chains.
+    //A trust manager that does not validate certificate chains.
+    /**
+     * @deprecated REF283-3.P0 INSECURE: accepts any certificate (enables MITM), do not use in production
+     */
+    @Deprecated
     public static final TrustManager[] InsecureTrustManager = new TrustManager[]{
             new X509TrustManager() {
 

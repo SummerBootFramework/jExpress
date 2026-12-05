@@ -34,6 +34,7 @@ import io.netty.channel.nio.NioIoHandler;
 import io.netty.channel.socket.nio.NioServerSocketChannel;
 import io.netty.handler.codec.http2.Http2SecurityUtil;
 import io.netty.handler.ssl.ClientAuth;
+import io.netty.handler.ssl.OpenSslContextOption;
 import io.netty.handler.ssl.SslContext;
 import io.netty.handler.ssl.SslContextBuilder;
 import io.netty.handler.ssl.SslProvider;
@@ -141,6 +142,7 @@ public class NioServer {
 //                jdkSslContext.init(kmf.getKeyManagers(), tmf == null ? SslUtil.TRUST_ALL_CERTIFICATES : tmf.getTrustManagers(), SecureRandom.getInstanceStrong());
 //            } else {
             String[] tlsProtocols = nioCfg.getTlsProtocols();
+            /* REF283-3.P1
             nettySslContext = SslContextBuilder.forServer(kmf)
                     .trustManager(tmf)
                     .clientAuth(clientAuth)
@@ -149,7 +151,32 @@ public class NioServer {
                     .protocols(tlsProtocols)
                     .ciphers(ciphers, SupportedCipherSuiteFilter.INSTANCE)
                     .build();
-//            }
+//            }*/
+            // REF283-3.P1
+            SslContextBuilder sslBuilder = SslContextBuilder.forServer(kmf)
+                    .trustManager(tmf)
+                    .clientAuth(clientAuth)
+                    .sslProvider(sp)
+                    .sessionTimeout(Math.max(0, nioCfg.getTlsSessionTimeoutSeconds())) // REF283-3.P0
+                    .protocols(tlsProtocols)
+                    .ciphers(ciphers, SupportedCipherSuiteFilter.INSTANCE);
+            String[] tlsGroups = nioCfg.getTlsGroups();
+            if (tlsGroups != null && tlsGroups.length > 0) {
+                if (sp == SslProvider.OPENSSL || sp == SslProvider.OPENSSL_REFCNT) {
+                    try {
+                        nettySslContext = sslBuilder.option(OpenSslContextOption.GROUPS, tlsGroups).build();
+                        log.info("TLS key exchange groups: " + Arrays.asList(tlsGroups));
+                    } catch (Exception ex) {
+                        log.warn("TLS key exchange groups " + Arrays.asList(tlsGroups) + " are not supported by the SSL library, fall back to its default groups: " + ex);
+                        sslBuilder.option(OpenSslContextOption.GROUPS, null);
+                    }
+                } else {
+                    log.warn("ssl.Groups is ignored because ssl.Provider=" + sp + " (only OPENSSL supports it)");
+                }
+            }
+            if (nettySslContext == null) {
+                nettySslContext = sslBuilder.build();
+            }
             log.info(StringUtils.join("[" + sp + "] " + Arrays.asList(tlsProtocols)) + " (" + nioCfg.getSslHandshakeTimeoutSeconds() + "s): " + ciphers);
         }
 

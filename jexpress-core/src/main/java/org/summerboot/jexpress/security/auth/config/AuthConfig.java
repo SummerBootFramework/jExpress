@@ -32,6 +32,7 @@ import org.summerboot.jexpress.integration.ldap.ssl.LdapSslConnectionFactory1;
 import org.summerboot.jexpress.security.EncryptorUtil;
 import org.summerboot.jexpress.security.SecurityUtil;
 import org.summerboot.jexpress.security.auth.RoleMapping;
+import org.summerboot.jexpress.security.ssl.SslUtil;
 import org.summerboot.jexpress.security.token.jwt.JwtUtil;
 
 import javax.crypto.SecretKey;
@@ -136,8 +137,8 @@ public class AuthConfig extends BootConfig {
         generateTemplate = true;
     }
 
-    @Config(key = "ldap.ssl.protocol", defaultValue = "TLSv1.3", desc = DESC_TLS_PROTOCOL)
-    protected volatile String ldapTLSProtocol;
+    @Config(key = "ldap.ssl.protocol", defaultValue = SslUtil.DEFAULT_PROTOCOL, desc = DESC_TLS_PROTOCOL)
+    protected volatile String ldapTLSProtocol = SslUtil.DEFAULT_PROTOCOL;
 
     @Config(key = "ldap.SSLConnectionFactoryClass")
     protected volatile String ldapSSLConnectionFactoryClassName;

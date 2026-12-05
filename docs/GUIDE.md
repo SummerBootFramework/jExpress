@@ -32,6 +32,12 @@ October 2011, then to GitLab in Dec 2016, and eventually to GitHub in Sep 2021.
           <groupId>org.summerboot</groupId>
           <artifactId>jexpress-starter</artifactId>
       </dependency>
+
+      <!-- Optional: add PDF & FreeMarker support -->
+      <dependency>
+          <groupId>org.summerboot</groupId>
+          <artifactId>jexpress-pdf</artifactId>
+      </dependency>
   </dependencies>
   ```
 
@@ -58,7 +64,7 @@ October 2011, then to GitLab in Dec 2016, and eventually to GitHub in Sep 2021.
   </dependencies>
   ```
 
-- **Option 3 (Seamless `2.x` Backward Compatibility)**: Existing applications can upgrade to `2.8.3` without changing coordinates:
+- **Option 3 (Seamless `<= 2.8.2` Backward Compatibility)**: Existing applications can upgrade to `2.8.3` without changing coordinates (includes `jexpress-starter` + `jexpress-pdf` out of the box):
 
   ```xml
   <dependency>
@@ -91,6 +97,9 @@ October 2011, then to GitLab in Dec 2016, and eventually to GitHub in Sep 2021.
       </dependency>
   </dependencies>
   ```
+
+> 💡 **Optional PDF & FreeMarker Module (`jexpress-pdf`):** Starting in `2.8.3`, PDF generation (`PdfBuilder`, `PDFBox`, `OpenHTMLToPDF`, optional `iText`) and `FreeMarker` templating live in a separate module (`org.summerboot:jexpress-pdf`). Services that do not generate PDFs omit it and avoid loading unnecessary rendering libraries.
+
 
 ---
 

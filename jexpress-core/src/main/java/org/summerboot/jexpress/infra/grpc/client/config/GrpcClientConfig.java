@@ -26,16 +26,20 @@ import io.grpc.netty.shaded.io.netty.channel.MultiThreadIoEventLoopGroup;
 import io.grpc.netty.shaded.io.netty.channel.epoll.EpollDomainSocketChannel;
 import io.grpc.netty.shaded.io.netty.channel.epoll.EpollIoHandler;
 import io.grpc.netty.shaded.io.netty.channel.unix.DomainSocketAddress;
+import io.grpc.netty.shaded.io.netty.handler.ssl.OpenSslContextOption;
 import io.grpc.netty.shaded.io.netty.handler.ssl.SslContext;
 import io.grpc.netty.shaded.io.netty.handler.ssl.SslContextBuilder;
 import io.grpc.netty.shaded.io.netty.handler.ssl.SslProvider;
 import jakarta.annotation.Nullable;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.summerboot.jexpress.annotation.config.Config;
 import org.summerboot.jexpress.annotation.config.ConfigHeader;
 import org.summerboot.jexpress.boot.config.BootConfig;
 import org.summerboot.jexpress.boot.config.ConfigUtil;
 import org.summerboot.jexpress.infra.grpc.client.BootLoadBalancerProvider;
 import org.summerboot.jexpress.infra.grpc.client.GrpcClient;
+import org.summerboot.jexpress.security.ssl.SslUtil;
 
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLException;
@@ -44,6 +48,7 @@ import java.io.File;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Properties;
@@ -139,10 +144,16 @@ abstract public class GrpcClientConfig extends BootConfig {
     )
     protected volatile URI uri;
 
-    @Config(key = ID + ".ssl.Protocols", defaultValue = "TLSv1.3", desc = DESC_TLS_PROTOCOL)// "TLSv1.2, TLSv1.3"
-    protected String[] tlsProtocols;
+    @Config(key = ID + ".ssl.Protocols", defaultValue = SslUtil.DEFAULT_PROTOCOLS, desc = DESC_TLS_PROTOCOL)
+    protected String[] tlsProtocols = SslUtil.DEFAULT_PROTOCOLS.split(",\\s*");
     @Config(key = ID + ".ssl.ciphers")
     protected List<String> ciphers;
+    // REF283-3.P1
+    @Config(key = ID + ".ssl.Groups", defaultValue = SslUtil.DEFAULT_TLS_GROUPS,
+            desc = "TLS key exchange groups in preference order, only applied when ssl.Provider=OPENSSL, the first one is the post-quantum hybrid (ML-KEM).\n"
+                    + "If the SSL library does not support the configured groups, a warning is logged and the library default is used.\n"
+                    + "Set to empty to always use the library default.")
+    protected String[] tlsGroups = SslUtil.DEFAULT_TLS_GROUPS.split(",\\s*");
     @Config(key = ID + ".ssl.Provider", defaultValue = "OPENSSL", desc = "ssl provider: OPENSSL (default), OPENSSL_REFCNT,  JDK")
     protected SslProvider sslProvider = SslProvider.OPENSSL;
 
@@ -245,9 +256,13 @@ abstract public class GrpcClientConfig extends BootConfig {
             nameResolverRegistry.register(nameResolverProvider);
         }
         if (tmf == null && defaultTrustStore == DefaultTrustStore.TrustAll) { // ignore Server Certificate
+            // REF283-3.P0
+            logger.warn("SECURITY WARNING: {}.ssl.TrustStore.Default=TrustAll disables server certificate verification (MITM risk), use JDK or a truststore in production", ID);
             tmf = io.grpc.netty.shaded.io.netty.handler.ssl.util.InsecureTrustManagerFactory.INSTANCE;
         }
-        channelBuilder = initNettyChannelBuilder(nameResolverProvider, loadBalancingPolicy.getValue(), uri, kmf, tmf, overrideAuthority, ciphers, sslProvider, tlsProtocols);
+        // REF283-3.P1
+        channelBuilder = initNettyChannelBuilder(nameResolverProvider, loadBalancingPolicy.getValue(), uri, kmf, tmf, overrideAuthority, ciphers, sslProvider, tlsGroups, tlsProtocols);
+
         overrideDefaultConfig(channelBuilder);
         for (GrpcClient listener : listeners) {
             listener.updateChannelBuilder(channelBuilder);
@@ -342,8 +357,19 @@ abstract public class GrpcClientConfig extends BootConfig {
         return initNettyChannelBuilder(nameResolverProvider, loadBalancingPolicy.getValue(), uri, keyManagerFactory, trustManagerFactory, overrideAuthority, ciphers, SslProvider.OPENSSL, tlsVersionProtocols);
     }
 
+    // REF283-3.P1
     public static NettyChannelBuilder initNettyChannelBuilder(NameResolverProvider nameResolverProvider, String loadBalancingPolicy, URI uri, @Nullable KeyManagerFactory keyManagerFactory, @Nullable TrustManagerFactory trustManagerFactory,
                                                               @Nullable String overrideAuthority, @Nullable Iterable<String> ciphers, @Nullable SslProvider sslProvider, @Nullable String... tlsProtocols) throws SSLException {
+        return initNettyChannelBuilder(nameResolverProvider, loadBalancingPolicy, uri, keyManagerFactory, trustManagerFactory, overrideAuthority, ciphers, sslProvider, (String[]) null, tlsProtocols);
+    }
+
+    /**
+     * REF283-3.P1
+     *
+     * @param tlsGroups TLS key exchange groups in preference order, library default if null or empty
+     */
+    public static NettyChannelBuilder initNettyChannelBuilder(NameResolverProvider nameResolverProvider, String loadBalancingPolicy, URI uri, @Nullable KeyManagerFactory keyManagerFactory, @Nullable TrustManagerFactory trustManagerFactory,
+                                                              @Nullable String overrideAuthority, @Nullable Iterable<String> ciphers, @Nullable SslProvider sslProvider, @Nullable String[] tlsGroups, @Nullable String... tlsProtocols) throws SSLException {
         final NettyChannelBuilder channelBuilder;
         if (nameResolverProvider != null) {// use client side load balancing
             // register
@@ -390,7 +416,23 @@ abstract public class GrpcClientConfig extends BootConfig {
             if (ciphers != null) {
                 sslBuilder.ciphers(ciphers);
             }
-            SslContext sslContext = sslBuilder.build();
+            SslContext sslContext = null;
+            if (tlsGroups != null && tlsGroups.length > 0) {
+                Logger log = LogManager.getLogger(GrpcClientConfig.class);
+                if (sslProvider == SslProvider.OPENSSL || sslProvider == SslProvider.OPENSSL_REFCNT) {
+                    try {
+                        sslContext = sslBuilder.option(OpenSslContextOption.GROUPS, tlsGroups).build();
+                    } catch (Exception ex) {
+                        log.warn("TLS key exchange groups " + Arrays.asList(tlsGroups) + " are not supported by the SSL library, fall back to its default groups: " + ex);
+                        sslBuilder.option(OpenSslContextOption.GROUPS, null);
+                    }
+                } else {
+                    log.warn("ssl.Groups is ignored because ssl.Provider=" + sslProvider + " (only OPENSSL supports it)");
+                }
+            }
+            if (sslContext == null) {
+                sslContext = sslBuilder.build();
+            }
             channelBuilder.sslContext(sslContext).useTransportSecurity();
         }
         return channelBuilder;

@@ -103,7 +103,7 @@ public class LdapAgent implements Closeable {
             tempCfg.put(Context.SECURITY_CREDENTIALS, bindingPassword);
         }
         if (isSSLEnabled) {// Specify SSL
-            tempCfg.put(Context.SECURITY_PROTOCOL, sslProtocol);//"TLSv1.3"
+            tempCfg.put(Context.SECURITY_PROTOCOL, sslProtocol);
             if (ldapSSLConnectionFactoryClassName != null) {
                 tempCfg.put("java.naming.ldap.factory.socket", ldapSSLConnectionFactoryClassName);
             }
