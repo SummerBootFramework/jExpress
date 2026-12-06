@@ -676,11 +676,12 @@ public class EncryptorUtil {
         // Turn the encoded key into a real RSA public key.
         // Public keys are encoded in X.509.
         EncodedKeySpec keySpec = new X509EncodedKeySpec(permData);
-        return keyFactory(algorithm).generatePublic(keySpec); // REF283-5
+        KeyFactory factory = KeyFactory.getInstance(algorithm); // REF283-5
+        return factory.generatePublic(keySpec);
     }
 
     // REF283-5
-    private static KeyFactory keyFactory(String algorithm) throws NoSuchAlgorithmException {
+    public static KeyFactory keyFactory(String algorithm) throws NoSuchAlgorithmException {
         try {
             return KeyFactory.getInstance(algorithm);
         } catch (NoSuchAlgorithmException ex) { // e.g. ML-DSA / ML-KEM on JDK < 24

@@ -43,6 +43,7 @@ import java.security.Provider;
 import java.security.PublicKey;
 import java.security.SecureRandom;
 import java.security.Signature;
+import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Arrays;
 
@@ -61,6 +62,7 @@ import java.util.Arrays;
  *
  * @author Changski Tie Zheng Zhang 张铁铮, 魏泽北, 杜旺财, 杜富贵
  */
+
 public class PqcKemUtil {
 
     public enum KemType {
@@ -87,13 +89,36 @@ public class PqcKemUtil {
         }
 
         static KemType of(PublicKey key) throws GeneralSecurityException {
+            String name = key.getAlgorithm();
+            // keys loaded from X.509/PKCS#8 only report the generic "ML-KEM", the parameter set is in the key itself
+            if (key instanceof org.bouncycastle.jcajce.interfaces.MLKEMKey mk && mk.getParameterSpec() != null) {
+                name = mk.getParameterSpec().getName();
+            }
             for (KemType t : values()) {
-                if (t.keyAlgorithm.equalsIgnoreCase(key.getAlgorithm())) {
+                if (t.keyAlgorithm.equalsIgnoreCase(name)) {
                     return t;
                 }
             }
             throw new GeneralSecurityException("Not an ML-KEM-768/1024 public key: " + key.getAlgorithm());
         }
+    }
+
+    /**
+     * Keys loaded through another provider (e.g. the JDK 24+ one) are re-imported into BouncyCastle,
+     * so the ML-KEM parameter set is known and the KEM operations accept them.
+     */
+    private static PublicKey toBc(PublicKey key) throws GeneralSecurityException {
+        if (key instanceof org.bouncycastle.jcajce.interfaces.MLKEMKey) {
+            return key;
+        }
+        return KeyFactory.getInstance("ML-KEM", bc()).generatePublic(new X509EncodedKeySpec(key.getEncoded()));
+    }
+
+    private static PrivateKey toBc(PrivateKey key) throws GeneralSecurityException {
+        if (key instanceof org.bouncycastle.jcajce.interfaces.MLKEMKey) {
+            return key;
+        }
+        return KeyFactory.getInstance("ML-KEM", bc()).generatePrivate(new PKCS8EncodedKeySpec(key.getEncoded()));
     }
 
     private static Provider bc() {
@@ -130,6 +155,7 @@ public class PqcKemUtil {
     }
 
     public static byte[] encrypt(PublicKey publicKey, byte[] plainData) throws GeneralSecurityException {
+        publicKey = toBc(publicKey);
         KemType type = KemType.of(publicKey);
         KeyGenerator kg = KeyGenerator.getInstance("ML-KEM", bc());
         kg.init(new KEMGenerateSpec(publicKey, "AES", AES_KEY_BITS), RANDOM);
@@ -165,7 +191,7 @@ public class PqcKemUtil {
         buf.get(encrypted);
 
         KeyGenerator kg = KeyGenerator.getInstance("ML-KEM", bc());
-        kg.init(new KEMExtractSpec(privateKey, kemCiphertext, "AES", AES_KEY_BITS));
+        kg.init(new KEMExtractSpec(toBc(privateKey), kemCiphertext, "AES", AES_KEY_BITS));
         SecretKey sk = kg.generateKey();
         return aesGcm(Cipher.DECRYPT_MODE, sk.getEncoded(), iv, Arrays.copyOf(envelope, headerLen), encrypted);
     }
@@ -174,6 +200,7 @@ public class PqcKemUtil {
      * Hybrid encryption: the data stays confidential unless both ML-KEM and X25519 are broken.
      */
     public static byte[] encryptHybrid(PublicKey mlKemPublicKey, PublicKey x25519PublicKey, byte[] plainData) throws GeneralSecurityException {
+        mlKemPublicKey = toBc(mlKemPublicKey);
         KemType type = KemType.of(mlKemPublicKey);
         KeyGenerator kg = KeyGenerator.getInstance("ML-KEM", bc());
         kg.init(new KEMGenerateSpec(mlKemPublicKey, "AES", AES_KEY_BITS), RANDOM);
@@ -224,7 +251,7 @@ public class PqcKemUtil {
         buf.get(encrypted);
 
         KeyGenerator kg = KeyGenerator.getInstance("ML-KEM", bc());
-        kg.init(new KEMExtractSpec(mlKemPrivateKey, kemCiphertext, "AES", AES_KEY_BITS));
+        kg.init(new KEMExtractSpec(toBc(mlKemPrivateKey), kemCiphertext, "AES", AES_KEY_BITS));
         byte[] pqSecret = kg.generateKey().getEncoded();
         PublicKey ephemeralPublic = KeyFactory.getInstance("X25519").generatePublic(new X509EncodedKeySpec(epk));
         byte[] ecSecret = x25519(x25519PrivateKey, ephemeralPublic);
@@ -239,12 +266,13 @@ public class PqcKemUtil {
      */
     public static byte[] sign(PrivateKey senderSigningKey, byte[] envelope) throws GeneralSecurityException {
         Signature signature = newSignature(senderSigningKey);
-        signature.initSign(senderSigningKey, RANDOM);
+        signature.initSign(toBcDsa(senderSigningKey), RANDOM);
         signature.update(envelope);
         byte[] sig = signature.sign();
         return ByteBuffer.allocate(SIGNED_MAGIC.length + 4 + sig.length + envelope.length)
                 .put(SIGNED_MAGIC).putInt(sig.length).put(sig).put(envelope).array();
     }
+
 
     /**
      * @return the verified inner envelope
@@ -266,7 +294,7 @@ public class PqcKemUtil {
         byte[] envelope = new byte[buf.remaining()];
         buf.get(envelope);
         Signature signature = newSignature(senderVerifyKey);
-        signature.initVerify(senderVerifyKey);
+        signature.initVerify(toBcDsa(senderVerifyKey));
         signature.update(envelope);
         if (!signature.verify(sig)) {
             throw new GeneralSecurityException("Invalid signature");
@@ -282,6 +310,22 @@ public class PqcKemUtil {
         return decrypt(recipientPrivateKey, verify(senderVerifyKey, signedEnvelope)); // verify first, so forged envelopes never reach the KEM
     }
 
+
+    private static PrivateKey toBcDsa(PrivateKey key) throws GeneralSecurityException {
+        if (key.getAlgorithm() == null || !key.getAlgorithm().toUpperCase().startsWith("ML-DSA")
+                || key instanceof org.bouncycastle.jcajce.interfaces.MLDSAKey) {
+            return key;
+        }
+        return KeyFactory.getInstance("ML-DSA", bc()).generatePrivate(new PKCS8EncodedKeySpec(key.getEncoded()));
+    }
+
+    private static PublicKey toBcDsa(PublicKey key) throws GeneralSecurityException {
+        if (key.getAlgorithm() == null || !key.getAlgorithm().toUpperCase().startsWith("ML-DSA")
+                || key instanceof org.bouncycastle.jcajce.interfaces.MLDSAKey) {
+            return key;
+        }
+        return KeyFactory.getInstance("ML-DSA", bc()).generatePublic(new X509EncodedKeySpec(key.getEncoded()));
+    }
 
     private static Signature newSignature(Key key) throws GeneralSecurityException {
         String alg = key.getAlgorithm() == null ? "" : key.getAlgorithm().toUpperCase();

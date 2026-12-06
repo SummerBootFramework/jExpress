@@ -26,6 +26,8 @@
 
 ### REF283-5: Post-quantum hardening (follow-up of REF283-3)
 
+- 🐛 **ML-KEM / ML-DSA keys loaded from files**: on JDK 24+ the JDK provider returns keys named just `ML-KEM`/`ML-DSA`, which caused `InvalidKeyException` (e.g. `algorithm.Asymmetric=ML-KEM-1024`).
+  `PqcKemUtil` and `MlDsaJwsAlgorithm` now re-import such keys into BouncyCastle and detect the parameter set from the key.
 - ✨ **TLSv1.2 removed from defaults**: `ssl.Protocols` (NIO server, gRPC client) now defaults to `TLSv1.3` only, so TLSv1.2 downgrade cannot bypass the ML-KEM hybrid key exchange. ⚠️ Peers that only
   support TLSv1.2 can no longer connect; to restore legacy compatibility explicitly set `ssl.Protocols=TLSv1.2, TLSv1.3`.
 - ✨ **Key strength check**: a warning is logged for keystore entries with RSA < 3072 bits or EC < 384 bits (quantum-vulnerable); plan migration to ML-DSA (FIPS 204) when the TLS stack supports it.

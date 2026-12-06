@@ -169,9 +169,9 @@ public class NioConfig extends BootConfig {
 
     // REF283-3.P1
     @Config(key = ID + ".ssl.Groups", defaultValue = "X25519MLKEM768, X25519, secp256r1, secp384r1",
-            desc = "TLS key exchange groups in preference order, only applied when ssl.Provider=OPENSSL, the first one is the post-quantum hybrid (ML-KEM).\n"
-                    + "If the SSL library does not support the configured groups, a warning is logged and the library default is used.\n"
-                    + "Set to empty to always use the library default.")
+            desc = "TLS key exchange groups (CSV) in preference order, only applied when ssl.Provider=OPENSSL, the post-quantum hybrid (ML-KEM) first, then classical fallbacks. \n"
+                    + "Groups unknown to the SSL library are ignored and logged as warnings, the handshake only fails if none is supported. Set to empty to always use the library default. \n"
+                    + "To strictly allow the post-quantum hybrid key exchange only, set it to X25519MLKEM768 (ssl.Groups of each component can also override it)")
     protected String[] tlsGroups = {"X25519MLKEM768", "X25519", "secp256r1", "secp384r1"};
 
     // REF283-3.P1
