@@ -68,6 +68,13 @@ public class SslUtil {
      */
     public static final String DEFAULT_TLS_GROUPS = "X25519MLKEM768, X25519, secp256r1, secp384r1";
 
+    // REF283-3.P1:
+    public static final String DEFAULT_TLS_GROUPS_DESC = "TLS key exchange groups (CSV) in preference order, the first one is the post-quantum hybrid (ML-KEM), then classical fallbacks.\n"
+            + "Server and gRPC components only apply it when ssl.Provider=OPENSSL (ignored with a warning for the JDK provider); HTTP and MQTT clients apply it through the JDK TLS stack, where X25519MLKEM768 requires JDK 25.0.5+ (JDK 24+ builds without it ignore it).\n"
+            + "Groups unknown to the SSL library are ignored and logged as warnings, the handshake only fails if none is supported; "
+            + "if the SSL library rejects the whole list, a warning is logged and the library default is used.\n"
+            + "To strictly allow the post-quantum hybrid key exchange only (reject all non-post-quantum peers), set it to X25519MLKEM768. Set to empty to always use the library/JDK default.";
+
     /**
      * REF283-3.P1: Builds SSL parameters with the specified key exchange groups.
      *

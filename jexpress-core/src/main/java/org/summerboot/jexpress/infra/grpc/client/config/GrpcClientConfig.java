@@ -149,10 +149,7 @@ abstract public class GrpcClientConfig extends BootConfig {
     @Config(key = ID + ".ssl.ciphers")
     protected List<String> ciphers;
     // REF283-3.P1
-    @Config(key = ID + ".ssl.Groups", defaultValue = SslUtil.DEFAULT_TLS_GROUPS,
-            desc = "TLS key exchange groups in preference order, only applied when ssl.Provider=OPENSSL, the first one is the post-quantum hybrid (ML-KEM).\n"
-                    + "If the SSL library does not support the configured groups, a warning is logged and the library default is used.\n"
-                    + "Set to empty to always use the library default.")
+    @Config(key = ID + ".ssl.Groups", defaultValue = SslUtil.DEFAULT_TLS_GROUPS, desc = SslUtil.DEFAULT_TLS_GROUPS_DESC)
     protected String[] tlsGroups = SslUtil.DEFAULT_TLS_GROUPS.split(",\\s*");
     @Config(key = ID + ".ssl.Provider", defaultValue = "OPENSSL", desc = "ssl provider: OPENSSL (default), OPENSSL_REFCNT,  JDK")
     protected SslProvider sslProvider = SslProvider.OPENSSL;

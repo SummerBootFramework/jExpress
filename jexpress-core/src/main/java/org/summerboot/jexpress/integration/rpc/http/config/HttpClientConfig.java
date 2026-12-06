@@ -123,9 +123,7 @@ abstract public class HttpClientConfig extends BootConfig {
     protected volatile String tlsProtocol = SslUtil.DEFAULT_PROTOCOL;
 
     // REF283-3.P1
-    @Config(key = ID + ".ssl.Groups", defaultValue = SslUtil.DEFAULT_TLS_GROUPS,
-            desc = "TLS key exchange groups in preference order, the first one is the post-quantum hybrid (ML-KEM), supported by the JDK 24+ only, unknown groups are ignored.\n"
-                    + "Set to empty to use the JDK default.")
+    @Config(key = ID + ".ssl.Groups", defaultValue = SslUtil.DEFAULT_TLS_GROUPS, desc = SslUtil.DEFAULT_TLS_GROUPS_DESC)
     protected volatile String[] tlsGroups = SslUtil.DEFAULT_TLS_GROUPS.split(",\\s*");
 
     protected static final String KEY_kmf_key = ID + ".ssl.KeyStore";
