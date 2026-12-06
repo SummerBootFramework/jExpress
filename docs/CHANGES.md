@@ -20,7 +20,7 @@
     - Set it to `Basic` to restore the JDK behavior (disable Basic)
     - Updated the config description to state the default and valid values
 
-### REF283-3: Post-quantum hardening - Security patch.
+### REF283-3: Post-quantum hardening - Security patch, requires JDK 25.0.5+ (Tested on Eclipse Temurin 25.0.5+)
 
 ### REF283-4: Post-quantum hardening - Add a handshake-complete listener that logs when a peer negotiates TLS 1.2 or lower.
 

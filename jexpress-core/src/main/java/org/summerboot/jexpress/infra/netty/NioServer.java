@@ -181,7 +181,7 @@ public class NioServer {
         }
 
         // Configure the server.
-        //boss and work groups
+        //boss and worker groups
 
         int bossSize = Math.max(0, nioCfg.getNioEventLoopGroupAcceptorSize());
         int workerSize = Math.max(0, nioCfg.getNioEventLoopGroupWorkerSize());
