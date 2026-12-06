@@ -20,6 +20,7 @@ import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jws;
 import io.jsonwebtoken.JwtBuilder;
 import io.jsonwebtoken.JwtParser;
+import io.jsonwebtoken.JwtParserBuilder;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import io.jsonwebtoken.security.MacAlgorithm;
@@ -31,6 +32,7 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 import java.security.Key;
 import java.security.KeyPair;
+import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.time.Duration;
 import java.util.Base64;
@@ -184,9 +186,35 @@ public class JwtUtil {
 
     public static String createJWT(Key privateKey, JwtBuilder builder, Duration ttl) {
         setJwtExpireTime(builder, ttl);
-        builder.issuedAt(new Date()).signWith(privateKey);
+        builder.issuedAt(new Date());
+        if (MlDsaJwsAlgorithm.isMlDsa(privateKey)) { // REF283-5: post-quantum signature, not auto-detected by JJWT
+            builder.signWith((PrivateKey) privateKey, MlDsaJwsAlgorithm.forKey(privateKey));
+        } else {
+            builder.signWith(privateKey);
+        }
         // Builds the JWT and serializes it to a compact, URL-safe string
         return builder.compact();
+    }
+
+    /**
+     * REF283-5: Builds a parser for the verification key, ML-DSA (post-quantum) algorithms are registered automatically.
+     *
+     * @param verifyKey SecretKey (HMAC) or PublicKey (RSA, EC, ML-DSA)
+     */
+    public static JwtParser buildParser(Key verifyKey) {
+        JwtParserBuilder builder = Jwts.parser()
+                .json(new Jackson3Deserializer(jackson3ObjectMapper)); // REF275-1: Enforce JJWT to use Jackson 3
+        if (verifyKey instanceof SecretKey secretKey) {
+            builder.verifyWith(secretKey);
+        } else if (verifyKey instanceof PublicKey publicKey) {
+            if (MlDsaJwsAlgorithm.isMlDsa(publicKey)) {
+                builder.sig().add(MlDsaJwsAlgorithm.forKey(publicKey)); // only the algorithm matching the key, prevents alg confusion
+            }
+            builder.verifyWith(publicKey);
+        } else {
+            throw new IllegalArgumentException("Unsupported Key type: " + (verifyKey == null ? null : verifyKey.getClass().getName()));
+        }
+        return builder.build();
     }
 
     public static Jws<Claims> parseJWT(Key verifyKey, String token) {
@@ -208,11 +236,13 @@ public class JwtUtil {
     }
 
     public static Jws<Claims> parseJWT(PublicKey publicKey, String token) {
+        /* REF283-5
         JwtParser parser = Jwts.parser() // (1)
                 .json(new Jackson3Deserializer(jackson3ObjectMapper)) // REF275-1: Enforce JJWT to use Jackson 3
                 .verifyWith(publicKey) // (2)
                 .build(); // (3)
-        return parseJWT(parser, token); // (4)
+        return parseJWT(parser, token); // (4)*/
+        return parseJWT(buildParser(publicKey), token); // REF283-5
     }
 
     /*public static Jws<Claims> parseJWT(byte[] jwtRootSigningKey, String token) {

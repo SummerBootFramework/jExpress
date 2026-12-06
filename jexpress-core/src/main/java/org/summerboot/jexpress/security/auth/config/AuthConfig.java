@@ -32,6 +32,7 @@ import org.summerboot.jexpress.integration.ldap.ssl.LdapSslConnectionFactory1;
 import org.summerboot.jexpress.security.EncryptorUtil;
 import org.summerboot.jexpress.security.SecurityUtil;
 import org.summerboot.jexpress.security.auth.RoleMapping;
+import org.summerboot.jexpress.security.ssl.SslUtil;
 import org.summerboot.jexpress.security.token.jwt.JwtUtil;
 
 import javax.crypto.SecretKey;
@@ -136,8 +137,8 @@ public class AuthConfig extends BootConfig {
         generateTemplate = true;
     }
 
-    @Config(key = "ldap.ssl.protocol", defaultValue = "TLSv1.3", desc = DESC_TLS_PROTOCOL)
-    protected volatile String ldapTLSProtocol;
+    @Config(key = "ldap.ssl.protocol", defaultValue = SslUtil.DEFAULT_PROTOCOL, desc = DESC_TLS_PROTOCOL)
+    protected volatile String ldapTLSProtocol = SslUtil.DEFAULT_PROTOCOL;
 
     @Config(key = "ldap.SSLConnectionFactoryClass")
     protected volatile String ldapSSLConnectionFactoryClassName;
@@ -175,7 +176,9 @@ public class AuthConfig extends BootConfig {
                     + "step4. encrypt and convert private key from PKCS#1 to PKCS#8: openssl pkcs8 -topk8 -inform PEM -outform PEM -in private_unencrypted.pem -out " + JWT_PRIVATE_KEY_FILE + "\n"
                     + "In case need to re-encrypt: openssl pkcs8 -topk8 -v2 aes256 -in " + JWT_PRIVATE_KEY_FILE + " -out new.key")
     @Config(key = KEY_privateKeyFile,
-            desc = "Path to an encrypted RSA private key file in PKCS#8 format with minimal 2048 key size",
+            // REF283-5
+            desc = "Path to an encrypted private key file in PKCS#8 format: RSA with minimal 3072 key size (2048 is quantum-vulnerable and weak), or post-quantum ML-DSA-44/65/87 (FIPS 204, JWS alg ML-DSA-65 etc.).\n"
+                    + "For ML-DSA set algorithm.Asymmetric=ML-DSA in boot.conf so the public key can be loaded, generate keys with OpenSSL 3.5+: openssl genpkey -algorithm ML-DSA-65",
             callbackMethodName4Dump = "generateTemplate_privateKeyFile")
     protected volatile File privateKeyFile;
 
@@ -302,9 +305,11 @@ public class AuthConfig extends BootConfig {
         if (publicKeyFile != null) {
             createIfNotExist(JWT_PUBLIC_KEY_FILE, JWT_PUBLIC_KEY_FILE);
             PublicKey publicKey = EncryptorUtil.loadPublicKey(EncryptorUtil.KeyFileType.PKCS12, publicKeyFile);
+            /* REF283-5
             jwtParser = Jwts.parser() // (1)
                     .verifyWith(publicKey) // (2)
-                    .build(); // (3)
+                    .build(); // (3)*/
+            jwtParser = JwtUtil.buildParser(publicKey); // REF283-5: RSA, EC or ML-DSA (post-quantum)
         }
         // pre-compile regexes for whitelist and blacklist
         if (jwtFilterWhitelist != null) {

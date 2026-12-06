@@ -341,7 +341,8 @@ abstract public class SummerApplication extends SummerBigBang {
                     log.trace("5a. binding gRPC on {}:{}", host, port);
                     try (var a = Timeout.watch("starting gRPC Server at " + host + ":" + port, timeoutMs).withDesc(timeoutDesc)) {
                         boolean useVirtualThread = grpcServerConfig.getTpeThreadingMode().equals(GrpcServerConfig.ThreadingMode.VirtualThread);
-                        GrpcServer grpcServer = new GrpcServer(host, port, grpcServerConfig.getKmf(), grpcServerConfig.getTmf(), grpcServerConfig.getTpe(), useVirtualThread, doReport, nioListener, serverInterceptor);
+                        // REF283-5
+                        GrpcServer grpcServer = new GrpcServer(host, port, grpcServerConfig.getKmf(), grpcServerConfig.getTmf(), grpcServerConfig.getTlsProtocols(), grpcServerConfig.getTlsGroups(), grpcServerConfig.getSslProvider(), grpcServerConfig.getTpe(), useVirtualThread, doReport, nioListener, serverInterceptor);
                         grpcServer.overrideDefaultConfig(grpcServerConfig);
                         doReport = false;
                         for (Class<? extends BindableService> c : grpcBindableServiceImplClasses) {

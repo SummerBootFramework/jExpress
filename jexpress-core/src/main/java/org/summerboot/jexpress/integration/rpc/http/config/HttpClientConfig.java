@@ -33,6 +33,7 @@ import tools.jackson.dataformat.xml.XmlMapper;
 import javax.net.ssl.KeyManager;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLParameters;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
 import java.io.File;
@@ -118,8 +119,12 @@ abstract public class HttpClientConfig extends BootConfig {
 
     //3.1 HTTP Client Security
     @ConfigHeader(title = "1. HTTP Client Security")
-    @Config(key = ID + ".ssl.protocol", defaultValue = "TLSv1.3", desc = DESC_TLS_PROTOCOL)
-    protected volatile String tlsProtocol = "TLSv1.3";
+    @Config(key = ID + ".ssl.protocol", defaultValue = SslUtil.DEFAULT_PROTOCOL, desc = DESC_TLS_PROTOCOL)
+    protected volatile String tlsProtocol = SslUtil.DEFAULT_PROTOCOL;
+
+    // REF283-3.P1
+    @Config(key = ID + ".ssl.Groups", defaultValue = SslUtil.DEFAULT_TLS_GROUPS, desc = SslUtil.DEFAULT_TLS_GROUPS_DESC)
+    protected volatile String[] tlsGroups = SslUtil.DEFAULT_TLS_GROUPS.split(",\\s*");
 
     protected static final String KEY_kmf_key = ID + ".ssl.KeyStore";
     protected static final String KEY_kmf_StorePwdKey = ID + ".ssl.KeyStorePwd";
@@ -418,6 +423,11 @@ abstract public class HttpClientConfig extends BootConfig {
         }
         if (sslContext != null) {
             httpClientBuilder.sslContext(sslContext);
+            // REF283-3.P1
+            SSLParameters namedGroupsParameters = SslUtil.buildNamedGroupsParameters(tlsGroups);
+            if (namedGroupsParameters != null) {
+                httpClientBuilder.sslParameters(namedGroupsParameters);
+            }
         }
 
         if (proxyAuthTunnelingDisabledSchemes == null) {
@@ -513,6 +523,10 @@ abstract public class HttpClientConfig extends BootConfig {
 
     public String getTlsProtocol() {
         return tlsProtocol;
+    }
+
+    public String[] getTlsGroups() {
+        return tlsGroups;
     }
 
     public Boolean isHostnameVerificationEnabled() {

@@ -19,6 +19,7 @@ package org.summerboot.jexpress.infra.grpc.server.config;
 import com.fasterxml.jackson.annotation.JsonAutoDetect;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import io.grpc.ServerBuilder;
+import io.grpc.netty.shaded.io.netty.handler.ssl.SslProvider;
 import org.summerboot.jexpress.annotation.config.Config;
 import org.summerboot.jexpress.annotation.config.ConfigHeader;
 import org.summerboot.jexpress.boot.BootConstants;
@@ -26,6 +27,7 @@ import org.summerboot.jexpress.boot.config.BootConfig;
 import org.summerboot.jexpress.boot.config.ConfigUtil;
 import org.summerboot.jexpress.integration.HealthMonitor;
 import org.summerboot.jexpress.security.SecurityUtil;
+import org.summerboot.jexpress.security.ssl.SslUtil;
 import org.summerboot.jexpress.util.net.GeoIpUtil;
 
 import javax.net.ssl.KeyManagerFactory;
@@ -141,6 +143,17 @@ public class GrpcServerConfig extends BootConfig {
             desc = DESC_TMF_SERVER)
     @JsonIgnore
     protected volatile TrustManagerFactory tmf;
+
+    // REF283-3.P1
+    @Config(key = ID + ".ssl.Protocols", defaultValue = SslUtil.DEFAULT_PROTOCOLS, desc = DESC_TLS_PROTOCOL)
+    protected String[] tlsProtocols = SslUtil.DEFAULT_PROTOCOLS.split(",\\s*");
+    // REF283-3.P1
+    @Config(key = ID + ".ssl.Groups", defaultValue = SslUtil.DEFAULT_TLS_GROUPS, desc = SslUtil.DEFAULT_TLS_GROUPS_DESC)
+    protected String[] tlsGroups = SslUtil.DEFAULT_TLS_GROUPS.split(",\\s*");
+    // REF283-3.P1
+    @Config(key = ID + ".ssl.Provider", defaultValue = "OPENSSL", desc = "ssl provider: OPENSSL (default), OPENSSL_REFCNT, JDK")
+    protected SslProvider sslProvider = SslProvider.OPENSSL;
+
 
     // 4. NettyChannelBuilder settings
     @ConfigHeader(title = "4. " + ID + " ServerBuilder Settings",
@@ -331,6 +344,18 @@ public class GrpcServerConfig extends BootConfig {
 
     public TrustManagerFactory getTmf() {
         return tmf;
+    }
+
+    public String[] getTlsProtocols() {
+        return tlsProtocols;
+    }
+
+    public String[] getTlsGroups() {
+        return tlsGroups;
+    }
+
+    public SslProvider getSslProvider() {
+        return sslProvider;
     }
 
     public boolean isPrestartAllCoreThreads() {

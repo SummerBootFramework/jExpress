@@ -123,7 +123,7 @@ public class EncryptorUtil {
 
 
     // security provider
-    public static final BouncyCastleProvider PROVIDER = new BouncyCastleProvider();
+    public static final BouncyCastleProvider PROVIDER = BcProvider.get(); // REF283-5
 
     public enum KeyFileType {
         X509, Certificate, PKCS12, JKS, PKCS8
@@ -471,7 +471,7 @@ public class EncryptorUtil {
     }
 
     public static KeyPair generateKeyPairEC() throws NoSuchAlgorithmException, InvalidKeySpecException, InvalidAlgorithmParameterException, NoSuchProviderException {
-        return generateKeyPair("EC", 256);// secp256r1 , secp384r1, secp521r1
+        return generateKeyPair("EC", 384);// secp384r1; 256-bit curves are the first to be affected by quantum attacks
     }
 
     /**
@@ -489,21 +489,27 @@ public class EncryptorUtil {
     public static KeyPair generateKeyPair(String keyfactoryAlgorithm, int size) throws NoSuchAlgorithmException, InvalidKeySpecException, InvalidAlgorithmParameterException, NoSuchProviderException {
         if (keyfactoryAlgorithm == null) {
             keyfactoryAlgorithm = "EC";
-            size = 256; // default to EC with 256 bits
+            size = 384; // default to EC-384
         }
         keyfactoryAlgorithm = keyfactoryAlgorithm.toUpperCase();
+        // REF283-3.P1
+        if (keyfactoryAlgorithm.startsWith("ML-KEM")) { // post-quantum KEM, size is ignored: ML-KEM-1024 (default) or ML-KEM-768
+            return PqcKemUtil.generateKeyPair("ML-KEM-768".equals(keyfactoryAlgorithm) ? PqcKemUtil.KemType.ML_KEM_768 : PqcKemUtil.KemType.ML_KEM_1024); // ML-KEM or ML-KEM-1024 (default, CNSA 2.0)
+        }
+
         KeyPairGenerator kpg;
         switch (keyfactoryAlgorithm) {
-            case "RSA", "DSA", "DH" -> {
+            case "RSA", "DH" -> {
                 if (size < 2048) {
-                    throw new InvalidAlgorithmParameterException("RSA key size must be at least 2048 bits.");
+                    throw new InvalidAlgorithmParameterException(keyfactoryAlgorithm + " key size must be at least 2048 bits."); // REF283-5
                 }
                 kpg = KeyPairGenerator.getInstance(keyfactoryAlgorithm);
                 kpg.initialize(size);
             }
-            case "EDSA" -> {
-                kpg = KeyPairGenerator.getInstance(keyfactoryAlgorithm, "BC");
-            }
+            // REF283-5
+            case "DSA" -> throw new NoSuchAlgorithmException("DSA is deprecated and not supported, use EC, Ed25519 or RSA instead.");
+            // REF283-5
+            case "ED25519", "ED448", "EDDSA" -> kpg = KeyPairGenerator.getInstance("EDDSA".equals(keyfactoryAlgorithm) ? "Ed25519" : keyfactoryAlgorithm.replace("ED", "Ed"));
             case "EC" -> {
                 if (size < 256) {
                     throw new InvalidAlgorithmParameterException("EC key size must be at least 256 bits.");
@@ -518,12 +524,12 @@ public class EncryptorUtil {
         return kpg.generateKeyPair();
     }
 
-    private static ECGenParameterSpec getECCurveName(int size) {
+    private static ECGenParameterSpec getECCurveName(int size) throws InvalidAlgorithmParameterException {
         return new ECGenParameterSpec(switch (size) {
             case 256 -> "secp256r1"; // NIST P-256
             case 384 -> "secp384r1";
             case 521 -> "secp521r1";
-            default -> "secp256r1";// use 256 by default
+            default -> throw new InvalidAlgorithmParameterException("Unsupported EC key size: " + size + ", valid values: 256, 384, 521"); // REF283-5
         });
     }
 
@@ -670,9 +676,19 @@ public class EncryptorUtil {
         // Turn the encoded key into a real RSA public key.
         // Public keys are encoded in X.509.
         EncodedKeySpec keySpec = new X509EncodedKeySpec(permData);
-        KeyFactory keyFactory = KeyFactory.getInstance(algorithm);
-        return keyFactory.generatePublic(keySpec);
+        KeyFactory factory = KeyFactory.getInstance(algorithm); // REF283-5
+        return factory.generatePublic(keySpec);
     }
+
+    // REF283-5
+    public static KeyFactory keyFactory(String algorithm) throws NoSuchAlgorithmException {
+        try {
+            return KeyFactory.getInstance(algorithm);
+        } catch (NoSuchAlgorithmException ex) { // e.g. ML-DSA / ML-KEM on JDK < 24
+            return KeyFactory.getInstance(algorithm, BcProvider.provider());
+        }
+    }
+
 
     public static PrivateKey loadPrivateKey(File pemFile) throws IOException, InvalidKeySpecException, NoSuchAlgorithmException {
         return loadPrivateKey(pemFile, ALGORITHM_ASYMMETRIC_KEY);
@@ -686,7 +702,8 @@ public class EncryptorUtil {
     public static PrivateKey loadPrivateKey(byte[] pkcs8Data, String algorithm) throws InvalidKeySpecException, NoSuchAlgorithmException {
         // Turn the encoded key into a real RSA private key.
         // Private keys are encoded in PKCS#8.
-        KeyFactory keyFactory = KeyFactory.getInstance(algorithm);
+        //KeyFactory keyFactory = KeyFactory.getInstance(algorithm);
+        KeyFactory keyFactory = keyFactory(algorithm); // REF283-5
         PKCS8EncodedKeySpec keySpec = new PKCS8EncodedKeySpec(pkcs8Data);
         PrivateKey privateKey = keyFactory.generatePrivate(keySpec);
 
@@ -773,6 +790,20 @@ public class EncryptorUtil {
         return pkcs8Data;
     }
 
+    // REF283-5
+    private static final java.util.concurrent.atomic.AtomicBoolean PQC_WARNED = new java.util.concurrent.atomic.AtomicBoolean();
+
+    // REF283-5
+    private static void warnQuantumVulnerableOnce(Key key) {
+        if (PQC_WARNED.compareAndSet(false, true)) {
+            org.apache.logging.log4j.LogManager.getLogger(EncryptorUtil.class).warn(
+                    "Asymmetric encryption with {} is vulnerable to 'harvest now, decrypt later' quantum attacks, "
+                            + "migrate to post-quantum ML-KEM-1024: set algorithm.Asymmetric=ML-KEM-1024 and re-generate keys",
+                    key.getAlgorithm());
+        }
+    }
+
+
     /**
      * @param cipherMode    Cipher.ENCRYPT_MODE(1) or Cipher.DECRYPT_MODE(2)
      * @param asymmetricKey
@@ -785,6 +816,21 @@ public class EncryptorUtil {
      * @throws BadPaddingException
      */
     public static byte[] asymmetric(int cipherMode, Key asymmetricKey, byte[] in) throws NoSuchAlgorithmException, InvalidKeyException, NoSuchPaddingException, IllegalBlockSizeException, BadPaddingException, InvalidAlgorithmParameterException {
+        // REF283-3.P1
+        if (asymmetricKey.getAlgorithm() != null && asymmetricKey.getAlgorithm().toUpperCase().startsWith("ML-KEM")) {
+            // post-quantum: ML-KEM encapsulation + AES-256-GCM envelope, see PqcKemUtil
+            try {
+                return cipherMode == Cipher.ENCRYPT_MODE
+                        ? PqcKemUtil.encrypt((PublicKey) asymmetricKey, in)
+                        : PqcKemUtil.decrypt((PrivateKey) asymmetricKey, in);
+            } catch (ClassCastException ex) {
+                throw new InvalidKeyException("ML-KEM requires a public key to encrypt and a private key to decrypt", ex);
+            } catch (GeneralSecurityException ex) {
+                throw new InvalidKeyException(ex);
+            }
+        }
+
+        warnQuantumVulnerableOnce(asymmetricKey); // REF283-5
         Cipher rsaCipher = Cipher.getInstance(CIPHERS_TRANSFORMATION_ASYMMETRIC);
 
         // REF274-1

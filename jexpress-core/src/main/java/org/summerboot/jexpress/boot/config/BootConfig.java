@@ -28,6 +28,7 @@ import org.summerboot.jexpress.annotation.config.ConfigHeader;
 import org.summerboot.jexpress.boot.BootConstants;
 import org.summerboot.jexpress.infra.netty.util.AbortPolicyWithReport;
 import org.summerboot.jexpress.security.EncryptorUtil;
+import org.summerboot.jexpress.security.ssl.SslUtil;
 import org.summerboot.jexpress.util.concurrent.EmptyBlockingQueue;
 import org.summerboot.jexpress.util.concurrent.NamedDefaultThreadFactory;
 import org.summerboot.jexpress.util.lang.BeanUtil;
@@ -83,7 +84,9 @@ public abstract class BootConfig implements JExpressConfig {
     protected static final String DESC_KMF_SERVER = "Path to key store file. Required when TLS protocol is not blank or not empty";
     protected static final String DESC_TMF_SERVER = "Path to trust store file. Two-Way SSL (Client-Auth required) when specified, otherwise One-Way SSL (Client-Auth not required)";
 
-    protected static final String DESC_TLS_PROTOCOL = "Valid values: TLSv1.2, TLSv1.3. Use plaintext socket no SSL/TLS when specified as blank";
+    // REF283-5: TLSv1.3 only by default, TLSv1.2 cannot negotiate the post-quantum hybrid key exchange (ML-KEM)
+    protected static final String DESC_TLS_PROTOCOL = "Default and recommended: " + SslUtil.DEFAULT_PROTOCOL + ". Use plaintext socket no SSL/TLS when specified as blank. "
+            + "Adding TLSv1.2 (CSV, legacy compatibility only) allows downgrade and disables post-quantum hybrid key exchange (ML-KEM) for those peers.";
 
     protected static final String DESC_KMF_CLIENT = "Path to key store file. Use JDK default keystore when not specified";
     protected static final String DESC_TMF_CLIENT = "Path to trust store file. Use JDK default truststore when not specified";

@@ -92,7 +92,7 @@
         <!-- PDF - PDFBox -->
         <pdfbox.version>3.0.8</pdfbox.version>
         <!-- PDF - io.github.openhtmltopdf -->
-        <openhtml.version>1.2.2</openhtml.version>
+        <openhtml.version>1.2.4</openhtml.version>
         <batik.version>1.20</batik.version>
         <!-- PDF - iText -->
         <itext-core.version>9.8.1</itext-core.version>

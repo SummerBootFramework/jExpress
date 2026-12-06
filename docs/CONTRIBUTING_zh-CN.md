@@ -1,6 +1,6 @@
 [English](../CONTRIBUTING.md) | **简体中文**
 
-> 💡 **架构设计背景：** 如需了解 六模块拓扑架构的设计初衷、构建顺序与优缺点权衡，请参阅 [ADR-0001：多模块拓扑架构](adr/0001-multi-module-maven-topology_zh-CN.md)
+> 💡 **架构设计背景：** 如需了解 七模块拓扑架构的设计初衷、构建顺序与优缺点权衡，请参阅 [ADR-0001：多模块拓扑架构](adr/0001-multi-module-maven-topology_zh-CN.md)
 > 或浏览完整的 [架构决策记录（ADR）索引](adr/README_zh-CN.md)。
 
 ## 依赖管理与治理规范（2.8.3+）
@@ -19,7 +19,7 @@
   `protobuf-java`
   ）锁定安全版本。
 * **标准启动器强制传播（`../jexpress-starter/pom.xml`）**：在 `<dependencies>` 中声明无版本号的该依赖，确保未显式导入 BOM 的下游应用也能自动获得安全版本覆盖。
-* **向后兼容门面兜底（`../jexpress/pom.xml`）**：对于在深层依赖树中极易被业务依赖抢占的高冲突库，需同步在 `../jexpress/pom.xml` 的 `<dependencies>` 中声明，以提升依赖路径优先级，保障 `2.x` 老用户无缝兼容。
+* **向后兼容门面兜底（`../jexpress/pom.xml`）**：对于在深层依赖树中极易被业务依赖抢占的高冲突库，需同步在 `../jexpress/pom.xml` 的 `<dependencies>` 中声明，以提升依赖路径优先级，保障 ` 2.8.2 及更早版本` 老用户无缝兼容。
 
 ### 3. 新增扩展启动器模块（如 `jexpress-starter-*`）
 

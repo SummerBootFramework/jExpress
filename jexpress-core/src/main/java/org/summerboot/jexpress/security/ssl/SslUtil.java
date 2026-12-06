@@ -16,13 +16,24 @@
  */
 package org.summerboot.jexpress.security.ssl;
 
+import io.grpc.netty.shaded.io.grpc.netty.GrpcSslContexts;
+import io.grpc.netty.shaded.io.netty.handler.ssl.ClientAuth;
+import io.grpc.netty.shaded.io.netty.handler.ssl.OpenSslContextOption;
+import io.grpc.netty.shaded.io.netty.handler.ssl.SslContext;
+import io.grpc.netty.shaded.io.netty.handler.ssl.SslContextBuilder;
+import io.grpc.netty.shaded.io.netty.handler.ssl.SslProvider;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.summerboot.jexpress.security.EncryptorUtil;
 
 import javax.net.ssl.HostnameVerifier;
+import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.KeyManager;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSession;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
@@ -36,19 +47,61 @@ import java.security.PrivateKey;
 import java.security.SecureRandom;
 import java.security.cert.Certificate;
 import java.security.cert.X509Certificate;
+import java.util.Arrays;
 
 /**
  * @author Changski Tie Zheng Zhang 张铁铮, 魏泽北, 杜旺财, 杜富贵
  */
 public class SslUtil {
 
-    public static String DEFAULT_PROTOCOL = "TLSv1.3";
-    // Create all-trusting host name verifier
+    protected static final Logger log = LogManager.getLogger(SslUtil.class);
+
+
+    public static final String DEFAULT_PROTOCOL = "TLSv1.3";
+    //public static final String DEFAULT_PROTOCOLS = "TLSv1.2, TLSv1.3";
+    public static final String DEFAULT_PROTOCOLS = DEFAULT_PROTOCOL; // REF283-5: TLSv1.2 removed: it cannot negotiate the post-quantum hybrid key exchange (ML-KEM)
 
     /**
-     * To ignore the host name verification
+     * REF283-3.P1: Builds SSL parameters with the specified key exchange groups.`
+     * Key exchange groups in preference order: the post-quantum hybrid first, then classical fallbacks.
+     * Groups unknown to the SSL library are ignored, the handshake only fails if none is supported.
      */
-    public static final HostnameVerifier IGNORE_HOST_NAME_VERIFIER = (String hostname, SSLSession session) -> true;//(hostname, session) -> true
+    public static final String DEFAULT_TLS_GROUPS = "X25519MLKEM768, X25519, secp256r1, secp384r1";
+
+    // REF283-3.P1:
+    public static final String DEFAULT_TLS_GROUPS_DESC = "TLS key exchange groups (CSV) in preference order, the first one is the post-quantum hybrid (ML-KEM), then classical fallbacks.\n"
+            + "Server and gRPC components only apply it when ssl.Provider=OPENSSL (ignored with a warning for the JDK provider); HTTP and MQTT clients apply it through the JDK TLS stack, where X25519MLKEM768 requires JDK 25.0.5+ (JDK 24+ builds without it ignore it).\n"
+            + "Groups unknown to the SSL library are ignored and logged as warnings, the handshake only fails if none is supported; "
+            + "if the SSL library rejects the whole list, a warning is logged and the library default is used.\n"
+            + "To strictly allow the post-quantum hybrid key exchange only (reject all non-post-quantum peers), set it to X25519MLKEM768. Set to empty to always use the library/JDK default.";
+
+    /**
+     * REF283-3.P1: Builds SSL parameters with the specified key exchange groups.
+     *
+     * @param groups key exchange groups in preference order
+     * @return SSLParameters carrying only the named groups, or null if groups is null or empty (use the JDK default)
+     */
+    public static SSLParameters buildNamedGroupsParameters(String... groups) {
+        if (groups == null || groups.length == 0) {
+            return null;
+        }
+        SSLParameters params = new SSLParameters();
+        params.setNamedGroups(groups);
+        return params;
+    }
+
+
+    // Create all-trusting host name verifier
+    /**
+     * @deprecated REF283-3.P0 INSECURE: disables hostname verification (enables MITM), do not use in production
+     */
+    @Deprecated
+    public static final HostnameVerifier IGNORE_HOST_NAME_VERIFIER = (String hostname, SSLSession session) -> true;
+    public static final HostnameVerifier hostnameVerifier = (String hostname, SSLSession session) -> {
+        HostnameVerifier hv = HttpsURLConnection.getDefaultHostnameVerifier();
+        return hv.verify(hostname, session);// REF283-3.P0
+    };
+
 
     enum Caller {
         client, server
@@ -56,7 +109,11 @@ public class SslUtil {
 
     protected static final X509Certificate[] TRUSTED_CERTIFICATE = new X509Certificate[0];
 
-    // A trust manager that does not validate certificate chains.
+    //A trust manager that does not validate certificate chains.
+    /**
+     * @deprecated REF283-3.P0 INSECURE: accepts any certificate (enables MITM), do not use in production
+     */
+    @Deprecated
     public static final TrustManager[] InsecureTrustManager = new TrustManager[]{
             new X509TrustManager() {
 
@@ -83,6 +140,40 @@ public class SslUtil {
 //            }
             }
     };
+
+    /**
+     * REF283-5
+     * Logs a warning (never blocks) for key entries that are weak or quantum-vulnerable: RSA below 3072 bits or EC below 384 bits.
+     * Plan the migration to ML-DSA (FIPS 204) or composite certificates once the TLS stack supports them.
+     */
+    protected static void warnQuantumVulnerableKeys(KeyStore keyStore, String keyStorePath) {
+        try {
+            for (String alias : java.util.Collections.list(keyStore.aliases())) {
+                if (!keyStore.isKeyEntry(alias) || !(keyStore.getCertificate(alias) instanceof X509Certificate cert)) {
+                    continue;
+                }
+                java.security.PublicKey pk = cert.getPublicKey();
+                int bits = -1;
+                if (pk instanceof java.security.interfaces.RSAKey rsa) {
+                    bits = rsa.getModulus().bitLength();
+                    if (bits >= 3072) {
+                        continue;
+                    }
+                } else if (pk instanceof java.security.interfaces.ECKey ec) {
+                    bits = ec.getParams().getOrder().bitLength();
+                    if (bits >= 384) {
+                        continue;
+                    }
+                } else {
+                    continue;
+                }
+                log.warn("Key alias '" + alias + "' in " + keyStorePath + " uses " + pk.getAlgorithm() + "-" + bits
+                        + " (quantum-vulnerable, minimum recommended RSA-3072 / EC P-384), plan migration to post-quantum signature (ML-DSA)");
+            }
+        } catch (Exception ex) {
+            log.debug("skip key strength check: " + ex);
+        }
+    }
 
     public static KeyManagerFactory buildKeyManagerFactory(String keyStorePath, char[] keyStorePwd, String keyAlias, char[] keyPwd) throws GeneralSecurityException, IOException {
         if (StringUtils.isBlank(keyStorePath)) {
@@ -122,7 +213,10 @@ public class SslUtil {
                 );
                 originalKeyStore = singleEntryKeyStore; // Use the new keystore with only the specified key entry
             }
-            kmf = KeyManagerFactory.getInstance("SunX509");
+            // REF283-5: warn for quantum-vulnerable keys (RSA < 3072 bits, EC < 384 bits)
+            warnQuantumVulnerableKeys(originalKeyStore, keyStorePath);
+            kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());// // REF283-5
+
             kmf.init(originalKeyStore, keyStorePwd);
         } finally {
             // earse password from RAM
@@ -157,7 +251,7 @@ public class SslUtil {
         try (InputStream truststoreIn = new FileInputStream(trustStorePath);) {
             KeyStore tks = EncryptorUtil.getKeystoreInstance();
             tks.load(truststoreIn, trustStorePwd);
-            tf = TrustManagerFactory.getInstance("SunX509");
+            tf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()); // REF283-5 PKIX: validates chain, validity, constrains
             tf.init(tks);
             //trustManagers = tf.getTrustManagers();
         } finally {
@@ -193,6 +287,35 @@ public class SslUtil {
         // Initialize the SSLContext to work with key and trust managers.
         ret.init(kms, tms, SecureRandom.getInstanceStrong());
         return ret;
+    }
+
+    // REF283-5
+    public static SslContext buildGrpcSslContext(KeyManagerFactory kmf, TrustManagerFactory tmf, String[] tlsProtocols, String[] tlsGroups, SslProvider sslProvider) throws SSLException {
+        SslContextBuilder sslBuilder = GrpcSslContexts.configure(SslContextBuilder.forServer(kmf));
+        if (sslProvider != null) {
+            sslBuilder.sslProvider(sslProvider);
+        }
+        if (tmf != null) {
+            sslBuilder.trustManager(tmf).clientAuth(ClientAuth.REQUIRE);
+        } else {
+            sslBuilder.clientAuth(ClientAuth.NONE);
+        }
+        if (tlsProtocols != null && tlsProtocols.length > 0 && !tlsProtocols[0].isEmpty()) {
+            sslBuilder.protocols(tlsProtocols);
+        }
+        if (tlsGroups != null && tlsGroups.length > 0 && !tlsGroups[0].isEmpty()) {
+            if (sslProvider == null || sslProvider == SslProvider.OPENSSL || sslProvider == SslProvider.OPENSSL_REFCNT) {
+                try {
+                    return sslBuilder.option(OpenSslContextOption.GROUPS, tlsGroups).build();
+                } catch (Exception ex) {
+                    log.warn("TLS key exchange groups " + Arrays.asList(tlsGroups) + " are not supported by the SSL library, fall back to its default groups: " + ex);
+                    sslBuilder.option(OpenSslContextOption.GROUPS, null);
+                }
+            } else {
+                log.warn("ssl.Groups is ignored because ssl.Provider=" + sslProvider + " (only OPENSSL supports it)");
+            }
+        }
+        return sslBuilder.build();
     }
 
 }

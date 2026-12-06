@@ -32,6 +32,12 @@ October 2011, then to GitLab in Dec 2016, and eventually to GitHub in Sep 2021.
           <groupId>org.summerboot</groupId>
           <artifactId>jexpress-starter</artifactId>
       </dependency>
+
+      <!-- Optional: add PDF & FreeMarker support -->
+      <dependency>
+          <groupId>org.summerboot</groupId>
+          <artifactId>jexpress-pdf</artifactId>
+      </dependency>
   </dependencies>
   ```
 
@@ -58,7 +64,7 @@ October 2011, then to GitLab in Dec 2016, and eventually to GitHub in Sep 2021.
   </dependencies>
   ```
 
-- **Option 3 (Seamless `2.x` Backward Compatibility)**: Existing applications can upgrade to `2.8.3` without changing coordinates:
+- **Option 3 (Seamless `<= 2.8.2` Backward Compatibility)**: Existing applications can upgrade to `2.8.3` without changing coordinates (includes `jexpress-starter` + `jexpress-pdf` out of the box):
 
   ```xml
   <dependency>
@@ -68,7 +74,9 @@ October 2011, then to GitLab in Dec 2016, and eventually to GitHub in Sep 2021.
   </dependency>
   ```
 
-- **Option 4 (Shared Library / SDK Development)**: When developing a shared library or SDK (`library-a`) that compiles against jExpress APIs without leaking transitive dependencies to downstream applications, import the `jexpress-dependencies` BOM and declare `jexpress-core` with `<scope>provided</scope>` (downstream business applications consuming this library should supply the runtime via **Option 1** or **Option 2**):
+- **Option 4 (Shared Library / SDK Development)**: When developing a shared library or SDK (`library-a`) that compiles against jExpress APIs without leaking transitive dependencies to downstream
+  applications, import the `jexpress-dependencies` BOM and declare `jexpress-core` with `<scope>provided</scope>` (downstream business applications consuming this library should supply the runtime via
+  **Option 1** or **Option 2**):
 
   ```xml
   <dependencyManagement>
@@ -91,6 +99,10 @@ October 2011, then to GitLab in Dec 2016, and eventually to GitHub in Sep 2021.
       </dependency>
   </dependencies>
   ```
+
+> 💡 **Optional PDF & FreeMarker Module (`jexpress-pdf`):** Starting in `2.8.3`, PDF generation (`PdfBuilder`, `PDFBox`, `OpenHTMLToPDF`, optional `iText`) and `FreeMarker` templating live in a
+> separate module (`org.summerboot:jexpress-pdf`). Services that do not generate PDFs omit it and avoid loading unnecessary rendering libraries.
+
 
 ---
 
@@ -1018,7 +1030,20 @@ String safeFilename = SecurityUtil.escape4Filename(userInput);
 | Asymmetric     | RSA/None/OAEPWithSHA-256AndMGF1Padding |
 | Symmetric      | AES/GCM/NoPadding                      |
 | Secret key     | PBKDF2WithHmacSHA256                   |
-| EC curve       | secp256r1                              |
+| EC curve       | secp384r1 (P-384)                      |
+
+### 18.5 Post-Quantum Readiness
+
+- Key exchange: `ssl.Groups` prefers `X25519MLKEM768` (requires `ssl.Provider=OPENSSL`, or JDK 24+). To reject all non-PQC key exchange, set `ssl.Groups=X25519MLKEM768` only. Applies to the NIO
+  server, gRPC client and gRPC server.
+- Protocols: `ssl.Protocols` defaults to `TLSv1.3` only (no TLSv1.2 downgrade). Adding TLSv1.2 back disables ML-KEM for those peers.
+- Certificates are still classical (RSA/EC): use RSA-3072+ / P-384+ for now; a startup warning flags weaker keys. Migrate to ML-DSA certificates once supported by your PKI and JDK.
+- JWT: `ML-DSA-44/65/87` (FIPS 204) signatures are supported. Generate keys with OpenSSL 3.5+ (`openssl genpkey -algorithm ML-DSA-65`), and set `algorithm.Asymmetric=ML-DSA` so the public key can be
+  loaded.
+- Data encryption: `algorithm.Asymmetric=ML-KEM-1024` switches `EncryptorUtil` to ML-KEM + AES-256-GCM. The default stays `RSA` for backward compatibility with existing key files, and a one-time
+  warning is logged when RSA is used.
+- `PqcKemUtil`: ML-KEM envelopes, hybrid ML-KEM + X25519 (`encryptHybrid`), and sender authentication (`encryptAndSign` / `decryptAndVerify` with ML-DSA, EdDSA or ECDSA).
+- Trust managers use `PKIX` (full chain validation), not the legacy `SunX509`.
 
 ---
 

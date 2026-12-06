@@ -28,6 +28,7 @@ import org.summerboot.jexpress.annotation.config.ConfigHeader;
 import org.summerboot.jexpress.boot.config.BootConfig;
 import org.summerboot.jexpress.boot.config.ConfigUtil;
 import org.summerboot.jexpress.security.ssl.SslConnectionFactory;
+import org.summerboot.jexpress.security.ssl.SslUtil;
 
 import javax.net.SocketFactory;
 import javax.net.ssl.KeyManager;
@@ -64,8 +65,12 @@ abstract public class MqttClientConfig extends BootConfig {
     protected volatile String serverURI;
 
 
-    @Config(key = ID + ".ssl.Protocol", defaultValue = "TLSv1.3", desc = DESC_TLS_PROTOCOL)
-    protected String tlsProtocol;
+    @Config(key = ID + ".ssl.Protocol", defaultValue = SslUtil.DEFAULT_PROTOCOL, desc = DESC_TLS_PROTOCOL)
+    protected String tlsProtocol = SslUtil.DEFAULT_PROTOCOL;
+
+    // REF283-3.P1
+    @Config(key = ID + ".ssl.Groups", defaultValue = SslUtil.DEFAULT_TLS_GROUPS, desc = SslUtil.DEFAULT_TLS_GROUPS_DESC)
+    protected String[] tlsGroups = SslUtil.DEFAULT_TLS_GROUPS.split(",\\s*");
 
     // 2. keystore
     protected static final String KEY_kmf_key = ID + ".ssl.KeyStore";
@@ -138,7 +143,7 @@ abstract public class MqttClientConfig extends BootConfig {
         } else {
             KeyManager[] keyManagers = kmf == null ? null : kmf.getKeyManagers();
             final TrustManager[] trustManagers = tmf == null ? null : tmf.getTrustManagers();
-            socketFactory = new SslConnectionFactory(keyManagers, trustManagers, tlsProtocol);
+            socketFactory = new SslConnectionFactory(keyManagers, trustManagers, tlsProtocol, tlsGroups); // REF283-3.P1
         }
     }
 
@@ -190,6 +195,10 @@ abstract public class MqttClientConfig extends BootConfig {
 
     public String getTlsProtocol() {
         return tlsProtocol;
+    }
+
+    public String[] getTlsGroups() {
+        return tlsGroups;
     }
 
     public KeyManagerFactory getKmf() {

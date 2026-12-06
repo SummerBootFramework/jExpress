@@ -40,7 +40,7 @@ public class LdapSslConnectionFactory4 extends SocketFactory {
 
     protected final SSLSocketFactory sf;
 
-    public static String TLS_PROTOCOL = "TLSv1.3";
+    public static String TLS_PROTOCOL = SslUtil.DEFAULT_PROTOCOL;
     protected static KeyManager[] KMS;
     protected static TrustManager[] TMS;
 

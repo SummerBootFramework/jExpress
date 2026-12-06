@@ -27,6 +27,7 @@ import io.grpc.ServerInterceptor;
 import io.grpc.ServerServiceDefinition;
 import io.grpc.TlsServerCredentials;
 import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder;
+import io.grpc.netty.shaded.io.netty.handler.ssl.SslProvider;
 import io.grpc.stub.StreamObserver;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -35,9 +36,11 @@ import org.summerboot.jexpress.boot.BootConstants;
 import org.summerboot.jexpress.boot.lifecycle.app.IdleEventMonitor;
 import org.summerboot.jexpress.infra.grpc.server.config.GrpcServerConfig;
 import org.summerboot.jexpress.infra.metrics.NioStatusListener;
+import org.summerboot.jexpress.security.ssl.SslUtil;
 import org.summerboot.jexpress.util.concurrent.NamedDefaultThreadFactory;
 
 import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLException;
 import javax.net.ssl.TrustManagerFactory;
 import java.io.IOException;
 import java.lang.reflect.Method;
@@ -84,14 +87,38 @@ public class GrpcServer {
         return serviceCounter;
     }
 
+
     public GrpcServer(String bindingAddr, int port, KeyManagerFactory kmf, TrustManagerFactory tmf, ThreadPoolExecutor tpe, boolean useVirtualThread, boolean generateReport, NioStatusListener nioListener, ServerInterceptor... serverInterceptors) {
+        // REF283-5
+        this(bindingAddr, port, kmf, tmf, null, null, null, tpe, useVirtualThread, generateReport, nioListener, serverInterceptors);
+    }
+
+    /**
+     * REF283-5
+     *
+     * @param tlsProtocols TLS protocols, null for the gRPC default
+     * @param tlsGroups    TLS key exchange groups (e.g. X25519MLKEM768), only applied with the OPENSSL provider
+     * @param sslProvider  OPENSSL, OPENSSL_REFCNT or JDK, null for the gRPC default
+     */
+    public GrpcServer(String bindingAddr, int port, KeyManagerFactory kmf, TrustManagerFactory tmf, String[] tlsProtocols, String[] tlsGroups, SslProvider sslProvider, ThreadPoolExecutor tpe, boolean useVirtualThread, boolean generateReport, NioStatusListener nioListener, ServerInterceptor... serverInterceptors) {
         this.bindingAddr = bindingAddr;
         this.port = port;
-        serverCredentials = initTLS(kmf, tmf);
-        if (serverCredentials == null) {
-            serverBuilder = NettyServerBuilder.forAddress(new InetSocketAddress(bindingAddr, port));
+        boolean customTls = tlsProtocols != null || tlsGroups != null || sslProvider != null;
+        if (kmf != null && customTls) {
+            serverCredentials = null;
+            try {
+                serverBuilder = NettyServerBuilder.forAddress(new InetSocketAddress(bindingAddr, port))
+                        .sslContext(SslUtil.buildGrpcSslContext(kmf, tmf, tlsProtocols, tlsGroups, sslProvider));
+            } catch (SSLException ex) {
+                throw new IllegalStateException("Failed to initialize gRPC server TLS: " + ex, ex);
+            }
         } else {
-            serverBuilder = Grpc.newServerBuilderForPort(port, serverCredentials);
+            serverCredentials = initTLS(kmf, tmf);
+            if (serverCredentials == null) {
+                serverBuilder = NettyServerBuilder.forAddress(new InetSocketAddress(bindingAddr, port));
+            } else {
+                serverBuilder = Grpc.newServerBuilderForPort(port, serverCredentials);
+            }
         }
         if (serverInterceptors != null) {
             for (ServerInterceptor serverInterceptor : serverInterceptors) {
@@ -103,6 +130,7 @@ public class GrpcServer {
             report(tpe, useVirtualThread, nioListener, bindingAddr, port);
         }
     }
+
 
     public ServerBuilder getServerBuilder() {
         return serverBuilder;

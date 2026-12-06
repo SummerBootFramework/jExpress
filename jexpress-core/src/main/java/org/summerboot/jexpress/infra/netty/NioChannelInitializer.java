@@ -26,6 +26,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.summerboot.jexpress.annotation.Service;
 import org.summerboot.jexpress.infra.netty.config.NioConfig;
+import org.summerboot.jexpress.security.ssl.SslUtil;
 
 import javax.net.ssl.SSLEngine;
 import javax.net.ssl.SSLParameters;
@@ -119,6 +120,15 @@ abstract public class NioChannelInitializer extends ChannelInitializer<SocketCha
             sslParameters.setEndpointIdentificationAlgorithm("HTTPS");// default since Netty 4.2.0
             sslEngine.setSSLParameters(sslParameters);
         }
+        // REF283-4: Add a handshake-complete listener that logs when a peer negotiates TLS 1.2 or lower.
+        sslHandler.handshakeFuture().addListener(f -> {
+            if (f.isSuccess()) {
+                String protocol = sslHandler.engine().getSession().getProtocol();
+                if (!SslUtil.DEFAULT_PROTOCOL.equals(protocol)) {
+                    log.info(() -> "Peer " + socketChannel.remoteAddress() + " negotiated " + protocol + ", no post-quantum hybrid key exchange (" + SslUtil.DEFAULT_PROTOCOL + " required)");
+                }
+            }
+        });
         pipeline.addLast("ssl", sslHandler);
     }
 
