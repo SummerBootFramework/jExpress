@@ -49,6 +49,7 @@ import org.summerboot.jexpress.boot.lifecycle.app.IdleEventMonitor;
 import org.summerboot.jexpress.infra.metrics.NioStatusListener;
 import org.summerboot.jexpress.infra.netty.config.NioConfig;
 import org.summerboot.jexpress.infra.netty.util.IoMultiplexer;
+import org.summerboot.jexpress.security.ssl.SslUtil;
 import org.summerboot.jexpress.util.concurrent.NamedDefaultThreadFactory;
 
 import javax.net.ssl.KeyManagerFactory;
@@ -136,7 +137,7 @@ public class NioServer {
             } else {
                 ciphers = Http2SecurityUtil.CIPHERS;
             }
-            SslProvider sp = nioCfg.getSslProvider();
+            SslProvider sp = SslUtil.checkProvider(nioCfg.getSslProvider()); // REF283-5
 //            if (sp == null) {
 //                jdkSslContext = SSLContext.getInstance(instance.getSslProtocols()[0]);
 //                jdkSslContext.init(kmf.getKeyManagers(), tmf == null ? SslUtil.TRUST_ALL_CERTIFICATES : tmf.getTrustManagers(), SecureRandom.getInstanceStrong());
@@ -171,7 +172,7 @@ public class NioServer {
                         sslBuilder.option(OpenSslContextOption.GROUPS, null);
                     }
                 } else {
-                    log.warn("ssl.Groups is ignored because ssl.Provider=" + sp + " (only OPENSSL supports it)");
+                    log.info("TLS key exchange groups (applied per connection by the JDK engine): " + Arrays.asList(tlsGroups)); // REF283-5
                 }
             }
             if (nettySslContext == null) {

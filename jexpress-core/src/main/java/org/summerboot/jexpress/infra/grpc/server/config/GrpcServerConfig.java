@@ -151,8 +151,8 @@ public class GrpcServerConfig extends BootConfig {
     @Config(key = ID + ".ssl.Groups", defaultValue = SslUtil.DEFAULT_TLS_GROUPS, desc = SslUtil.DEFAULT_TLS_GROUPS_DESC)
     protected String[] tlsGroups = SslUtil.DEFAULT_TLS_GROUPS.split(",\\s*");
     // REF283-3.P1
-    @Config(key = ID + ".ssl.Provider", defaultValue = "OPENSSL", desc = "ssl provider: OPENSSL (default), OPENSSL_REFCNT, JDK")
-    protected SslProvider sslProvider = SslProvider.OPENSSL;
+    @Config(key = ID + ".ssl.Provider", defaultValue = "JDK", desc = "ssl provider: JDK (default), OPENSSL, OPENSSL_REFCNT")
+    protected SslProvider sslProvider = SslProvider.JDK;
 
 
     // 4. NettyChannelBuilder settings

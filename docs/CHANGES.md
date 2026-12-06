@@ -37,7 +37,19 @@
 - ✨ **JWT ML-DSA**: `MlDsaJwsAlgorithm` (ML-DSA-44/65/87), `JwtUtil.buildParser(Key)`; `createJWT` auto-selects ML-DSA for ML-DSA keys; `AuthConfig` builds its parser with it.
 - ✨ `PqcKemUtil`: defaults to ML-KEM-1024, hybrid ML-KEM + X25519 (`encryptHybrid`/`decryptHybrid`), sender authentication (`encryptAndSign`/`decryptAndVerify`).
 - 🔧 Shared `BcProvider`; `EncryptorUtil` falls back to BouncyCastle `KeyFactory` for ML-DSA/ML-KEM keys on JDK < 24; one-time warning when RSA is used for asymmetric encryption.
+- 🔧 Default `ssl.Provider` changed from `OPENSSL` to `JDK` (NIO server, gRPC server/client); `OPENSSL` stays optional (needs netty-tcnative). `ssl.Groups` is now also applied by the NIO server with
+  the JDK provider (gRPC still needs `OPENSSL`).
+- 🔧 TLS uniformity: LDAP now has `ldap.ssl.Groups` (applied to all LDAP socket factories); requesting `ssl.Provider=OPENSSL` without netty-tcnative now fails fast instead of an obscure error; the HTTP
+  server logs provider/protocol/cipher per handshake.
+- 🐛 gRPC server/client failed with `ssl.Provider=JDK` ("JDK provider does not support NPN_AND_ALPN"): the ALPN config is now chosen to match the configured provider. Added `GrpcTlsProviderMatrixTest`
+  (server x client provider matrix) and `GrpcTlsBench` (benchmark, `src/test`).
+- 🐛 `HttpClientConfig` `ssl.Groups` was silently ignored: `java.net.http.HttpClient` drops `SSLParameters.namedGroups`. Groups are now applied by an SSLContext/SSLEngine wrapper
+  (`SslUtil.withNamedGroups`). Added `HttpClientNioServerMatrixTest` (HttpClient x NioServer JDK/OPENSSL).
 - ✨ gRPC server: new `ssl.Protocols`, `ssl.Groups`, `ssl.Provider` settings (same semantics as the NIO server), and it now binds to the configured address when TLS is on.
+
+### REF283-6: HttpClientConfig added shutdown hook to close the underlying HttpClient when the JVM exits, preventing resource leaks and ensuring proper cleanup of resources.
+
+### REF283-7: HttpClientConfig： Identified the following bug: the `ssl.Groups` configuration in `HttpClientConfig` was not taking effect.
 
 ### ♻️ ADR-0001: Architecture & Dependency Governance
 

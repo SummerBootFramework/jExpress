@@ -53,9 +53,14 @@
         <jwt.version>0.13.0</jwt.version>
         <!-- NIO Netty -->
         <netty.version>4.2.21.Final</netty.version>
+
+        <!-- Used only by ssl.Provider=OPENSSL on NioServer. Upgrade with netty.version (check the tcnative version listed in Netty's release notes) -->
         <netty-tcnative.version>2.0.86.Final</netty-tcnative.version>
+        <!-- grpc-netty-shaded bundles its OWN shaded netty + BoringSSL (independent of netty-tcnative.version).
+             Its BoringSSL version decides gRPC ML-KEM support: re-run GrpcTlsProviderMatrixTest after every grpc.version bump -->
         <!-- gRPC and protobuf -->
         <grpc.version>1.86.0</grpc.version>
+
         <protobuf.version>4.36.2</protobuf.version>
         <!-- Web JAX-RS -->
         <swagger.core.version>3.0.0</swagger.core.version>

@@ -1034,8 +1034,11 @@ String safeFilename = SecurityUtil.escape4Filename(userInput);
 
 ### 18.5 Post-Quantum Readiness
 
-- Key exchange: `ssl.Groups` prefers `X25519MLKEM768` (requires `ssl.Provider=OPENSSL`, or JDK 24+). To reject all non-PQC key exchange, set `ssl.Groups=X25519MLKEM768` only. Applies to the NIO
-  server, gRPC client and gRPC server.
+- Key exchange: `ssl.Groups` prefers `X25519MLKEM768`. The default `ssl.Provider=JDK` supports it on JDK 25.0.5+ (older JDKs fall back to classical x25519); OpenSSL is not required. To reject all
+  non-PQC key exchange, set
+  `ssl.Groups=X25519MLKEM768` only. This is enforced for the NIO server and HttpClient with either provider. For gRPC server/client, `ssl.Groups` is applied only with `ssl.Provider=OPENSSL`; with
+  `JDK` the JDK 25.0.5 default
+  already prefers `X25519MLKEM768`, but PQC-only cannot be enforced.
 - Protocols: `ssl.Protocols` defaults to `TLSv1.3` only (no TLSv1.2 downgrade). Adding TLSv1.2 back disables ML-KEM for those peers.
 - Certificates are still classical (RSA/EC): use RSA-3072+ / P-384+ for now; a startup warning flags weaker keys. Migrate to ML-DSA certificates once supported by your PKI and JDK.
 - JWT: `ML-DSA-44/65/87` (FIPS 204) signatures are supported. Generate keys with OpenSSL 3.5+ (`openssl genpkey -algorithm ML-DSA-65`), and set `algorithm.Asymmetric=ML-DSA` so the public key can be
@@ -1044,6 +1047,24 @@ String safeFilename = SecurityUtil.escape4Filename(userInput);
   warning is logged when RSA is used.
 - `PqcKemUtil`: ML-KEM envelopes, hybrid ML-KEM + X25519 (`encryptHybrid`), and sender authentication (`encryptAndSign` / `decryptAndVerify` with ML-DSA, EdDSA or ECDSA).
 - Trust managers use `PKIX` (full chain validation), not the legacy `SunX509`.
+
+### 18.6 TLS Provider Selection (`ssl.Provider`)
+
+|                  | `JDK` (default)                                               | `OPENSSL` (optional)                                                     |
+|------------------|---------------------------------------------------------------|--------------------------------------------------------------------------|
+| Security         | JDK/JSSE: patched with the JDK, FIPS-friendly, no native code | BoringSSL via netty-tcnative: native, must be upgraded separately        |
+| Throughput       | Same as OPENSSL for small requests (~1KB)                     | About 20-50% higher for large payloads (256KB) in our loopback benchmark |
+| Handshake        | Equivalent                                                    | Equivalent                                                               |
+| `X25519MLKEM768` | JDK 25.0.5+                                                   | Bundled BoringSSL                                                        |
+
+`ssl.Groups` support: NIO server (JDK and OPENSSL), HttpClient (JDK, applied through `SslUtil.withNamedGroups`), Mqtt and LDAP (`ldap.ssl.Groups`, JDK sockets), gRPC server/client (OPENSSL only; the
+JDK provider uses the JDK 25.0.5 default, which already prefers `X25519MLKEM768`).
+
+- Requesting `OPENSSL` when the native library is unavailable fails at startup; the OpenSSL version is logged.
+- NioServer uses netty-tcnative (`netty-tcnative.version`); gRPC uses the BoringSSL shaded inside grpc-netty-shaded (`grpc.version`). They are independent: bump and test them separately.
+- Verify: `mvn -pl jexpress-core test -Dtest=NioServerMlKem1024Test,GrpcTlsProviderMatrixTest,HttpClientNioServerMatrixTest`.
+- Benchmark: run `test.security.GrpcTlsBench <rounds> <threads> <seconds>` (gRPC) or `test.security.NioTlsBench <rounds> <threads> <seconds>` (NioServer + HttpClient) from the test classpath.
+  `test.security.GrpcTlsBench_JExpress` runs the same gRPC benchmark through the production `GrpcServerConfig`/`GrpcServer` and `GrpcClientConfig`/`GrpcClient`.
 
 ---
 

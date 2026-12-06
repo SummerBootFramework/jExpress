@@ -16,6 +16,8 @@
  */
 package org.summerboot.jexpress.integration.ldap.ssl;
 
+
+import org.summerboot.jexpress.security.ssl.SslConnectionFactory;
 import org.summerboot.jexpress.security.ssl.SslUtil;
 
 import javax.net.SocketFactory;
@@ -39,12 +41,17 @@ public class LdapSslConnectionFactory1 extends SocketFactory {
     protected static final AtomicReference<LdapSslConnectionFactory1> defaultFactory = new AtomicReference<>();
 
     protected final SSLSocketFactory sf;
-
     public static String TLS_PROTOCOL = SslUtil.DEFAULT_PROTOCOL;
     protected static KeyManager[] KMS;
     protected static TrustManager[] TMS;
+    protected static String[] TLS_GROUPS = SslUtil.DEFAULT_TLS_GROUPS.split(",\\s*"); // REF283-5
 
     public static void init(KeyManagerFactory kmf, TrustManagerFactory tmf, String protocol) {
+        init(kmf, tmf, protocol, TLS_GROUPS); // REF283-5
+    }
+
+    public static void init(KeyManagerFactory kmf, TrustManagerFactory tmf, String protocol, String[] groups) {
+        TLS_GROUPS = groups;
         KMS = kmf == null ? null : kmf.getKeyManagers();
         TMS = tmf == null ? null : tmf.getTrustManagers();
         if (protocol != null) {
@@ -55,7 +62,7 @@ public class LdapSslConnectionFactory1 extends SocketFactory {
     public LdapSslConnectionFactory1() {
         try {
             SSLContext sslCtx = SslUtil.buildSSLContext(KMS, TMS, TLS_PROTOCOL);
-            sf = sslCtx.getSocketFactory();
+            sf = new SslConnectionFactory(sslCtx.getSocketFactory(), TLS_GROUPS); // REF283-5
         } catch (IOException | GeneralSecurityException ex) {
             throw new RuntimeException(ex);
         }

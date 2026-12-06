@@ -156,8 +156,8 @@ public class NioConfig extends BootConfig {
     @Config(key = ID + ".ssl.VerifyCertificateHost", defaultValue = "false")
     protected volatile boolean verifyCertificateHost = false;
 
-    @Config(key = ID + ".ssl.Provider", defaultValue = "OPENSSL")
-    protected volatile SslProvider sslProvider = SslProvider.OPENSSL;
+    @Config(key = ID + ".ssl.Provider", defaultValue = "JDK", desc = "ssl provider: JDK (default since JCK 25.0.5+), OPENSSL (JDK 21 and earlier), OPENSSL_REFCNT (OPENSSL requires netty-tcnative)")
+    protected volatile SslProvider sslProvider = SslProvider.JDK;
 
     // REF283-3.P1
     @Config(key = ID + ".ssl.Protocols", defaultValue = SslUtil.DEFAULT_PROTOCOLS, desc = DESC_TLS_PROTOCOL)

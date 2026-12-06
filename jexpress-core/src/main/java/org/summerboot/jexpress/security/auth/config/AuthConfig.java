@@ -140,6 +140,9 @@ public class AuthConfig extends BootConfig {
     @Config(key = "ldap.ssl.protocol", defaultValue = SslUtil.DEFAULT_PROTOCOL, desc = DESC_TLS_PROTOCOL)
     protected volatile String ldapTLSProtocol = SslUtil.DEFAULT_PROTOCOL;
 
+    @Config(key = "ldap.ssl.Groups", defaultValue = SslUtil.DEFAULT_TLS_GROUPS, desc = SslUtil.DEFAULT_TLS_GROUPS_DESC)
+    protected volatile String[] ldapTLSGroups = SslUtil.DEFAULT_TLS_GROUPS.split(",\\s*"); // REF283-5
+
     @Config(key = "ldap.SSLConnectionFactoryClass")
     protected volatile String ldapSSLConnectionFactoryClassName;
 
@@ -276,8 +279,13 @@ public class AuthConfig extends BootConfig {
                 String key = "ldap.SSLConnectionFactoryClass";
                 try {
                     Class<?> sslFactoryClass = Class.forName(ldapSSLConnectionFactoryClassName);
-                    Method method = sslFactoryClass.getMethod("init", KeyManagerFactory.class, TrustManagerFactory.class, String.class);
-                    method.invoke(null, kmf, tmf, ldapTLSProtocol);
+                    try {
+                        Method method = sslFactoryClass.getMethod("init", KeyManagerFactory.class, TrustManagerFactory.class, String.class, String[].class); // REF283-5
+                        method.invoke(null, kmf, tmf, ldapTLSProtocol, ldapTLSGroups); // REF283-5
+                    } catch (NoSuchMethodException legacy) { // custom factory without ssl.Groups support
+                        Method method = sslFactoryClass.getMethod("init", KeyManagerFactory.class, TrustManagerFactory.class, String.class);
+                        method.invoke(null, kmf, tmf, ldapTLSProtocol);
+                    }
                 } catch (ClassNotFoundException ex) {
                     helper.addError("invalid \"" + key + ", error=" + ex, ex);
                 } catch (NoSuchMethodException ex) {
@@ -388,6 +396,10 @@ public class AuthConfig extends BootConfig {
 
     public String getLdapTLSProtocol() {
         return ldapTLSProtocol;
+    }
+
+    public String[] getLdapTLSGroups() {
+        return ldapTLSGroups;
     }
 
     public boolean isTypeAD() {

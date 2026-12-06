@@ -151,8 +151,8 @@ abstract public class GrpcClientConfig extends BootConfig {
     // REF283-3.P1
     @Config(key = ID + ".ssl.Groups", defaultValue = SslUtil.DEFAULT_TLS_GROUPS, desc = SslUtil.DEFAULT_TLS_GROUPS_DESC)
     protected String[] tlsGroups = SslUtil.DEFAULT_TLS_GROUPS.split(",\\s*");
-    @Config(key = ID + ".ssl.Provider", defaultValue = "OPENSSL", desc = "ssl provider: OPENSSL (default), OPENSSL_REFCNT,  JDK")
-    protected SslProvider sslProvider = SslProvider.OPENSSL;
+    @Config(key = ID + ".ssl.Provider", defaultValue = "JDK", desc = "ssl provider: JDK (default), OPENSSL, OPENSSL_REFCNT")
+    protected SslProvider sslProvider = SslProvider.JDK;
 
     // 2. TRC (The Remote Caller) keystore
     protected static final String KEY_kmf_key = ID + ".ssl.KeyStore";
@@ -351,7 +351,7 @@ abstract public class GrpcClientConfig extends BootConfig {
      */
     public static NettyChannelBuilder initNettyChannelBuilder(NameResolverProvider nameResolverProvider, LoadBalancingPolicy loadBalancingPolicy, URI uri, @Nullable KeyManagerFactory keyManagerFactory, @Nullable TrustManagerFactory trustManagerFactory,
                                                               @Nullable String overrideAuthority, @Nullable Iterable<String> ciphers, @Nullable String... tlsVersionProtocols) throws SSLException {
-        return initNettyChannelBuilder(nameResolverProvider, loadBalancingPolicy.getValue(), uri, keyManagerFactory, trustManagerFactory, overrideAuthority, ciphers, SslProvider.OPENSSL, tlsVersionProtocols);
+        return initNettyChannelBuilder(nameResolverProvider, loadBalancingPolicy.getValue(), uri, keyManagerFactory, trustManagerFactory, overrideAuthority, ciphers, SslProvider.JDK, tlsVersionProtocols);
     }
 
     // REF283-3.P1
@@ -393,12 +393,12 @@ abstract public class GrpcClientConfig extends BootConfig {
                     break;
             }
         }
+
         if (tlsProtocols == null || tlsProtocols.length == 0 || tlsProtocols[0] == null || tlsProtocols[0].isEmpty()) {
             channelBuilder.usePlaintext();
         } else {
-            final SslContextBuilder sslBuilder = GrpcSslContexts
-                    .forClient()
-                    .sslProvider(sslProvider) // RFE269-1 preferred because it let Netty to handle this config internally
+            final SslContextBuilder sslBuilder = (sslProvider == null ? GrpcSslContexts.forClient() : GrpcSslContexts.configure(SslContextBuilder.forClient(), sslProvider)) // REF283-5： ALPN config must match the provider, JDK != OPENSSL
+                    .sslProvider(SslUtil.checkGrpcProvider(sslProvider)) // REF283-5： RFE269-1 preferred because it let Netty to handle this config internally
                     .keyManager(keyManagerFactory)
                     .trustManager(trustManagerFactory);
             if (overrideAuthority != null) {
@@ -424,7 +424,7 @@ abstract public class GrpcClientConfig extends BootConfig {
                         sslBuilder.option(OpenSslContextOption.GROUPS, null);
                     }
                 } else {
-                    log.warn("ssl.Groups is ignored because ssl.Provider=" + sslProvider + " (only OPENSSL supports it)");
+                    log.info("ssl.Groups is not applied to the gRPC client because ssl.Provider=" + sslProvider + " (only OPENSSL supports it)"); // REF283-5
                 }
             }
             if (sslContext == null) {

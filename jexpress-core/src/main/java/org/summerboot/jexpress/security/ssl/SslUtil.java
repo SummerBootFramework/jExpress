@@ -70,7 +70,7 @@ public class SslUtil {
 
     // REF283-3.P1:
     public static final String DEFAULT_TLS_GROUPS_DESC = "TLS key exchange groups (CSV) in preference order, the first one is the post-quantum hybrid (ML-KEM), then classical fallbacks.\n"
-            + "Server and gRPC components only apply it when ssl.Provider=OPENSSL (ignored with a warning for the JDK provider); HTTP and MQTT clients apply it through the JDK TLS stack, where X25519MLKEM768 requires JDK 25.0.5+ (JDK 24+ builds without it ignore it).\n"
+            + "The HTTP server applies it with both ssl.Provider=JDK (default) and OPENSSL; gRPC components only apply it when ssl.Provider=OPENSSL; HTTP and MQTT clients apply it through the JDK TLS stack, where X25519MLKEM768 requires JDK 25.0.5+ (JDK 24+ builds without it ignore it).\n"
             + "Groups unknown to the SSL library are ignored and logged as warnings, the handshake only fails if none is supported; "
             + "if the SSL library rejects the whole list, a warning is logged and the library default is used.\n"
             + "To strictly allow the post-quantum hybrid key exchange only (reject all non-post-quantum peers), set it to X25519MLKEM768. Set to empty to always use the library/JDK default.";
@@ -289,9 +289,132 @@ public class SslUtil {
         return ret;
     }
 
+
+    /**
+     * REF283-5: Fail fast instead of silently downgrading when OPENSSL is requested but netty-tcnative is not loadable.
+     *
+     * @return the requested provider (null/JDK pass through)
+     * @throws IllegalStateException if OPENSSL/OPENSSL_REFCNT is requested but unavailable
+     */
+    public static io.netty.handler.ssl.SslProvider checkProvider(io.netty.handler.ssl.SslProvider requested) {
+        if (requested == io.netty.handler.ssl.SslProvider.OPENSSL || requested == io.netty.handler.ssl.SslProvider.OPENSSL_REFCNT) {
+            if (!io.netty.handler.ssl.OpenSsl.isAvailable()) {
+                throw new IllegalStateException("ssl.Provider=" + requested + " but OpenSSL (netty-tcnative) is not available: " + io.netty.handler.ssl.OpenSsl.unavailabilityCause() + ". Add netty-tcnative-boringssl-static or set ssl.Provider=JDK");
+            }
+            log.info(() -> "NIO OpenSSL provider: " + io.netty.handler.ssl.OpenSsl.versionString());
+        }
+        return requested;
+    }
+
+    /**
+     * REF283-5: same as {@link #checkProvider(io.netty.handler.ssl.SslProvider)} for the gRPC shaded Netty.
+     */
+    public static SslProvider checkGrpcProvider(SslProvider requested) {
+        if (requested == SslProvider.OPENSSL || requested == SslProvider.OPENSSL_REFCNT) {
+            if (!io.grpc.netty.shaded.io.netty.handler.ssl.OpenSsl.isAvailable()) {
+                throw new IllegalStateException("ssl.Provider=" + requested + " but OpenSSL (grpc-netty-shaded) is not available: " + io.grpc.netty.shaded.io.netty.handler.ssl.OpenSsl.unavailabilityCause() + ". Set ssl.Provider=JDK");
+            }
+            log.info(() -> "gRPC OpenSSL provider (shaded): " + io.grpc.netty.shaded.io.netty.handler.ssl.OpenSsl.versionString());
+        }
+        return requested;
+    }
+
+    /**
+     * REF283-5: logs the negotiated TLS parameters once the handshake completes (the negotiated key exchange group is not exposed by the Java/Netty API).
+     */
+    public static void logNegotiated(String component, Object provider, javax.net.ssl.SSLSession session, Object peer) {
+        log.info(() -> component + " TLS handshake with " + peer + ": provider=" + provider + ", protocol=" + session.getProtocol() + ", cipher=" + session.getCipherSuite());
+    }
+
+    /**
+     * REF283-5: java.net.http.HttpClient drops SSLParameters.namedGroups (Utils.copySSLParameters copies only a fixed field list),
+     * so the groups must be applied where the engine is created.
+     *
+     * @return a context that applies the groups to every SSLEngine/SSLSocket it creates, or the delegate itself if groups is null or empty
+     */
+    public static SSLContext withNamedGroups(SSLContext delegate, String... groups) {
+        if (delegate == null || groups == null || groups.length == 0 || groups[0].isEmpty()) {
+            return delegate;
+        }
+        return new SSLContext(new NamedGroupsSpi(delegate, groups.clone()), delegate.getProvider(), delegate.getProtocol()) {
+        };
+    }
+
+    private static class NamedGroupsSpi extends javax.net.ssl.SSLContextSpi {
+        private final SSLContext delegate;
+        private final String[] groups;
+        private volatile boolean warned;
+
+        NamedGroupsSpi(SSLContext delegate, String[] groups) {
+            this.delegate = delegate;
+            this.groups = groups;
+        }
+
+        private javax.net.ssl.SSLEngine apply(javax.net.ssl.SSLEngine engine) {
+            try {
+                return new NamedGroupsSSLEngine(engine, groups);
+            } catch (RuntimeException ex) {
+                if (!warned) {
+                    warned = true;
+                    log.warn("TLS key exchange groups " + Arrays.asList(groups) + " are rejected by the JDK, use its default groups: " + ex);
+                }
+                return engine;
+            }
+        }
+
+        @Override
+        protected void engineInit(KeyManager[] km, TrustManager[] tm, SecureRandom sr) {
+            throw new UnsupportedOperationException("already initialized");
+        }
+
+        @Override
+        protected javax.net.ssl.SSLSocketFactory engineGetSocketFactory() {
+            return new SslConnectionFactory(delegate.getSocketFactory(), groups);
+        }
+
+        @Override
+        protected javax.net.ssl.SSLServerSocketFactory engineGetServerSocketFactory() {
+            return delegate.getServerSocketFactory();
+        }
+
+        @Override
+        protected javax.net.ssl.SSLEngine engineCreateSSLEngine() {
+            return apply(delegate.createSSLEngine());
+        }
+
+        @Override
+        protected javax.net.ssl.SSLEngine engineCreateSSLEngine(String host, int port) {
+            return apply(delegate.createSSLEngine(host, port));
+        }
+
+        @Override
+        protected javax.net.ssl.SSLSessionContext engineGetServerSessionContext() {
+            return delegate.getServerSessionContext();
+        }
+
+        @Override
+        protected javax.net.ssl.SSLSessionContext engineGetClientSessionContext() {
+            return delegate.getClientSessionContext();
+        }
+
+        @Override
+        protected SSLParameters engineGetDefaultSSLParameters() {
+            return delegate.getDefaultSSLParameters();
+        }
+
+        @Override
+        protected SSLParameters engineGetSupportedSSLParameters() {
+            return delegate.getSupportedSSLParameters();
+        }
+    }
+
     // REF283-5
     public static SslContext buildGrpcSslContext(KeyManagerFactory kmf, TrustManagerFactory tmf, String[] tlsProtocols, String[] tlsGroups, SslProvider sslProvider) throws SSLException {
-        SslContextBuilder sslBuilder = GrpcSslContexts.configure(SslContextBuilder.forServer(kmf));
+        checkGrpcProvider(sslProvider);
+        SslContextBuilder sslBuilder = sslProvider == null
+                ? GrpcSslContexts.configure(SslContextBuilder.forServer(kmf))
+                : GrpcSslContexts.configure(SslContextBuilder.forServer(kmf), sslProvider); // ALPN config must match the provider, JDK != OPENSSL
+
         if (sslProvider != null) {
             sslBuilder.sslProvider(sslProvider);
         }
@@ -312,7 +435,7 @@ public class SslUtil {
                     sslBuilder.option(OpenSslContextOption.GROUPS, null);
                 }
             } else {
-                log.warn("ssl.Groups is ignored because ssl.Provider=" + sslProvider + " (only OPENSSL supports it)");
+                log.info("ssl.Groups is not applied to gRPC because ssl.Provider=" + sslProvider + " (only OPENSSL supports it)");
             }
         }
         return sslBuilder.build();
