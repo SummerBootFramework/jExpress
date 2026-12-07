@@ -140,6 +140,9 @@ public class AuthConfig extends BootConfig {
     @Config(key = "ldap.ssl.protocol", defaultValue = SslUtil.DEFAULT_PROTOCOL, desc = DESC_TLS_PROTOCOL)
     protected volatile String ldapTLSProtocol = SslUtil.DEFAULT_PROTOCOL;
 
+    @Config(key = "ldap.ssl.Groups", defaultValue = SslUtil.DEFAULT_TLS_GROUPS, desc = SslUtil.DEFAULT_TLS_GROUPS_DESC)
+    protected volatile String[] ldapTLSGroups = SslUtil.DEFAULT_TLS_GROUPS.split(",\\s*"); // REF283-5
+
     @Config(key = "ldap.SSLConnectionFactoryClass")
     protected volatile String ldapSSLConnectionFactoryClassName;
 
@@ -164,6 +167,8 @@ public class AuthConfig extends BootConfig {
     protected static final String KEY_privateKeyFile = "jwt.asymmetric.SigningKeyFile";
     protected static final String KEY_privateKeyPwd = "jwt.asymmetric.SigningKeyPwd";
     protected static final String KEY_publicKeyFile = "jwt.asymmetric.ParsingKeyFile";
+    protected static final String KEY_publicKeyPwd = "jwt.asymmetric.ParsingKeyPwd";
+    protected static final String KEY_publicKeyAlias = "jwt.asymmetric.ParsingKeyAlias";
 
     protected static final String JWT_PRIVATE_KEY_FILE = "jwt_private.key";
     protected static final String JWT_PUBLIC_KEY_FILE = "jwt_public.key";
@@ -178,7 +183,7 @@ public class AuthConfig extends BootConfig {
     @Config(key = KEY_privateKeyFile,
             // REF283-5
             desc = "Path to an encrypted private key file in PKCS#8 format: RSA with minimal 3072 key size (2048 is quantum-vulnerable and weak), or post-quantum ML-DSA-44/65/87 (FIPS 204, JWS alg ML-DSA-65 etc.).\n"
-                    + "For ML-DSA set algorithm.Asymmetric=ML-DSA in boot.conf so the public key can be loaded, generate keys with OpenSSL 3.5+: openssl genpkey -algorithm ML-DSA-65",
+                    + "For ML-DSA keys generate them with OpenSSL 3.5+: openssl genpkey -algorithm ML-DSA-65. The key algorithm is detected automatically from the key file, algorithm.Asymmetric is only the fallback.",
             callbackMethodName4Dump = "generateTemplate_privateKeyFile")
     protected volatile File privateKeyFile;
 
@@ -198,9 +203,41 @@ public class AuthConfig extends BootConfig {
     }
 
     @Config(key = KEY_publicKeyFile,
-            desc = "Path to the public key file corresponding to this private key",
+            desc = "Path to the public key file corresponding to this private key: a PEM/DER public key, or a PKCS12 (.p12/.pfx) / JKS (.jks) keystore whose first certificate holds the public key (opened with " + KEY_publicKeyPwd + ", falling back to " + KEY_privateKeyPwd + "). The algorithm is detected automatically.",
             callbackMethodName4Dump = "generateTemplate_publicKeyFile")
     protected volatile File publicKeyFile;
+
+    @JsonIgnore
+    @Config(key = KEY_publicKeyPwd, validate = Config.Validate.Encrypted, required = false,
+            desc = "Optional keystore password for a PKCS12/JKS " + KEY_publicKeyFile + "; if blank, " + KEY_privateKeyPwd + " is used",
+            callbackMethodName4Dump = "generateTemplate_publicKeyPwd")
+    protected volatile String publicKeyPwd;
+
+    protected void generateTemplate_publicKeyPwd(StringBuilder sb, Properties currentValues) {
+        appendCurrentValue(KEY_publicKeyPwd, currentValues, DEFAULT_DEC_VALUE, sb);
+    }
+
+    @Config(key = KEY_publicKeyAlias, required = false,
+            desc = "Optional keystore alias of the certificate holding the public key; if blank, the first certificate is used")
+    protected volatile String publicKeyAlias;
+
+    /**
+     * Loads the JWT parsing (verification) public key: PEM/DER, or a PKCS12/JKS keystore
+     * opened with publicKeyPwd, falling back to privateKeyPwd when blank.
+     */
+    public static PublicKey loadParsingKey(File file, String publicKeyPwd, String privateKeyPwd, String alias) throws IOException, GeneralSecurityException {
+        String name = file.getName().toLowerCase();
+        boolean p12 = name.endsWith(".p12") || name.endsWith(".pfx");
+        if (!p12 && !name.endsWith(".jks")) {
+            return EncryptorUtil.loadPublicKey(EncryptorUtil.KeyFileType.X509, file);
+        }
+        String pwd = publicKeyPwd != null && !publicKeyPwd.isBlank() ? publicKeyPwd : privateKeyPwd;
+        if (pwd == null || pwd.isBlank()) {
+            throw new IllegalArgumentException("Keystore " + file + " needs a password: configure " + KEY_publicKeyPwd + " (or " + KEY_privateKeyPwd + ")");
+        }
+        String a = alias == null || alias.isBlank() ? null : alias.trim();
+        return EncryptorUtil.loadPublicKey(p12 ? EncryptorUtil.KeyFileType.PKCS12 : EncryptorUtil.KeyFileType.JKS, file, pwd.toCharArray(), a);
+    }
 
     protected void generateTemplate_publicKeyFile(StringBuilder sb, Properties currentValues) {
         appendCurrentValue(KEY_publicKeyFile, currentValues, JWT_PUBLIC_KEY_FILE, sb);
@@ -274,10 +311,16 @@ public class AuthConfig extends BootConfig {
                 //LdapSslConnectionFactory1.init(kmf == null ? null : kmf.getKeyManagers(), tmf == null ? null : tmf.getTrustManagers(), ldapTLSProtocol);
                 //ldapSSLConnectionFactoryClassName = LdapSslConnectionFactory1.class.getName();
                 String key = "ldap.SSLConnectionFactoryClass";
+                SslUtil.logEffectiveGroups("LDAP client", "JDK", ldapTLSGroups);
                 try {
                     Class<?> sslFactoryClass = Class.forName(ldapSSLConnectionFactoryClassName);
-                    Method method = sslFactoryClass.getMethod("init", KeyManagerFactory.class, TrustManagerFactory.class, String.class);
-                    method.invoke(null, kmf, tmf, ldapTLSProtocol);
+                    try {
+                        Method method = sslFactoryClass.getMethod("init", KeyManagerFactory.class, TrustManagerFactory.class, String.class, String[].class);
+                        method.invoke(null, kmf, tmf, ldapTLSProtocol, ldapTLSGroups);
+                    } catch (NoSuchMethodException legacy) { // custom factory without ssl.Groups support
+                        Method method = sslFactoryClass.getMethod("init", KeyManagerFactory.class, TrustManagerFactory.class, String.class);
+                        method.invoke(null, kmf, tmf, ldapTLSProtocol);
+                    }
                 } catch (ClassNotFoundException ex) {
                     helper.addError("invalid \"" + key + ", error=" + ex, ex);
                 } catch (NoSuchMethodException ex) {
@@ -289,7 +332,7 @@ public class AuthConfig extends BootConfig {
             //1.2 LDAP info
             ldapConfig = LdapAgent.buildCfg(ldapHost, ldapPort, isSSLEnabled, ldapSSLConnectionFactoryClassName, ldapTLSProtocol, bindingUserDN, bindingPassword);
         }
-        // 2. JWT        
+        // 2. JWT
         if (symmetricKey != null) {
             //jwtSigningKey = EncryptorUtil.keyFromString(jwtSigningKeyString, jwtSignatureAlgorithm.getJcaName());
             jwtSigningKey = JwtUtil.parseSigningKey(symmetricKey);
@@ -300,15 +343,17 @@ public class AuthConfig extends BootConfig {
         //File rootFolder = cfgFile.getParentFile().getParentFile();
         if (privateKeyFile != null) {
             createIfNotExist(JWT_PRIVATE_KEY_FILE, JWT_PRIVATE_KEY_FILE);
-            jwtSigningKey = EncryptorUtil.loadPrivateKey(privateKeyFile, privateKeyPwd.toCharArray());
+            jwtSigningKey = EncryptorUtil.loadPrivateKey(privateKeyFile, privateKeyPwd == null ? null : privateKeyPwd.toCharArray()); // null or empty: unencrypted key
         }
         if (publicKeyFile != null) {
             createIfNotExist(JWT_PUBLIC_KEY_FILE, JWT_PUBLIC_KEY_FILE);
-            PublicKey publicKey = EncryptorUtil.loadPublicKey(EncryptorUtil.KeyFileType.PKCS12, publicKeyFile);
+            // REF283-6: PEM/DER public key or real keystore, algorithm auto-detected
+            PublicKey publicKey = loadParsingKey(publicKeyFile, publicKeyPwd, privateKeyPwd, publicKeyAlias);
             /* REF283-5
             jwtParser = Jwts.parser() // (1)
                     .verifyWith(publicKey) // (2)
-                    .build(); // (3)*/
+                    .build(); // (3)
+            */
             jwtParser = JwtUtil.buildParser(publicKey); // REF283-5: RSA, EC or ML-DSA (post-quantum)
         }
         // pre-compile regexes for whitelist and blacklist
@@ -388,6 +433,10 @@ public class AuthConfig extends BootConfig {
 
     public String getLdapTLSProtocol() {
         return ldapTLSProtocol;
+    }
+
+    public String[] getLdapTLSGroups() {
+        return ldapTLSGroups;
     }
 
     public boolean isTypeAD() {

@@ -43,6 +43,7 @@ import java.util.List;
  *
  * @author Changski Tie Zheng Zhang 张铁铮, 魏泽北, 杜旺财, 杜富贵
  */
+
 public final class MlDsaJwsAlgorithm implements SecureDigestAlgorithm<PrivateKey, PublicKey> {
 
     public static final MlDsaJwsAlgorithm ML_DSA_44 = new MlDsaJwsAlgorithm("ML-DSA-44", MLDSAParameterSpec.ml_dsa_44);
@@ -65,27 +66,47 @@ public final class MlDsaJwsAlgorithm implements SecureDigestAlgorithm<PrivateKey
         return key != null && key.getAlgorithm() != null && key.getAlgorithm().toUpperCase().startsWith("ML-DSA");
     }
 
+    private static boolean jdkMlDsa() {
+        return org.summerboot.jexpress.security.PqcKemUtil.isJdkMlDsa();
+    }
+
     /**
-     * Keys loaded from X.509/PKCS#8 (e.g. by the JDK 24+ provider) only report the generic "ML-DSA";
-     * re-import them into BouncyCastle so the parameter set is known.
+     * Keys loaded from X.509/PKCS#8 only report the generic "ML-DSA", so the parameter set comes from the key OID.
+     * Keys are converted to the provider that performs the signature (JDK 24+ native, otherwise BouncyCastle).
      */
-    private static Key toBc(Key key) throws GeneralSecurityException {
-        if (key instanceof org.bouncycastle.jcajce.interfaces.MLDSAKey) {
+    private static Key toProviderKey(Key key) throws GeneralSecurityException {
+        boolean bcKey = key.getClass().getName().startsWith("org.bouncycastle.");
+        if (bcKey != jdkMlDsa()) {
             return key;
         }
-        java.security.KeyFactory kf = java.security.KeyFactory.getInstance("ML-DSA", BcProvider.provider());
+        java.security.KeyFactory kf = jdkMlDsa() ? java.security.KeyFactory.getInstance("ML-DSA") : java.security.KeyFactory.getInstance("ML-DSA", BcProvider.provider());
         if (key instanceof PublicKey) {
             return kf.generatePublic(new java.security.spec.X509EncodedKeySpec(key.getEncoded()));
         }
         return kf.generatePrivate(new java.security.spec.PKCS8EncodedKeySpec(key.getEncoded()));
     }
 
+    private static Signature newSignature() throws GeneralSecurityException {
+        return jdkMlDsa() ? Signature.getInstance("ML-DSA") : Signature.getInstance("ML-DSA", BcProvider.provider());
+    }
+
     private static String paramName(Key key) {
         try {
-            if (toBc(key) instanceof org.bouncycastle.jcajce.interfaces.MLDSAKey k && k.getParameterSpec() != null) {
-                return k.getParameterSpec().getName();
+            byte[] encoded = key.getEncoded();
+            org.bouncycastle.asn1.ASN1Sequence seq = org.bouncycastle.asn1.ASN1Sequence.getInstance(encoded);
+            Object algId = seq.getObjectAt(0) instanceof org.bouncycastle.asn1.ASN1Integer ? seq.getObjectAt(1) : seq.getObjectAt(0); // PKCS#8 or X.509
+            String oid = org.bouncycastle.asn1.ASN1ObjectIdentifier.getInstance(org.bouncycastle.asn1.ASN1Sequence.getInstance(algId).getObjectAt(0)).getId();
+            switch (oid) {
+                case "2.16.840.1.101.3.4.3.17":
+                    return "ML-DSA-44";
+                case "2.16.840.1.101.3.4.3.18":
+                    return "ML-DSA-65";
+                case "2.16.840.1.101.3.4.3.19":
+                    return "ML-DSA-87";
+                default:
+                    break;
             }
-        } catch (GeneralSecurityException ignored) {
+        } catch (RuntimeException ignored) {
             // fall through to the algorithm name
         }
         return key.getAlgorithm();
@@ -108,6 +129,10 @@ public final class MlDsaJwsAlgorithm implements SecureDigestAlgorithm<PrivateKey
     }
 
     public KeyPair generateKeyPair() throws GeneralSecurityException {
+        if (jdkMlDsa()) {
+            KeyPairGenerator jdkKpg = KeyPairGenerator.getInstance(id);
+            return jdkKpg.generateKeyPair();
+        }
         KeyPairGenerator kpg = KeyPairGenerator.getInstance("ML-DSA", BcProvider.provider());
         kpg.initialize(spec);
         return kpg.generateKeyPair();
@@ -121,8 +146,8 @@ public final class MlDsaJwsAlgorithm implements SecureDigestAlgorithm<PrivateKey
     @Override
     public byte[] digest(SecureRequest<InputStream, PrivateKey> request) throws SecurityException {
         try {
-            Signature signature = Signature.getInstance("ML-DSA", BcProvider.provider());
-            signature.initSign((PrivateKey) toBc(request.getKey()));
+            Signature signature = newSignature();
+            signature.initSign((PrivateKey) toProviderKey(request.getKey()));
             signature.update(request.getPayload().readAllBytes());
             return signature.sign();
         } catch (GeneralSecurityException | IOException ex) {
@@ -136,8 +161,8 @@ public final class MlDsaJwsAlgorithm implements SecureDigestAlgorithm<PrivateKey
             if (!id.equalsIgnoreCase(paramName(request.getKey()))) { // the key parameter set must match the JWS alg header
                 return false;
             }
-            Signature signature = Signature.getInstance("ML-DSA", BcProvider.provider());
-            signature.initVerify((PublicKey) toBc(request.getKey()));
+            Signature signature = newSignature();
+            signature.initVerify((PublicKey) toProviderKey(request.getKey()));
             signature.update(request.getPayload().readAllBytes());
             return signature.verify(request.getDigest());
         } catch (GeneralSecurityException | IOException ex) {

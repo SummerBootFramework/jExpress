@@ -97,7 +97,7 @@ public class GrpcServer {
      * REF283-5
      *
      * @param tlsProtocols TLS protocols, null for the gRPC default
-     * @param tlsGroups    TLS key exchange groups (e.g. X25519MLKEM768), only applied with the OPENSSL provider
+     * @param tlsGroups    TLS key exchange groups (e.g. X25519MLKEM768), applied with both the OPENSSL provider (context option) and the JDK provider (per SSLEngine)
      * @param sslProvider  OPENSSL, OPENSSL_REFCNT or JDK, null for the gRPC default
      */
     public GrpcServer(String bindingAddr, int port, KeyManagerFactory kmf, TrustManagerFactory tmf, String[] tlsProtocols, String[] tlsGroups, SslProvider sslProvider, ThreadPoolExecutor tpe, boolean useVirtualThread, boolean generateReport, NioStatusListener nioListener, ServerInterceptor... serverInterceptors) {

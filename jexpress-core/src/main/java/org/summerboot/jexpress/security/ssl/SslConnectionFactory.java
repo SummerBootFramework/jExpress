@@ -73,14 +73,24 @@ public class SslConnectionFactory extends SSLSocketFactory {
         namedGroupsParameters = SslUtil.buildNamedGroupsParameters(groups); // REF283-3.P1
     }
 
+
     /**
-     * Creates an SslConnectionFactory with the specified SSLSocketFactory.
+     * REF283-5: Creates an SslConnectionFactory with the specified SSLSocketFactory.
      *
      * @param sf
      */
     public SslConnectionFactory(SSLSocketFactory sf) {
+        this(sf, (String[]) null);
+    }
+
+    /**
+     * REF283-5: Creates an SslConnectionFactory with the specified SSLSocketFactory and TLS key exchange groups.
+     *
+     * @param groups TLS key exchange groups in preference order, JDK default if null or empty
+     */
+    public SslConnectionFactory(SSLSocketFactory sf, String... groups) {
         this.sf = sf;
-        this.namedGroupsParameters = null;
+        this.namedGroupsParameters = SslUtil.buildNamedGroupsParameters(groups);
     }
 
     public SSLSocketFactory getSSLSocketFactory() {

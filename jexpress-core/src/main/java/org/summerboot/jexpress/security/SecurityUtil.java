@@ -27,9 +27,6 @@ import org.summerboot.jexpress.api.common.Err;
 import org.summerboot.jexpress.api.common.SessionContext;
 import org.summerboot.jexpress.util.runtime.ApplicationUtil;
 
-import javax.net.ssl.HostnameVerifier;
-import javax.net.ssl.HttpsURLConnection;
-import javax.net.ssl.SSLSession;
 import java.io.Console;
 import java.io.File;
 import java.io.UnsupportedEncodingException;
@@ -49,47 +46,47 @@ import java.util.stream.Collectors;
  */
 public class SecurityUtil {
 
-     /* REF283-3.P0
-     public static final String[] CIPHER_SUITES = {
-             "TLS_RSA_WITH_AES_256_CBC_SHA",
-             "TLS_RSA_WITH_AES_128_CBC_SHA",
-             "TLS_DHE_DSS_WITH_AES_256_CBC_SHA256",
-             "TLS_DHE_DSS_WITH_AES_256_CBC_SHA",
-             "TLS_DHE_DSS_WITH_AES_128_CBC_SHA256",
-             "TLS_DHE_DSS_WITH_AES_128_CBC_SHA",
-             "TLS_DHE_DSS_WITH_AES_256_GCM_SHA384",
-             "TLS_DHE_DSS_WITH_AES_128_GCM_SHA256",
-             "TLS_ECDH_ECDSA_WITH_AES_256_CBC_SHA384",
-             "TLS_ECDH_RSA_WITH_AES_256_CBC_SHA384",
-             "TLS_ECDH_ECDSA_WITH_AES_256_CBC_SHA",
-             "TLS_ECDH_RSA_WITH_AES_256_CBC_SHA",
-             "TLS_ECDH_ECDSA_WITH_AES_128_CBC_SHA256",
-             "TLS_ECDH_RSA_WITH_AES_128_CBC_SHA256",
-             "TLS_ECDH_ECDSA_WITH_AES_128_CBC_SHA",
-             "TLS_ECDH_RSA_WITH_AES_128_CBC_SHA",
-             "TLS_ECDH_ECDSA_WITH_AES_256_GCM_SHA384",
-             "TLS_ECDH_RSA_WITH_AES_256_GCM_SHA384",
-             "TLS_ECDH_ECDSA_WITH_AES_128_GCM_SHA256",
-             "TLS_ECDH_RSA_WITH_AES_128_GCM_SHA256",
-             "TLS_ECDH_anon_WITH_AES_256_CBC_SHA",
-             "TLS_ECDH_anon_WITH_AES_128_CBC_SHA",
-             "TLS_ECDH_ECDSA_WITH_NULL_SHA",
-             "TLS_ECDH_RSA_WITH_NULL_SHA",
-             "TLS_ECDH_anon_WITH_NULL_SHA",
-             "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384",
-             "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384",
-             "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA",
-             "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA",
-             "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256",
-             "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256",
-             "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA",
-             "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA",
-             "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
-             "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
-             "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
-             "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
-             "TLS_ECDHE_ECDSA_WITH_NULL_SHA,TLS_ECDHE_RSA_WITH_NULL_SHA"};
-             */
+    /* REF283-3.P0
+    public static final String[] CIPHER_SUITES = {
+            "TLS_RSA_WITH_AES_256_CBC_SHA",
+            "TLS_RSA_WITH_AES_128_CBC_SHA",
+            "TLS_DHE_DSS_WITH_AES_256_CBC_SHA256",
+            "TLS_DHE_DSS_WITH_AES_256_CBC_SHA",
+            "TLS_DHE_DSS_WITH_AES_128_CBC_SHA256",
+            "TLS_DHE_DSS_WITH_AES_128_CBC_SHA",
+            "TLS_DHE_DSS_WITH_AES_256_GCM_SHA384",
+            "TLS_DHE_DSS_WITH_AES_128_GCM_SHA256",
+            "TLS_ECDH_ECDSA_WITH_AES_256_CBC_SHA384",
+            "TLS_ECDH_RSA_WITH_AES_256_CBC_SHA384",
+            "TLS_ECDH_ECDSA_WITH_AES_256_CBC_SHA",
+            "TLS_ECDH_RSA_WITH_AES_256_CBC_SHA",
+            "TLS_ECDH_ECDSA_WITH_AES_128_CBC_SHA256",
+            "TLS_ECDH_RSA_WITH_AES_128_CBC_SHA256",
+            "TLS_ECDH_ECDSA_WITH_AES_128_CBC_SHA",
+            "TLS_ECDH_RSA_WITH_AES_128_CBC_SHA",
+            "TLS_ECDH_ECDSA_WITH_AES_256_GCM_SHA384",
+            "TLS_ECDH_RSA_WITH_AES_256_GCM_SHA384",
+            "TLS_ECDH_ECDSA_WITH_AES_128_GCM_SHA256",
+            "TLS_ECDH_RSA_WITH_AES_128_GCM_SHA256",
+            "TLS_ECDH_anon_WITH_AES_256_CBC_SHA",
+            "TLS_ECDH_anon_WITH_AES_128_CBC_SHA",
+            "TLS_ECDH_ECDSA_WITH_NULL_SHA",
+            "TLS_ECDH_RSA_WITH_NULL_SHA",
+            "TLS_ECDH_anon_WITH_NULL_SHA",
+            "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384",
+            "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384",
+            "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA",
+            "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA",
+            "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256",
+            "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256",
+            "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA",
+            "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA",
+            "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+            "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+            "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+            "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+            "TLS_ECDHE_ECDSA_WITH_NULL_SHA,TLS_ECDHE_RSA_WITH_NULL_SHA"};
+            */
     // REF283-3.P0: TLS 1.3 suites and TLS 1.2 forward-secret AEAD suites only (no NULL, anon, static-RSA key exchange, CBC or DSS)
     public static final String[] CIPHER_SUITES = {
             "TLS_AES_256_GCM_SHA384",

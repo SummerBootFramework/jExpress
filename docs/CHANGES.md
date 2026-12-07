@@ -1,11 +1,31 @@
 ## 📅 CHANGES
 
+## 📌 TODO (post-quantum, waiting for ecosystem/standards)
+
+- [ ] **PQC TLS certificates / server identity (ML-DSA)**: TLS certificates are still classical (RSA/EC). Blocked by JDK ML-DSA certificate support in the TLS stack and CA/client ecosystem. Until then
+  keep RSA >= 3072 / EC >= P-384 (`SslUtil.warnQuantumVulnerableKeys` warns). Key exchange is already post-quantum (`X25519MLKEM768`).
+- [ ] **JWT ML-DSA `alg` identifiers**: `MlDsaJwsAlgorithm` uses names from an IETF draft that is not a final RFC, so tokens may not interoperate with other implementations. Use ML-DSA JWTs only
+  between jExpress services; re-check the names and keep the old ones accepted once the RFC is published.
+
+## ⚠️ BREAKING CHANGES in 2.8.3 - read before upgrading
+
+- **`count.algorithm.SecretKey.iteration` default `310000` → `600000`** (PBKDF2-HMAC-SHA256, OWASP). The value feeds the AES key derivation of `EncryptorUtil.encrypt/decrypt(password, ...)` and of
+  every `ENC(...)` config value, so anything encrypted with the old default can no longer be decrypted and fails with `javax.crypto.AEADBadTagException: Tag mismatch`.
+    - Keep existing data working: set `count.algorithm.SecretKey.iteration=310000` in `boot.conf` (any explicitly configured value is unaffected), or
+    - re-encrypt all `ENC(...)` values and encrypted files with the new default. Values encrypted with 600000 cannot be decrypted by older versions.
+    - Also verify `algorithm.SecretKey`, `length.algorithm.SecretKey.Bits`, `length.algorithm.SecretKey.Salt.Bits` and the master password are the same as when the data was encrypted.
+- **`algorithm.Asymmetric` default `RSA` → `ML-KEM-1024`**: asymmetric encryption that relied on the default now uses ML-KEM and cannot decrypt RSA-encrypted data. Set `algorithm.Asymmetric=RSA`
+  explicitly to keep using existing RSA key pairs (`transformation.Asymmetric` only applies to RSA). Loading existing key files auto-detects the algorithm from the key itself and is not affected.
+- **Runtime requires JDK 25.0.5+** for the post-quantum TLS group `X25519MLKEM768` (see REF283-3).
+
 ## Version 2.8.3 (2026-12-03)
 
 ### 🐛 REF283-1: Jackson 3 deserialization: restore Jackson 2 constructor selection (default constructor + setters)
 
-- ✨ **New config `jackson.deserialization.preferDefaultConstructor`** (BackOffice, `etc/boot.conf`, default `true`): when a class has both a default constructor and a public multi-arg constructor and
-  `javac -parameters` is enabled, Jackson 3 picks the multi-arg constructor by parameter names (missing JSON properties become `null`/`0`, field initializers are lost), while Jackson 2 and jExpress
+- ✨ **New config `jackson.deserialization.preferDefaultConstructor`** (BackOffice, `etc/boot.conf`, default `true`): when a class has both a default constructor and a public
+  multi-arg constructor and
+  `javac -parameters` is enabled, Jackson 3 picks the multi-arg constructor by parameter names (missing JSON properties become `null`/`0`, field initializers are lost), while
+  Jackson 2 and jExpress
   before 2.7.5 used the default constructor + setters.
     - `true` (default): default constructor + setters (Jackson 2 behavior)
     - `false`: Jackson 3 behavior
@@ -14,8 +34,10 @@
 
 ### 🐛 REF283-2: HttpClient proxy returns 407 for HTTPS via authenticating proxy (regression since 2.7.4)
 
-- 🔧 **Default of `jdk.http.auth.tunneling.disabledSchemes` restored to empty** (`HttpClientConfig`): since 2.7.4 (#366) the default was `Basic`, which disables Basic proxy authentication when
-  tunneling HTTPS through an authenticating proxy (JDK default since 8u111), so requests failed with `407 Proxy Authentication Required`. Up to 2.7.3 the framework always set it to an empty string.
+- 🔧 **Default of `jdk.http.auth.tunneling.disabledSchemes` restored to empty** (`HttpClientConfig`): since 2.7.4 (#366) the default was `Basic`, which disables Basic proxy
+  authentication when
+  tunneling HTTPS through an authenticating proxy (JDK default since 8u111), so requests failed with `407 Proxy Authentication Required`. Up to 2.7.3 the framework always set it to
+  an empty string.
     - Default is now empty (Basic enabled), same as 2.6.x / 2.7.3
     - Set it to `Basic` to restore the JDK behavior (disable Basic)
     - Updated the config description to state the default and valid values
@@ -26,18 +48,61 @@
 
 ### REF283-5: Post-quantum hardening (follow-up of REF283-3)
 
-- 🐛 **ML-KEM / ML-DSA keys loaded from files**: on JDK 24+ the JDK provider returns keys named just `ML-KEM`/`ML-DSA`, which caused `InvalidKeyException` (e.g. `algorithm.Asymmetric=ML-KEM-1024`).
-  `PqcKemUtil` and `MlDsaJwsAlgorithm` now re-import such keys into BouncyCastle and detect the parameter set from the key.
-- ✨ **TLSv1.2 removed from defaults**: `ssl.Protocols` (NIO server, gRPC client) now defaults to `TLSv1.3` only, so TLSv1.2 downgrade cannot bypass the ML-KEM hybrid key exchange. ⚠️ Peers that only
-  support TLSv1.2 can no longer connect; to restore legacy compatibility explicitly set `ssl.Protocols=TLSv1.2, TLSv1.3`.
-- ✨ **Key strength check**: a warning is logged for keystore entries with RSA < 3072 bits or EC < 384 bits (quantum-vulnerable); plan migration to ML-DSA (FIPS 204) when the TLS stack supports it.
-- 🔧 `EncryptorUtil.generateKeyPair`: fixed typo `EDSA`, now supports `Ed25519`, `Ed448`, `EdDSA`; `DSA` is rejected; unsupported EC sizes throw instead of silently falling back to P-256;
-  `generateKeyPairEC()` defaults to P-384.
+- 🔧 **Legacy crypto warning + `algorithm.RejectLegacy`** (BackOffice, default `false`): startup logs a SECURITY WARNING for MD5/SHA-1 digest, DES/3DES/Blowfish/RC4/RC2, ECB/CBC modes, RSA PKCS1Padding
+  or SHA-1 OAEP, PBKDF2WithHmacSHA1; `true` makes it a config error. Defaults are unaffected.
+- 🔧 **New config `tls.RequirePostQuantumGroup`** (BackOffice, default `false`): when `true`, startup fails if `X25519MLKEM768` is not effective for a JDK-TLS component (HTTP/gRPC server with
+  `ssl.Provider=JDK`, HTTP/MQTT/LDAP clients), e.g. JDK < 25.0.5 or `ssl.Groups` without it. Not checked for the OPENSSL provider.
+- 🔒 `EncryptorUtil` hybrid decrypt compares the message digest with `MessageDigest.isEqual` (constant time).
+- 🔧 **`jwt.asymmetric.ParsingKeyPwd` / `ParsingKeyAlias`** (AuthConfig, both optional): keystore password and alias for a `.p12`/`.pfx`/`.jks` `ParsingKeyFile`; the password falls back to
+  `SigningKeyPwd` when blank, and a missing password now fails with a clear message.
+
+- 🔒 **`PqcKemUtil.encrypt`**: the ML-KEM secret now goes through HKDF-SHA256 (salt = header) before it becomes the AES key (envelope VERSION 2); VERSION 1 envelopes are still decryptable.
+- 🔒 **Encrypt-then-sign identity binding**: `encryptAndSign(recipientPub, senderPriv, senderPub, data)` / `decryptAndVerify(recipientPriv, recipientPub, senderVerifyKey, signed)` authenticate
+  the SHA-256 fingerprints of both public keys as AES-GCM AAD, so signature stripping and re-signing, or redirecting an envelope to another recipient, fails.
+  ⚠️ The old 3-argument `encryptAndSign` / `decryptAndVerify` were replaced; envelopes made with them cannot be verified by the new methods.
+
+- 🔧 **Native ML-KEM / ML-DSA**: `PqcKemUtil` (KEM, key generation, sender signature) and `MlDsaJwsAlgorithm` now use the JDK 24+ provider when available and keep BouncyCastle as the fallback for older
+  JDKs; envelopes and signatures stay interoperable between both. The ML-KEM / ML-DSA parameter set is read from the key OID.
+- 🔧 **Two-level key check**: weak keys (RSA < 3072, EC < 384) log a WARN; every other classical keystore key (RSA/EC/EdDSA) logs an INFO that it is quantum-vulnerable regardless of size.
+
+- 🔧 **Default `algorithm.Asymmetric` changed from `RSA` to `ML-KEM-1024`** (fallback when a key's algorithm cannot be detected). ⚠️ To keep RSA key pairs for encryption set `algorithm.Asymmetric=RSA`;
+  `transformation.Asymmetric` (RSA-OAEP) applies to RSA only.
+- ✨ **Key algorithm auto-detection**: `EncryptorUtil.loadPublicKey/loadPrivateKey` without an explicit algorithm now detect RSA/EC/Ed25519/ML-KEM/ML-DSA from the key's own OID (`detectKeyAlgorithm`);
+  `algorithm.Asymmetric` is only the fallback, so ML-DSA JWT keys no longer need it. New `loadPublicKey(PKCS12|JKS, file, password, alias)` reads the certificate public key from a real keystore.
+
+- 🐛 **ML-KEM / ML-DSA keys loaded from files**: on JDK 24+ the JDK provider returns keys named just `ML-KEM`/`ML-DSA`, which caused `InvalidKeyException` (e.g.
+  `algorithm.Asymmetric=ML-KEM-1024`). `PqcKemUtil` and `MlDsaJwsAlgorithm` now re-import such keys into BouncyCastle and detect the parameter set from the key.
+- ✨ **TLSv1.2 removed from defaults**: `ssl.Protocols` (NIO server, gRPC client) now defaults to `TLSv1.3` only, so TLSv1.2 downgrade cannot bypass the ML-KEM hybrid key exchange.
+  ⚠️ Peers that only support TLSv1.2 can no longer connect; to restore legacy compatibility explicitly set `ssl.Protocols=TLSv1.2, TLSv1.3`.
+- ✨ **Key strength check**: a warning is logged for keystore entries with RSA < 3072 bits or EC < 384 bits (quantum-vulnerable); plan migration to ML-DSA (FIPS 204) when the TLS
+  stack supports it.
+- 🔧 `EncryptorUtil.generateKeyPair`: fixed typo `EDSA`, now supports `Ed25519`, `Ed448`, `EdDSA`; `DSA` is rejected; unsupported EC sizes throw instead of silently falling back to
+  P-256; `generateKeyPairEC()` defaults to P-384.
 - 🔧 `SslUtil` uses `KeyManagerFactory.getDefaultAlgorithm()` instead of the legacy `SunX509`; trust managers now use `PKIX` (verified by `TlsLoopbackTest`).
 - ✨ **JWT ML-DSA**: `MlDsaJwsAlgorithm` (ML-DSA-44/65/87), `JwtUtil.buildParser(Key)`; `createJWT` auto-selects ML-DSA for ML-DSA keys; `AuthConfig` builds its parser with it.
 - ✨ `PqcKemUtil`: defaults to ML-KEM-1024, hybrid ML-KEM + X25519 (`encryptHybrid`/`decryptHybrid`), sender authentication (`encryptAndSign`/`decryptAndVerify`).
 - 🔧 Shared `BcProvider`; `EncryptorUtil` falls back to BouncyCastle `KeyFactory` for ML-DSA/ML-KEM keys on JDK < 24; one-time warning when RSA is used for asymmetric encryption.
+- 🔧 Default `ssl.Provider` changed from `OPENSSL` to `JDK` (NIO server, gRPC server/client); `OPENSSL` stays optional (needs netty-tcnative). `ssl.Groups` is now also applied by
+  the NIO server with the JDK provider (gRPC still needs `OPENSSL`).
+- 🔧 TLS uniformity: LDAP now has `ldap.ssl.Groups` (applied to all LDAP socket factories); requesting `ssl.Provider=OPENSSL` without netty-tcnative now fails fast instead of an
+  obscure error; the HTTP server logs provider/protocol/cipher per handshake.
+- 🐛 gRPC server/client failed with `ssl.Provider=JDK` ("JDK provider does not support NPN_AND_ALPN"): the ALPN config is now chosen to match the configured provider. Added
+  `GrpcTlsProviderMatrixTest` (server x client provider matrix) and `GrpcTlsBench` (benchmark, `src/test`).
+- 🐛 `HttpClientConfig` `ssl.Groups` was silently ignored: `java.net.http.HttpClient` drops `SSLParameters.namedGroups`. Groups are now applied by an SSLContext/SSLEngine wrapper
+  (`SslUtil.withNamedGroups`). Added `HttpClientNioServerMatrixTest` (HttpClient x NioServer JDK/OPENSSL).
+- 🐛 `HttpClientConfig` with only a truststore (no client keystore) ignored both the truststore and `ssl.Groups`, because `SslUtil.buildSSLContext` returns null without key
+  managers. An SSLContext is now built from the truststore alone.
 - ✨ gRPC server: new `ssl.Protocols`, `ssl.Groups`, `ssl.Provider` settings (same semantics as the NIO server), and it now binds to the configured address when TLS is on.
+- ✨ **gRPC `ssl.Groups` now also applies with `ssl.Provider=JDK`** (default): the groups are set on every SSLEngine through a `DelegatingSslContext` (`SslUtil.buildGrpcContext`), previously they were
+  silently ignored unless `OPENSSL`. Covered by `GrpcTlsProviderMatrixTest.testJdkHybridGroupOnly`.
+- ✨ **Startup log of the effective key exchange groups** (`SslUtil.logEffectiveGroups`) for HTTP server, HTTP/MQTT/LDAP/gRPC clients: it probes the running JDK, logs configured vs effective groups,
+  and warns when `X25519MLKEM768` is not usable (JDK older than 25.0.5) or not enabled by `ssl.Groups`.
+
+### REF283-6: lists configured legacy/weak algorithms (not a quantum issue, but part of the same crypto hygiene).
+
+### REF283-7: HttpClientConfig added shutdown hook to close the underlying HttpClient when the JVM exits, preventing resource leaks and ensuring proper cleanup of resources.
+
+### REF283-8: HttpClientConfig： Identified the following bug: the `ssl.Groups` configuration in `HttpClientConfig` was not taking effect.
 
 ### ♻️ ADR-0001: Architecture & Dependency Governance
 

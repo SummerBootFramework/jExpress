@@ -22,6 +22,7 @@ import io.netty.channel.ChannelPipeline;
 import io.netty.channel.socket.SocketChannel;
 import io.netty.handler.ssl.SslContext;
 import io.netty.handler.ssl.SslHandler;
+import io.netty.handler.ssl.SslProvider;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.summerboot.jexpress.annotation.Service;
@@ -30,6 +31,7 @@ import org.summerboot.jexpress.security.ssl.SslUtil;
 
 import javax.net.ssl.SSLEngine;
 import javax.net.ssl.SSLParameters;
+import java.util.Arrays;
 import java.util.Map;
 import java.util.Set;
 
@@ -111,18 +113,35 @@ abstract public class NioChannelInitializer extends ChannelInitializer<SocketCha
         initChannelPipeline(channelPipeline, nioCfg);
     }
 
+
     protected void initSSL_OpenSSL(SocketChannel socketChannel, ChannelPipeline pipeline) {
         SslHandler sslHandler = nettySslContext.newHandler(socketChannel.alloc());
+        SSLEngine sslEngine = sslHandler.engine(); // REF283-5
+        SSLParameters sslParameters = sslEngine.getSSLParameters(); // REF283-5
+        boolean changed = false; // REF283-5
         if (nioCfg.isVerifyCertificateHost()) {
-            SSLEngine sslEngine = sslHandler.engine();
-            SSLParameters sslParameters = sslEngine.getSSLParameters();
             // only available since Java 7
             sslParameters.setEndpointIdentificationAlgorithm("HTTPS");// default since Netty 4.2.0
+            changed = true; // REF283-5
+        }
+        // REF283-5: the JDK provider applies ssl.Groups per engine, OPENSSL applies it in the SslContext (NioServer)
+        String[] tlsGroups = nioCfg.getTlsGroups();
+        if (nioCfg.getSslProvider() == SslProvider.JDK && tlsGroups != null && tlsGroups.length > 0 && !tlsGroups[0].isEmpty()) {
+            try {
+                sslParameters.setNamedGroups(tlsGroups);
+                changed = true;
+            } catch (RuntimeException ex) {
+                log.warn("TLS key exchange groups " + Arrays.asList(tlsGroups) + " are rejected by the JDK, use its default groups: " + ex);
+            }
+        } // ~ REF283-5
+        if (changed) { // REF283-5
             sslEngine.setSSLParameters(sslParameters);
         }
         // REF283-4: Add a handshake-complete listener that logs when a peer negotiates TLS 1.2 or lower.
         sslHandler.handshakeFuture().addListener(f -> {
             if (f.isSuccess()) {
+                String provider = nioCfg.getSslProvider() + ""; // REF283-5
+                SslUtil.logNegotiated("HTTP server", provider, sslHandler.engine().getSession(), socketChannel.remoteAddress()); // REF283-5
                 String protocol = sslHandler.engine().getSession().getProtocol();
                 if (!SslUtil.DEFAULT_PROTOCOL.equals(protocol)) {
                     log.info(() -> "Peer " + socketChannel.remoteAddress() + " negotiated " + protocol + ", no post-quantum hybrid key exchange (" + SslUtil.DEFAULT_PROTOCOL + " required)");

@@ -1034,16 +1034,55 @@ String safeFilename = SecurityUtil.escape4Filename(userInput);
 
 ### 18.5 Post-Quantum Readiness
 
-- Key exchange: `ssl.Groups` prefers `X25519MLKEM768` (requires `ssl.Provider=OPENSSL`, or JDK 24+). To reject all non-PQC key exchange, set `ssl.Groups=X25519MLKEM768` only. Applies to the NIO
-  server, gRPC client and gRPC server.
+- Key exchange: `ssl.Groups` prefers `X25519MLKEM768`. The default `ssl.Provider=JDK` supports it on JDK 25.0.5+ (older JDKs fall back to classical x25519); OpenSSL is not required.
+  `ssl.Groups` is applied by the NIO server, gRPC server/client, HttpClient, MQTT and LDAP with either provider. The startup log reports the effective groups and warns when the JDK lacks
+  `X25519MLKEM768`.
+  Choose one of the two profiles below (see "Compatibility vs strict groups").
 - Protocols: `ssl.Protocols` defaults to `TLSv1.3` only (no TLSv1.2 downgrade). Adding TLSv1.2 back disables ML-KEM for those peers.
-- Certificates are still classical (RSA/EC): use RSA-3072+ / P-384+ for now; a startup warning flags weaker keys. Migrate to ML-DSA certificates once supported by your PKI and JDK.
-- JWT: `ML-DSA-44/65/87` (FIPS 204) signatures are supported. Generate keys with OpenSSL 3.5+ (`openssl genpkey -algorithm ML-DSA-65`), and set `algorithm.Asymmetric=ML-DSA` so the public key can be
-  loaded.
-- Data encryption: `algorithm.Asymmetric=ML-KEM-1024` switches `EncryptorUtil` to ML-KEM + AES-256-GCM. The default stays `RSA` for backward compatibility with existing key files, and a one-time
-  warning is logged when RSA is used.
-- `PqcKemUtil`: ML-KEM envelopes, hybrid ML-KEM + X25519 (`encryptHybrid`), and sender authentication (`encryptAndSign` / `decryptAndVerify` with ML-DSA, EdDSA or ECDSA).
+- Certificates are still classical (RSA/EC): use RSA-3072+ / P-384+ for now; a startup WARN flags weaker keys and an INFO notes every other classical key as quantum-vulnerable. Migrate to ML-DSA
+  certificates once supported by your PKI and JDK.
+- JWT: `ML-DSA-44/65/87` (FIPS 204) signatures are supported. Generate keys with OpenSSL 3.5+ (`openssl genpkey -algorithm ML-DSA-65`); the key algorithm is detected from the key file, no
+  `algorithm.Asymmetric` setting is needed.
+  `jwt.asymmetric.ParsingKeyFile` accepts a PEM/DER public key or a `.p12`/`.pfx`/`.jks` keystore (opened with `jwt.asymmetric.ParsingKeyPwd`, falling back to `jwt.asymmetric.SigningKeyPwd` when
+  blank; optional `jwt.asymmetric.ParsingKeyAlias` selects the certificate, default is the first one).
+- Data encryption: `algorithm.Asymmetric` defaults to `ML-KEM-1024` (ML-KEM + AES-256-GCM). Existing RSA key pairs need `algorithm.Asymmetric=RSA` (a one-time warning is logged when RSA is used).
+- `PqcKemUtil`: ML-KEM envelopes (HKDF-derived AES key), hybrid ML-KEM + X25519 (`encryptHybrid`), and sender authentication with sender/recipient identity binding (`encryptAndSign` /
+  `decryptAndVerify` with ML-DSA, EdDSA or ECDSA).
+  JDK 24+ native ML-KEM/ML-DSA is used when available, BouncyCastle otherwise.
 - Trust managers use `PKIX` (full chain validation), not the legacy `SunX509`.
+
+#### Compatibility vs strict groups
+
+| Profile                 | `ssl.Groups`                                   | `ssl.Protocols` | Effect                                                                                                                                                                             |
+|-------------------------|------------------------------------------------|-----------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Compatibility (default) | `X25519MLKEM768, X25519, secp256r1, secp384r1` | `TLSv1.3`       | Post-quantum hybrid whenever both peers support it, classical ECDHE otherwise. Peers without ML-KEM still connect, so those sessions stay exposed to "harvest now, decrypt later". |
+| Strict                  | `X25519MLKEM768`                               | `TLSv1.3`       | Peers without `X25519MLKEM768` are rejected at the handshake. Requires JDK 25.0.5+ (or `OPENSSL`) on every client and server.                                                      |
+
+Recommended rollout: stay on Compatibility, watch the startup log and handshake logs until all peers (browsers, gateways, gRPC and HTTP clients) negotiate TLSv1.3 with the hybrid group, then switch
+the server to Strict.
+Java and Netty do not expose the negotiated group, so confirm it from the client side (e.g. `openssl s_client -groups X25519MLKEM768` or a packet capture) rather than from the server log.
+Leave `ssl.Groups` empty only to use the library default. Setting `ssl.Protocols` to include `TLSv1.2` allows classical key exchange regardless of `ssl.Groups`.
+
+`tls.RequirePostQuantumGroup=true` (boot.conf, default `false`) is a startup guard: the application refuses to start when `X25519MLKEM768` is not effective for a JDK-TLS component (JDK < 25.0.5, or
+`ssl.Groups` without it). It checks local capability only, not what peers negotiate, and is skipped for the OPENSSL provider.
+
+### 18.6 TLS Provider Selection (`ssl.Provider`)
+
+|                  | `JDK` (default)                                               | `OPENSSL` (optional)                                                     |
+|------------------|---------------------------------------------------------------|--------------------------------------------------------------------------|
+| Security         | JDK/JSSE: patched with the JDK, FIPS-friendly, no native code | BoringSSL via netty-tcnative: native, must be upgraded separately        |
+| Throughput       | Same as OPENSSL for small requests (~1KB)                     | About 20-50% higher for large payloads (256KB) in our loopback benchmark |
+| Handshake        | Equivalent                                                    | Equivalent                                                               |
+| `X25519MLKEM768` | JDK 25.0.5+                                                   | Bundled BoringSSL                                                        |
+
+`ssl.Groups` support: NIO server (JDK and OPENSSL), HttpClient (JDK, applied through `SslUtil.withNamedGroups`), Mqtt and LDAP (`ldap.ssl.Groups`, JDK sockets), gRPC server/client (JDK and OPENSSL;
+with JDK the groups are applied per engine).
+
+- Requesting `OPENSSL` when the native library is unavailable fails at startup; the OpenSSL version is logged.
+- NioServer uses netty-tcnative (`netty-tcnative.version`); gRPC uses the BoringSSL shaded inside grpc-netty-shaded (`grpc.version`). They are independent: bump and test them separately.
+- Verify: `mvn -pl jexpress-core test -Dtest=NioServerMlKem1024Test,GrpcTlsProviderMatrixTest,HttpClientNioServerMatrixTest`.
+- Benchmark: run `test.security.GrpcTlsBench <rounds> <threads> <seconds>` (gRPC) or `test.security.NioTlsBench <rounds> <threads> <seconds>` (NioServer + HttpClient) from the test classpath.
+  `test.security.GrpcTlsBench_JExpress` runs the same gRPC benchmark through the production `GrpcServerConfig`/`GrpcServer` and `GrpcClientConfig`/`GrpcClient`.
 
 ---
 
