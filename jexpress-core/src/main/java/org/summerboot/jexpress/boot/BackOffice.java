@@ -83,6 +83,47 @@ public class BackOffice extends BootConfig {
                 }, "ShutdownHook.BackOffice")
         );
         jboListenerLogLevel = Level.getLevel(jboListenerLogLevelString);
+        checkLegacyCrypto(helper);
+    }
+
+    //private static final org.apache.logging.log4j.Logger LEGACY_LOG = org.apache.logging.log4j.LogManager.getLogger(BackOffice.class);
+
+    /**
+     * REF283-6: lists configured legacy/weak algorithms (not a quantum issue, but part of the same crypto hygiene).
+     */
+    public java.util.List<String> findLegacyCrypto() {
+        java.util.List<String> ret = new java.util.ArrayList<>();
+        String digest = algorithmMessagedigest == null ? "" : algorithmMessagedigest.toUpperCase();
+        if (digest.equals("MD5") || digest.equals("SHA-1") || digest.equals("SHA1")) {
+            ret.add("algorithm.Messagedigest=" + algorithmMessagedigest + " (broken hash)");
+        }
+        String sym = algorithmSymmetricKey == null ? "" : algorithmSymmetricKey.toUpperCase();
+        if (sym.equals("DES") || sym.equals("DESEDE") || sym.equals("BLOWFISH") || sym.equals("ARCFOUR") || sym.equals("RC2") || sym.equals("HMACMD5") || sym.equals("HMACSHA1")) {
+            ret.add("algorithm.Symmetric=" + algorithmSymmetricKey + " (weak or deprecated)");
+        }
+        String st = ciphersTransformationSymmetric == null ? "" : ciphersTransformationSymmetric.toUpperCase();
+        if (st.contains("/ECB/") || st.contains("/CBC/") || st.startsWith("DES") || st.startsWith("BLOWFISH") || st.startsWith("RC2") || st.startsWith("ARCFOUR")) {
+            ret.add("transformation.Symmetric=" + ciphersTransformationSymmetric + " (unauthenticated or weak mode, use AES/GCM/NoPadding)");
+        }
+        String at = ciphersTransformationAsymmetric == null ? "" : ciphersTransformationAsymmetric.toUpperCase();
+        if (at.contains("PKCS1PADDING") || at.contains("SHA-1")) {
+            ret.add("transformation.Asymmetric=" + ciphersTransformationAsymmetric + " (PKCS#1 v1.5 or SHA-1 based padding)");
+        }
+        String sk = algorithmSecretKey == null ? "" : algorithmSecretKey.toUpperCase();
+        if (sk.endsWith("HMACSHA1")) {
+            ret.add("algorithm.SecretKey=" + algorithmSecretKey + " (SHA-1 based KDF)");
+        }
+        return ret;
+    }
+
+    private void checkLegacyCrypto(ConfigUtil helper) {
+        java.util.List<String> legacy = findLegacyCrypto();
+        for (String s : legacy) {
+            logger.warn("SECURITY WARNING: legacy crypto setting " + s);
+        }
+        if (rejectLegacyCrypto && !legacy.isEmpty()) {
+            helper.addError("algorithm.RejectLegacy=true but legacy crypto is configured: " + legacy, null);
+        }
     }
 
     @Override
@@ -402,10 +443,13 @@ public class BackOffice extends BootConfig {
     private String algorithmMessagedigest = "SHA3-256";
 
     @ConfigHeader(title = "5.3 Security Settings: asymmetric key (public/private key pair)")
-    @Config(key = "algorithm.Asymmetric", defaultValue = "RSA",
-            // REF283-5
-            desc = "Asymmetric key algorithm, valid values: RSA (default, quantum-vulnerable), ML-KEM-1024 / ML-KEM-768 (post-quantum encryption), ML-DSA (post-quantum JWT signature), EC, Ed25519, Ed448. DSA is not supported.")
-    private String algorithmAsymmetricKey = "RSA";
+    @Config(key = "algorithm.Asymmetric", defaultValue = "ML-KEM-1024",
+            // REF283-5, REF283-6
+            desc = "Asymmetric key algorithm used to generate keys and encrypt/decrypt by default, valid values: ML-KEM-1024 (default, post-quantum, CNSA 2.0) / ML-KEM-768, ML-DSA (post-quantum JWT signature), RSA (quantum-vulnerable), EC, Ed25519, Ed448. DSA is not supported."
+                    + "\n When loading existing key files (JWT private/public key) the algorithm is detected from the key itself, this value is only the fallback."
+                    + "\n Set RSA explicitly to keep using existing RSA key pairs for encryption; transformation.Asymmetric only applies to RSA.")
+    private String algorithmAsymmetricKey = "ML-KEM-1024";
+
     @Config(key = "transformation.Asymmetric", defaultValue = "RSA/ECB/OAEPPadding",
             // REF283-5
             desc = "Asymmetric cipher transformation, valid values: RSA/None/OAEPPadding (default, identical to RSA/ECB/OAEPPadding), RSA/ECB/OAEPPadding, RSA/None/OAEPWithSHA-256AndMGF1Padding, RSA/ECB/PKCS1Padding, RSA/ECB/OAEPWithSHA-1AndMGF1Padding, RSA/ECB/OAEPWithSHA-256AndMGF1Padding (RSA transformations only; for ML-KEM the transformation is ignored)"
@@ -443,9 +487,23 @@ public class BackOffice extends BootConfig {
     @Config(key = "length.algorithm.SecretKey.Salt.Bits", defaultValue = "16",
             desc = "salt size in bytes for symmetric key generation, algorithms may have different salt size requirements.")
     private int algorithmSecretKeySaltBytes = 16;
-    @Config(key = "count.algorithm.SecretKey.iteration", defaultValue = "310000",
-            desc = "for symmetric key generation, algorithms may have different iteration requirements.")
-    private int algorithmSecretKeyIterationCount = 310_000;
+    @Config(key = "count.algorithm.SecretKey.iteration", defaultValue = "600000",
+            desc = "for symmetric key generation, algorithms may have different iteration requirements."
+                    + "\nDefault 600000 must stay unchanged to decrypt existing ENC(...) values; changing it requires re-encrypting them. OWASP currently recommends 600000 for PBKDF2-HMAC-SHA256.")
+    private int algorithmSecretKeyIterationCount = 600_000;
+
+
+    @Config(key = "algorithm.RejectLegacy", defaultValue = "false",
+            desc = "true: refuse to start when a legacy or weak algorithm is configured in section 5 (MD5/SHA-1 digest, DES/3DES/Blowfish/RC4/RC2, ECB/CBC modes, RSA PKCS1Padding or SHA-1 OAEP, PBKDF2WithHmacSHA1). false (default): only log a warning.")
+    private boolean rejectLegacyCrypto = false;
+
+    @ConfigHeader(title = "5.6 Security Settings: post-quantum TLS")
+    @Config(key = "tls.RequirePostQuantumGroup", defaultValue = "false",
+            desc = "true: refuse to start when the post-quantum hybrid group X25519MLKEM768 is not effective in a TLS component that uses the JDK TLS stack "
+                    + "(HTTP/gRPC server with ssl.Provider=JDK, HTTP/MQTT/LDAP clients), e.g. on a JDK older than 25.0.5 or when ssl.Groups excludes it. "
+                    + "false (default): only log a warning. Not checked for the OPENSSL provider, whose supported groups depend on the native library.")
+    private boolean requirePostQuantumGroup = false;
+
 
     public int getBootErrorCodeBase() {
         return bootErrorCodeBase;
@@ -727,4 +785,11 @@ public class BackOffice extends BootConfig {
         return algorithmSecretKeyIterationCount;
     }
 
+    public boolean isRequirePostQuantumGroup() {
+        return requirePostQuantumGroup;
+    }
+
+    public boolean isRejectLegacyCrypto() {
+        return rejectLegacyCrypto;
+    }
 }

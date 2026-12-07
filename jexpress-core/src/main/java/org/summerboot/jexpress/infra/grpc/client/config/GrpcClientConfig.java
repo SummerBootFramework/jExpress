@@ -26,13 +26,10 @@ import io.grpc.netty.shaded.io.netty.channel.MultiThreadIoEventLoopGroup;
 import io.grpc.netty.shaded.io.netty.channel.epoll.EpollDomainSocketChannel;
 import io.grpc.netty.shaded.io.netty.channel.epoll.EpollIoHandler;
 import io.grpc.netty.shaded.io.netty.channel.unix.DomainSocketAddress;
-import io.grpc.netty.shaded.io.netty.handler.ssl.OpenSslContextOption;
 import io.grpc.netty.shaded.io.netty.handler.ssl.SslContext;
 import io.grpc.netty.shaded.io.netty.handler.ssl.SslContextBuilder;
 import io.grpc.netty.shaded.io.netty.handler.ssl.SslProvider;
 import jakarta.annotation.Nullable;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
 import org.summerboot.jexpress.annotation.config.Config;
 import org.summerboot.jexpress.annotation.config.ConfigHeader;
 import org.summerboot.jexpress.boot.config.BootConfig;
@@ -48,7 +45,6 @@ import java.io.File;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
-import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Properties;
@@ -413,23 +409,8 @@ abstract public class GrpcClientConfig extends BootConfig {
             if (ciphers != null) {
                 sslBuilder.ciphers(ciphers);
             }
-            SslContext sslContext = null;
-            if (tlsGroups != null && tlsGroups.length > 0) {
-                Logger log = LogManager.getLogger(GrpcClientConfig.class);
-                if (sslProvider == SslProvider.OPENSSL || sslProvider == SslProvider.OPENSSL_REFCNT) {
-                    try {
-                        sslContext = sslBuilder.option(OpenSslContextOption.GROUPS, tlsGroups).build();
-                    } catch (Exception ex) {
-                        log.warn("TLS key exchange groups " + Arrays.asList(tlsGroups) + " are not supported by the SSL library, fall back to its default groups: " + ex);
-                        sslBuilder.option(OpenSslContextOption.GROUPS, null);
-                    }
-                } else {
-                    log.info("ssl.Groups is not applied to the gRPC client because ssl.Provider=" + sslProvider + " (only OPENSSL supports it)"); // REF283-5
-                }
-            }
-            if (sslContext == null) {
-                sslContext = sslBuilder.build();
-            }
+            // REF283-6
+            SslContext sslContext = SslUtil.buildGrpcContext(sslBuilder, sslProvider, "gRPC client", tlsGroups);
             channelBuilder.sslContext(sslContext).useTransportSecurity();
         }
         return channelBuilder;

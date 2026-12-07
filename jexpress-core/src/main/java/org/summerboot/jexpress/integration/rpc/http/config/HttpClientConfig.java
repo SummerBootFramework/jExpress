@@ -382,7 +382,7 @@ abstract public class HttpClientConfig extends BootConfig {
             final TrustManager[] trustManagers = tmf == null ? null : tmf.getTrustManagers();
             sslContext = SslUtil.buildSSLContext(keyManagers, trustManagers, tlsProtocol);
 
-            // REF283-7: HttpClient ignores SSLParameters.namedGroups, apply ssl.Groups on the SSLContext instead
+            // REF283-8: HttpClient ignores SSLParameters.namedGroups, apply ssl.Groups on the SSLContext instead
             if (sslContext == null && trustManagers != null) { // truststore only (no client certificate): buildSSLContext needs key managers, but the truststore and ssl.Groups must still apply
                 sslContext = SSLContext.getInstance(tlsProtocol);
                 sslContext.init(null, trustManagers, java.security.SecureRandom.getInstanceStrong());
@@ -426,7 +426,7 @@ abstract public class HttpClientConfig extends BootConfig {
                     .connectTimeout(Duration.ofMillis(httpConnectionTimeoutMs));
         }
         if (sslContext != null) {
-            /* REF283-7
+            /* REF283-8
             httpClientBuilder.sslContext(sslContext);
             // REF283-3.P1
             SSLParameters namedGroupsParameters = SslUtil.buildNamedGroupsParameters(tlsGroups);
@@ -435,13 +435,15 @@ abstract public class HttpClientConfig extends BootConfig {
             }
             */
             /*
-            REF283-7： 发现上面的 bug：HttpClientConfig 的 ssl.Groups 一直没有生效。
+            REF283-8： 发现上面的 bug：HttpClientConfig 的 ssl.Groups 一直没有生效。
             • JDK 的 HttpClient 在复制 SSLParameters 时只复制固定字段，namedGroups 被丢掉。JDK 25.0.5 的 Utils.copySSLParameters 源码确认了这点。
             • 第一次的修法（在 SSLContext 创建引擎时设置 groups）仍然不行，因为 HttpClient 之后会用不带 groups 的参数覆盖引擎，把 groups 重置为默认。
             • 最终修法：新增 NamedGroupsSSLEngine，覆盖后仍保留配置的 groups。SslUtil.withNamedGroups(ctx, groups) 用它包装 SSLContext，HttpClientConfig 已改用。
             • Mqtt 和 LDAP 走的是 socket 路径，不受这个 bug 影响。
             */
-            // REF283-7: HttpClient ignores SSLParameters.namedGroups, apply ssl.Groups on the SSLContext instead
+
+            SslUtil.logEffectiveGroups("HTTP client", "JDK", tlsGroups); // REF283-6
+            // REF283-8: HttpClient ignores SSLParameters.namedGroups, apply ssl.Groups on the SSLContext instead
             httpClientBuilder.sslContext(SslUtil.withNamedGroups(sslContext, tlsGroups));
         }
 
@@ -516,7 +518,7 @@ abstract public class HttpClientConfig extends BootConfig {
         }
         System.gc();
 
-        // REF283-6
+        // REF283-7
         Thread shutdownHook = new Thread(() -> {
             try {
                 getHttpClient().shutdownNow();

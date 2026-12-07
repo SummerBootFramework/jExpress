@@ -25,16 +25,14 @@ import io.grpc.netty.shaded.io.netty.handler.ssl.SslProvider;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.summerboot.jexpress.boot.BackOffice;
 import org.summerboot.jexpress.security.EncryptorUtil;
 
-import javax.net.ssl.HostnameVerifier;
-import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.KeyManager;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLException;
 import javax.net.ssl.SSLParameters;
-import javax.net.ssl.SSLSession;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.X509TrustManager;
@@ -70,7 +68,7 @@ public class SslUtil {
 
     // REF283-3.P1:
     public static final String DEFAULT_TLS_GROUPS_DESC = "TLS key exchange groups (CSV) in preference order, the first one is the post-quantum hybrid (ML-KEM), then classical fallbacks.\n"
-            + "The HTTP server applies it with both ssl.Provider=JDK (default) and OPENSSL; gRPC components only apply it when ssl.Provider=OPENSSL; HTTP and MQTT clients apply it through the JDK TLS stack, where X25519MLKEM768 requires JDK 25.0.5+ (JDK 24+ builds without it ignore it).\n"
+            + "The HTTP server and gRPC components apply it with both ssl.Provider=JDK (default) and OPENSSL; HTTP, MQTT and LDAP clients apply it through the JDK TLS stack, where X25519MLKEM768 requires JDK 25.0.5+ (older JDKs ignore it and the startup log warns).\n"
             + "Groups unknown to the SSL library are ignored and logged as warnings, the handshake only fails if none is supported; "
             + "if the SSL library rejects the whole list, a warning is logged and the library default is used.\n"
             + "To strictly allow the post-quantum hybrid key exchange only (reject all non-post-quantum peers), set it to X25519MLKEM768. Set to empty to always use the library/JDK default.";
@@ -92,15 +90,16 @@ public class SslUtil {
 
 
     // Create all-trusting host name verifier
+
     /**
      * @deprecated REF283-3.P0 INSECURE: disables hostname verification (enables MITM), do not use in production
      */
-    @Deprecated
+    /*@Deprecated
     public static final HostnameVerifier IGNORE_HOST_NAME_VERIFIER = (String hostname, SSLSession session) -> true;
     public static final HostnameVerifier hostnameVerifier = (String hostname, SSLSession session) -> {
         HostnameVerifier hv = HttpsURLConnection.getDefaultHostnameVerifier();
         return hv.verify(hostname, session);// REF283-3.P0
-    };
+    };*/
 
 
     enum Caller {
@@ -142,9 +141,11 @@ public class SslUtil {
     };
 
     /**
-     * REF283-5
-     * Logs a warning (never blocks) for key entries that are weak or quantum-vulnerable: RSA below 3072 bits or EC below 384 bits.
-     * Plan the migration to ML-DSA (FIPS 204) or composite certificates once the TLS stack supports them.
+     * REF283-5, REF283-6
+     * Two-level key check (never blocks):
+     * WARN for weak keys (RSA below 3072 bits or EC below 384 bits, minimum for CNSA / long-term use);
+     * INFO for every other classical key (RSA, EC, EdDSA of any size): it is quantum-vulnerable by design, plan the migration to ML-DSA (FIPS 204)
+     * or composite certificates once the TLS stack supports them. Post-quantum keys are not reported.
      */
     protected static void warnQuantumVulnerableKeys(KeyStore keyStore, String keyStorePath) {
         try {
@@ -153,27 +154,34 @@ public class SslUtil {
                     continue;
                 }
                 java.security.PublicKey pk = cert.getPublicKey();
-                int bits = -1;
+                int bits;
+                boolean weak;
                 if (pk instanceof java.security.interfaces.RSAKey rsa) {
                     bits = rsa.getModulus().bitLength();
-                    if (bits >= 3072) {
-                        continue;
-                    }
+                    weak = bits < 3072;
                 } else if (pk instanceof java.security.interfaces.ECKey ec) {
                     bits = ec.getParams().getOrder().bitLength();
-                    if (bits >= 384) {
-                        continue;
-                    }
+                    weak = bits < 384;
+                } else if (pk instanceof java.security.interfaces.EdECKey) {
+                    bits = 0;
+                    weak = false;
                 } else {
                     continue;
                 }
-                log.warn("Key alias '" + alias + "' in " + keyStorePath + " uses " + pk.getAlgorithm() + "-" + bits
-                        + " (quantum-vulnerable, minimum recommended RSA-3072 / EC P-384), plan migration to post-quantum signature (ML-DSA)");
+                String strength = pk.getAlgorithm() + (bits > 0 ? "-" + bits : "");
+                if (weak) {
+                    log.warn("Key alias '" + alias + "' in " + keyStorePath + " uses " + strength
+                            + " (weak and quantum-vulnerable, minimum recommended RSA-3072 / EC P-384), plan migration to post-quantum signature (ML-DSA)");
+                } else {
+                    log.info("Key alias '" + alias + "' in " + keyStorePath + " uses " + strength
+                            + " (classical, quantum-vulnerable regardless of key size), plan migration to post-quantum signature (ML-DSA) when the TLS stack supports it");
+                }
             }
         } catch (Exception ex) {
             log.debug("skip key strength check: " + ex);
         }
     }
+
 
     public static KeyManagerFactory buildKeyManagerFactory(String keyStorePath, char[] keyStorePwd, String keyAlias, char[] keyPwd) throws GeneralSecurityException, IOException {
         if (StringUtils.isBlank(keyStorePath)) {
@@ -426,19 +434,132 @@ public class SslUtil {
         if (tlsProtocols != null && tlsProtocols.length > 0 && !tlsProtocols[0].isEmpty()) {
             sslBuilder.protocols(tlsProtocols);
         }
-        if (tlsGroups != null && tlsGroups.length > 0 && !tlsGroups[0].isEmpty()) {
-            if (sslProvider == null || sslProvider == SslProvider.OPENSSL || sslProvider == SslProvider.OPENSSL_REFCNT) {
-                try {
-                    return sslBuilder.option(OpenSslContextOption.GROUPS, tlsGroups).build();
-                } catch (Exception ex) {
-                    log.warn("TLS key exchange groups " + Arrays.asList(tlsGroups) + " are not supported by the SSL library, fall back to its default groups: " + ex);
-                    sslBuilder.option(OpenSslContextOption.GROUPS, null);
-                }
-            } else {
-                log.info("ssl.Groups is not applied to gRPC because ssl.Provider=" + sslProvider + " (only OPENSSL supports it)");
+
+        // REF283-6
+        return buildGrpcContext(sslBuilder, sslProvider, "gRPC server", tlsGroups);
+    }
+
+    private static final String HYBRID_GROUP = "X25519MLKEM768";
+    private static final java.util.Set<String> LOGGED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private static volatile java.util.List<String> jdkSupportedGroups;
+
+    /**
+     * REF283-6: named groups supported by the running JDK TLS stack (probed once).
+     */
+    public static java.util.List<String> jdkSupportedGroups() {
+        java.util.List<String> ret = jdkSupportedGroups;
+        if (ret == null) {
+            try {
+                SSLContext ctx = SSLContext.getInstance("TLSv1.3");
+                ctx.init(null, null, null);
+                String[] groups = ctx.getSupportedSSLParameters().getNamedGroups();
+                ret = groups == null ? java.util.List.of() : java.util.List.of(groups);
+            } catch (GeneralSecurityException | RuntimeException ex) {
+                log.warn("Unable to probe the JDK TLS named groups: " + ex);
+                ret = java.util.List.of();
+            }
+            jdkSupportedGroups = ret;
+        }
+        return ret;
+    }
+
+    /**
+     * REF283-6: logs (once per component) which key exchange groups are really effective with the JDK TLS stack
+     * and warns when the post-quantum hybrid group is not usable, e.g. on a JDK without X25519MLKEM768 (older than 25.0.5).
+     *
+     * @param component  e.g. "HTTP server"
+     * @param provider   ssl provider name for the log
+     * @param configured ssl.Groups, null or empty means the JDK default
+     */
+    public static void logEffectiveGroups(String component, Object provider, String... configured) {
+        logEffectiveGroups(component, provider, BackOffice.agent.isRequirePostQuantumGroup(), configured);
+    }
+
+    /**
+     * @param strict true: throw IllegalStateException when the hybrid group is not effective
+     */
+    public static void logEffectiveGroups(String component, Object provider, boolean strict, String... configured) {
+        boolean jdkDefault = configured == null || configured.length == 0 || configured[0].isEmpty();
+        java.util.List<String> supported = jdkSupportedGroups();
+        java.util.List<String> effective = new java.util.ArrayList<>();
+        for (String g : jdkDefault ? supported : Arrays.asList(configured)) {
+            if (supported.stream().anyMatch(s -> s.equalsIgnoreCase(g)) && effective.stream().noneMatch(s -> s.equalsIgnoreCase(g))) {
+                effective.add(g);
+            }
+        }
+        boolean hybridSupported = supported.stream().anyMatch(HYBRID_GROUP::equalsIgnoreCase);
+        boolean hybridEffective = effective.stream().anyMatch(HYBRID_GROUP::equalsIgnoreCase);
+        String msg = component + " TLS key exchange groups (provider=" + provider + ", JDK " + Runtime.version().feature() + "): "
+                + (jdkDefault ? "ssl.Groups is empty, JDK default " : "configured " + Arrays.asList(configured) + ", ") + "effective " + effective;
+        String key = msg + hybridEffective;
+        if (strict && !hybridEffective) {
+            throw new IllegalStateException(msg + " - " + HYBRID_GROUP + " is not effective but tls.RequirePostQuantumGroup=true"
+                    + (hybridSupported ? " (enable it in ssl.Groups)" : " (requires JDK 25.0.5+)"));
+        }
+        if (!LOGGED.add(key)) {
+            return;
+        }
+        if (effective.isEmpty()) {
+            log.warn(msg + " - none of them is supported by this JDK, TLS handshakes will fail");
+        } else if (hybridEffective) {
+            log.info(msg + " - post-quantum hybrid " + HYBRID_GROUP + " is " + (effective.size() == 1 ? "REQUIRED (strict)" : "preferred, classical fallback allowed"));
+        } else if (!hybridSupported) {
+            log.warn(msg + " - this JDK does not support " + HYBRID_GROUP + " (requires JDK 25.0.5+), key exchange is classical only and vulnerable to harvest-now-decrypt-later");
+        } else {
+            log.warn(msg + " - " + HYBRID_GROUP + " is supported by this JDK but not enabled by ssl.Groups, key exchange is classical only");
+        }
+    }
+
+    /**
+     * REF283-6: builds the gRPC SslContext and applies ssl.Groups for every provider:
+     * OPENSSL through the context option, JDK through every SSLEngine it creates.
+     *
+     * @param sslProvider null means the gRPC default (OpenSSL when available)
+     */
+    public static SslContext buildGrpcContext(SslContextBuilder sslBuilder, SslProvider sslProvider, String component, String[] tlsGroups) throws SSLException {
+        boolean hasGroups = tlsGroups != null && tlsGroups.length > 0 && !tlsGroups[0].isEmpty();
+        boolean openssl = sslProvider == null || sslProvider == SslProvider.OPENSSL || sslProvider == SslProvider.OPENSSL_REFCNT;
+        if (!openssl) {
+            SslContext ctx = sslBuilder.build();
+            logEffectiveGroups(component, sslProvider, tlsGroups);
+            return hasGroups ? withGrpcNamedGroups(ctx, tlsGroups) : ctx;
+        }
+        if (hasGroups) {
+            try {
+                SslContext ctx = sslBuilder.option(OpenSslContextOption.GROUPS, tlsGroups).build();
+                log.info(component + " TLS key exchange groups (provider=" + sslProvider + "): " + Arrays.asList(tlsGroups));
+                return ctx;
+            } catch (Exception ex) {
+                log.warn(component + " TLS key exchange groups " + Arrays.asList(tlsGroups) + " are not supported by the SSL library, fall back to its default groups: " + ex);
+                sslBuilder.option(OpenSslContextOption.GROUPS, null);
             }
         }
         return sslBuilder.build();
     }
+
+    /**
+     * REF283-6: applies the named groups to every SSLEngine created by a gRPC (shaded Netty) JDK-provider SslContext.
+     */
+    public static SslContext withGrpcNamedGroups(SslContext delegate, String... groups) {
+        final String[] copy = groups.clone();
+        return new io.grpc.netty.shaded.io.netty.handler.ssl.DelegatingSslContext(delegate) {
+            private volatile boolean warned;
+
+            @Override
+            protected void initEngine(javax.net.ssl.SSLEngine engine) {
+                try {
+                    SSLParameters params = engine.getSSLParameters();
+                    params.setNamedGroups(copy);
+                    engine.setSSLParameters(params);
+                } catch (RuntimeException ex) {
+                    if (!warned) {
+                        warned = true;
+                        log.warn("TLS key exchange groups " + Arrays.asList(copy) + " are rejected by the JDK, use its default groups: " + ex);
+                    }
+                }
+            }
+        };
+    }
+
 
 }

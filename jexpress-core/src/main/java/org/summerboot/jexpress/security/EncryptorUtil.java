@@ -119,7 +119,7 @@ public class EncryptorUtil {
     public static final String ALGORITHM_SECRET_KEY = BackOffice.agent.getAlgorithmSecretKey(); // "PBKDF2WithHmacSHA256";
     public static final int ALGORITHM_SECRET_KEY_BITS = BackOffice.agent.getAlgorithmSecretKeyBits(); // 256;
     public static final int ALGORITHM_SECRET_KEY_SALT_BYTES = BackOffice.agent.getAlgorithmSecretKeySaltBytes(); // 16;
-    public static final int ALGORITHM_SECRET_KEY_ITERATION_COUNT = BackOffice.agent.getAlgorithmSecretKeyIterationCount(); // 310_000;
+    public static final int ALGORITHM_SECRET_KEY_ITERATION_COUNT = BackOffice.agent.getAlgorithmSecretKeyIterationCount(); // default 600_000 (OWASP, PBKDF2-HMAC-SHA256), was 310_000 before 2.8.3
 
 
     // security provider
@@ -617,8 +617,78 @@ public class EncryptorUtil {
 //        
 //        return newKeyPair;
 //    }
+
     public static PublicKey loadPublicKey(KeyFileType fileType, File publicKeyFile) throws IOException, NoSuchAlgorithmException, InvalidKeySpecException, CertificateException {
-        return loadPublicKey(fileType, publicKeyFile, ALGORITHM_ASYMMETRIC_KEY);
+        return loadPublicKey(fileType, publicKeyFile, (String) null); // REF283-6: algorithm is detected from the key itself
+    }
+
+    /**
+     * REF283-6: reads the public key from the certificate of a PKCS12/JKS keystore, the algorithm (RSA, EC, ML-DSA...) comes from the certificate.
+     *
+     * @param alias the entry to read, the first certificate entry if blank
+     */
+    public static PublicKey loadPublicKey(KeyFileType fileType, File keystoreFile, char[] keyStorePwd, String alias) throws IOException, GeneralSecurityException {
+        if (fileType != KeyFileType.PKCS12 && fileType != KeyFileType.JKS) {
+            throw new NoSuchAlgorithmException("not a keystore type: " + fileType);
+        }
+        KeyStore keystore = KeyStore.getInstance(fileType == KeyFileType.PKCS12 ? "PKCS12" : "JKS");
+        try (FileInputStream in = new FileInputStream(keystoreFile)) {
+            keystore.load(in, keyStorePwd);
+        }
+        if (alias == null || alias.isBlank()) {
+            for (String a : java.util.Collections.list(keystore.aliases())) {
+                if (keystore.getCertificate(a) != null) {
+                    alias = a;
+                    break;
+                }
+            }
+        }
+        java.security.cert.Certificate certificate = alias == null ? null : keystore.getCertificate(alias);
+        if (certificate == null) {
+            throw new KeyStoreException("no certificate found in " + keystoreFile + (alias == null ? "" : " for alias " + alias));
+        }
+        return certificate.getPublicKey();
+    }
+
+    /**
+     * REF283-6: detects the key algorithm from the AlgorithmIdentifier OID of an X.509 (SubjectPublicKeyInfo) or PKCS#8 encoded key,
+     * so the key type needs no configuration.
+     *
+     * @return a KeyFactory algorithm: RSA, RSASSA-PSS, EC, Ed25519, Ed448, X25519, X448, ML-KEM, ML-DSA, or null if unknown
+     */
+    public static String detectKeyAlgorithm(byte[] encoded) {
+        try {
+            org.bouncycastle.asn1.ASN1Sequence seq = org.bouncycastle.asn1.ASN1Sequence.getInstance(encoded);
+            // PKCS#8 starts with the version INTEGER, SubjectPublicKeyInfo starts with the AlgorithmIdentifier
+            Object algId = seq.getObjectAt(0) instanceof org.bouncycastle.asn1.ASN1Integer ? seq.getObjectAt(1) : seq.getObjectAt(0);
+            String oid = org.bouncycastle.asn1.ASN1ObjectIdentifier.getInstance(org.bouncycastle.asn1.ASN1Sequence.getInstance(algId).getObjectAt(0)).getId();
+            return switch (oid) {
+                case "1.2.840.113549.1.1.1" -> "RSA";
+                case "1.2.840.113549.1.1.10" -> "RSASSA-PSS";
+                case "1.2.840.10045.2.1" -> "EC";
+                case "1.3.101.112" -> "Ed25519";
+                case "1.3.101.113" -> "Ed448";
+                case "1.3.101.110" -> "X25519";
+                case "1.3.101.111" -> "X448";
+                case "2.16.840.1.101.3.4.4.1", "2.16.840.1.101.3.4.4.2", "2.16.840.1.101.3.4.4.3" -> "ML-KEM";
+                case "2.16.840.1.101.3.4.3.17", "2.16.840.1.101.3.4.3.18", "2.16.840.1.101.3.4.3.19" -> "ML-DSA";
+                default -> null;
+            };
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    /**
+     * @param encoded   the encoded key used for detection
+     * @param algorithm the explicit algorithm, if blank the detected one, then algorithm.Asymmetric is used
+     */
+    private static String resolveAlgorithm(byte[] encoded, String algorithm) {
+        if (algorithm != null && !algorithm.isBlank()) {
+            return algorithm;
+        }
+        String detected = detectKeyAlgorithm(encoded);
+        return detected != null ? detected : ALGORITHM_ASYMMETRIC_KEY;
     }
 
     /**
@@ -676,7 +746,7 @@ public class EncryptorUtil {
         // Turn the encoded key into a real RSA public key.
         // Public keys are encoded in X.509.
         EncodedKeySpec keySpec = new X509EncodedKeySpec(permData);
-        KeyFactory factory = KeyFactory.getInstance(algorithm); // REF283-5
+        KeyFactory factory = keyFactory(resolveAlgorithm(permData, algorithm)); // REF283-5, REF283-6: JDK first, BouncyCastle for ML-KEM/ML-DSA on JDK < 24
         return factory.generatePublic(keySpec);
     }
 
@@ -710,9 +780,13 @@ public class EncryptorUtil {
         return privateKey;
     }
 
-    public static PrivateKey loadPrivateKey(File pemFile, char... password) throws IOException, OperatorCreationException, GeneralSecurityException {
+    public static PrivateKey loadPrivateKey(File pemFile, char... password) throws GeneralSecurityException, IOException, OperatorCreationException {
+        return loadPrivateKey(pemFile, ALGORITHM_ASYMMETRIC_KEY, password);
+    }
+
+    public static PrivateKey loadPrivateKey(File pemFile, String algorithm, char... password) throws IOException, OperatorCreationException, GeneralSecurityException {
         if (password == null || password.length < 1) {
-            return loadPrivateKey(pemFile);
+            return loadPrivateKey(pemFile, algorithm);
         }
 //        Provider[] ps = Security.getProviders();
 //        for (Provider p : ps) {
@@ -1185,15 +1259,7 @@ public class EncryptorUtil {
                 meta.setMd5(md5Algorithm + ": " + md5ToString(md5));
             }
             if (decryptedMD5 != null) {
-                boolean isMatch = md5 != null && decryptedMD5.length == md5.length;
-                if (isMatch) {
-                    for (int i = 0; i < md5.length; i++) {
-                        if (md5[i] != decryptedMD5[i]) {
-                            isMatch = false;
-                            break;
-                        }
-                    }
-                }
+                boolean isMatch = md5 != null && MessageDigest.isEqual(md5, decryptedMD5);
                 if (!isMatch) {
                     throw new IOException("MD5 verification failed");
                 }
@@ -1303,15 +1369,7 @@ public class EncryptorUtil {
                 meta.setMd5(md5Algorithm + ": " + md5ToString(md5));
             }
             if (decryptedMD5 != null) {
-                boolean isMatch = md5 != null && decryptedMD5.length == md5.length;
-                if (isMatch) {
-                    for (int i = 0; i < md5.length; i++) {
-                        if (md5[i] != decryptedMD5[i]) {
-                            isMatch = false;
-                            break;
-                        }
-                    }
-                }
+                boolean isMatch = md5 != null && MessageDigest.isEqual(md5, decryptedMD5);
                 if (!isMatch) {
                     throw new IOException("MD5 verification failed");
                 }

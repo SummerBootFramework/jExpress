@@ -143,6 +143,7 @@ abstract public class MqttClientConfig extends BootConfig {
         } else {
             KeyManager[] keyManagers = kmf == null ? null : kmf.getKeyManagers();
             final TrustManager[] trustManagers = tmf == null ? null : tmf.getTrustManagers();
+            SslUtil.logEffectiveGroups("MQTT client", "JDK", tlsGroups); // REF283-6
             socketFactory = new SslConnectionFactory(keyManagers, trustManagers, tlsProtocol, tlsGroups); // REF283-3.P1
         }
     }

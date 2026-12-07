@@ -173,6 +173,7 @@ public class NioServer {
                     }
                 } else {
                     log.info("TLS key exchange groups (applied per connection by the JDK engine): " + Arrays.asList(tlsGroups)); // REF283-5
+                    SslUtil.logEffectiveGroups("HTTP server", sp, tlsGroups); // REF283-6
                 }
             }
             if (nettySslContext == null) {
