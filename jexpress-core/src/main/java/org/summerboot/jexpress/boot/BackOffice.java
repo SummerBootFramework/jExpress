@@ -785,11 +785,11 @@ public class BackOffice extends BootConfig {
         return algorithmSecretKeyIterationCount;
     }
 
-    public boolean isRequirePostQuantumGroup() {
-        return requirePostQuantumGroup;
-    }
-
     public boolean isRejectLegacyCrypto() {
         return rejectLegacyCrypto;
+    }
+
+    public boolean isRequirePostQuantumGroup() {
+        return requirePostQuantumGroup;
     }
 }
