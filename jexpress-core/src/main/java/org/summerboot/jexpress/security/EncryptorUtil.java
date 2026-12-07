@@ -790,10 +790,6 @@ public class EncryptorUtil {
         return privateKey;
     }
 
-    /*public static PrivateKey loadPrivateKey(File pemFile, char... password) throws GeneralSecurityException, IOException, OperatorCreationException {
-        return loadPrivateKey(pemFile, null, password);
-    }*/
-
     public static PrivateKey loadPrivateKey(File pemFile, char... password) throws IOException, OperatorCreationException, GeneralSecurityException {
         if (password == null || password.length < 1) {
             return loadPrivateKey(pemFile);
