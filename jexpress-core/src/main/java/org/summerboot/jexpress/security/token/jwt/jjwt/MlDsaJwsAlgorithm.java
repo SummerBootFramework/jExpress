@@ -16,7 +16,7 @@
  *
  */
 
-package org.summerboot.jexpress.security.token.jwt;
+package org.summerboot.jexpress.security.token.jwt.jjwt;
 
 
 import io.jsonwebtoken.security.SecureDigestAlgorithm;
@@ -39,9 +39,9 @@ import java.util.List;
 
 /**
  * REF283-5: JWS signature algorithm ML-DSA (FIPS 204, post-quantum) for JJWT, JOSE ids: ML-DSA-44, ML-DSA-65, ML-DSA-87.
- * Register it on the parser with {@code Jwts.parser().sig().add(alg)}, see {@link JwtUtil#buildParser(Key)}.
+ * Register it on the parser with {@code Jwts.parser().sig().add(alg)}, see {@link org.summerboot.jexpress.security.token.jwt.jjwt.JwtUtilJjwtImpl}.
  *
- * @author Changski Tie Zheng Zhang 张铁铮, 魏泽北, 杜旺财, 杜富贵
+ * @author Changski Tie Zheng Zhang å¼ é“é“®, é­æ³½åŒ—, æœæ—ºè´¢, æœå¯Œè´µ
  */
 
 public final class MlDsaJwsAlgorithm implements SecureDigestAlgorithm<PrivateKey, PublicKey> {

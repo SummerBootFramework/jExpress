@@ -34,6 +34,7 @@ import java.nio.file.Files;
  * @author Changski Tie Zheng Zhang 张铁铮, 魏泽北, 杜旺财, 杜富贵
  */
 public class FileUtil {
+
     public static String toBase64(File srcFile, File base64File, int maxSizePerFile) throws IOException {
         byte[] bytes = Files.readAllBytes(srcFile.toPath());
         String base64 = java.util.Base64.getEncoder().encodeToString(bytes);

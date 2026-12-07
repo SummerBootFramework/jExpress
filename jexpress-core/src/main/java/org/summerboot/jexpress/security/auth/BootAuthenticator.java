@@ -18,12 +18,6 @@ package org.summerboot.jexpress.security.auth;
 
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
-import io.jsonwebtoken.Claims;
-import io.jsonwebtoken.ExpiredJwtException;
-import io.jsonwebtoken.JwtBuilder;
-import io.jsonwebtoken.JwtException;
-import io.jsonwebtoken.JwtParser;
-import io.jsonwebtoken.Jwts;
 import io.netty.handler.codec.http.HttpHeaderNames;
 import io.netty.handler.codec.http.HttpHeaders;
 import io.netty.handler.codec.http.HttpResponseStatus;
@@ -37,21 +31,24 @@ import org.summerboot.jexpress.api.common.BootPoi;
 import org.summerboot.jexpress.api.common.Err;
 import org.summerboot.jexpress.api.common.RequestProcessor;
 import org.summerboot.jexpress.api.common.SessionContext;
-import org.summerboot.jexpress.boot.BackOffice;
 import org.summerboot.jexpress.boot.BootConstants;
 import org.summerboot.jexpress.boot.lifecycle.auth.AuthenticatorListener;
 import org.summerboot.jexpress.infra.netty.util.NioHttpUtil;
 import org.summerboot.jexpress.security.SecurityUtil;
 import org.summerboot.jexpress.security.auth.config.AuthConfig;
-import org.summerboot.jexpress.security.token.jwt.JwtUtil;
+import org.summerboot.jexpress.security.token.jwt.JwtAgent;
+import org.summerboot.jexpress.security.token.jwt.JwtAuthException;
+import org.summerboot.jexpress.security.token.jwt.JwtClaims;
+import org.summerboot.jexpress.security.token.jwt.JwtClaimsBuilder;
+import org.summerboot.jexpress.security.token.jwt.JwtExpiredException;
 import org.summerboot.jexpress.util.format.FormatterUtil;
 
 import javax.naming.NamingException;
-import java.security.Key;
 import java.time.Duration;
 import java.util.Date;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 /**
  * @author Changski Tie Zheng Zhang 张铁铮, 魏泽北, 杜旺财, 杜富贵
@@ -59,7 +56,6 @@ import java.util.Set;
 @Singleton
 public abstract class BootAuthenticator implements Authenticator {
 
-    protected static final String ERROR_NO_CFG = "JWT is not configured at " + BackOffice.agent.getAuthConfigFileName();
 
     @Inject(optional = true)
     protected AuthenticatorListener authenticatorListener;
@@ -97,16 +93,12 @@ public abstract class BootAuthenticator implements Authenticator {
         }
 
         //3. format JWT and set token TTL from caller
-        JwtBuilder builder = toJwt(caller, context.txId());
+        JwtClaimsBuilder builder = toJwt(caller, context.txId()); // REF283-9
 
         //5. create JWT
-        Key signingKey = AuthConfig.cfg.getJwtSigningKey();
-        if (signingKey == null) {
-            throw new UnsupportedOperationException(ERROR_NO_CFG);
-        }
         // override caller TTL if validForMinutes is greater than 0
         Duration tokenTTL = Duration.ofMinutes(validForMinutes);
-        String token = JwtUtil.createJWT(signingKey, builder, tokenTTL);
+        String token = JwtAgent.current().sign(builder, tokenTTL); // REF283-9
         if (authenticatorListener != null) {
             authenticatorListener.onLoginSuccess(caller.getUid(), token);
         }
@@ -125,7 +117,7 @@ public abstract class BootAuthenticator implements Authenticator {
     abstract protected Caller authenticate(String username, String password, Object metaData, AuthenticatorListener listener, final SessionContext context) throws NamingException;
 
     /**
-     * Convert Caller to auth token, override this method to implement
+     * REF283-9: Convert Caller to auth token, override this method to implement
      * customized token format
      *
      * @param caller
@@ -133,7 +125,7 @@ public abstract class BootAuthenticator implements Authenticator {
      * @return formatted auth token builder
      */
     @Override
-    public JwtBuilder toJwt(Caller caller, String txId) {
+    public JwtClaimsBuilder toJwt(Caller caller, String txId) {
         String jti = caller.getTenantId() + "-" + caller.getId() + "@" + txId; // tenantId-userId@txId
         String issuer = AuthConfig.cfg.getJwtIssuer();
         String userName = caller.getUid();
@@ -143,11 +135,11 @@ public abstract class BootAuthenticator implements Authenticator {
                 : groups.stream().collect(Collectors.joining(","));
         String audience = groupsCsv;*/
 
-        JwtBuilder builder = Jwts.builder();
+        JwtClaimsBuilder builder = new JwtClaimsBuilder(); // REF283-9
         builder.id(jti)
                 .issuer(issuer)
                 .subject(userName)
-                .audience().add(groups);
+                .audience(groups); // REF283-9
 //        if (caller.getId() != null) {
 //            builder.claim(KEY_CALLERID, caller.getId());
 //        }
@@ -166,22 +158,16 @@ public abstract class BootAuthenticator implements Authenticator {
                 builder.claim(entry.getKey(), entry.getValue());
             }
         }
-
-        //JwtBuilder builder = Jwts.builder().setClaims(claims);
         Long tokenTtlSec = caller.getTokenTtlSec();
         if (tokenTtlSec != null) {
             Duration tokenTTL = Duration.ofSeconds(tokenTtlSec);
-            JwtUtil.setJwtExpireTime(builder, tokenTTL);
+            builder.expireAfter(tokenTTL); // REF283-9
         }
         return builder;
     }
 
-    public static Claims parseJWT(String jwt) {
-        JwtParser jwtParser = AuthConfig.cfg.getJwtParser();
-        if (jwtParser == null) {
-            throw new UnsupportedOperationException(ERROR_NO_CFG);
-        }
-        return JwtUtil.parseJWT(jwtParser, jwt).getPayload();
+    public static JwtClaims parseJWT(String jwt) {
+        return JwtAgent.current().parse(jwt); // REF283-9
     }
 
     //    private static final String KEY_CALLERID = "callerId";
@@ -189,13 +175,13 @@ public abstract class BootAuthenticator implements Authenticator {
     private static final String KEY_TENANTNAME = "tenantName";
 
     /**
-     * Convert Caller back from auth token, override this method to implement
+     * REF283-9: Convert Caller back from auth token, override this method to implement
      * customized token format
      *
      * @param claims
      * @return Caller
      */
-    public static Caller fromJwt(Claims claims) {
+    public static Caller fromJwt(JwtClaims claims) {
         //String issuer = claims.getIssuer();
         String userName = claims.getSubject();
         Set<String> audience = claims.getAudience();
@@ -241,16 +227,15 @@ public abstract class BootAuthenticator implements Authenticator {
                 caller.setCustomizedField(key, v);
             }
         }
-        caller.removeCustomizedField(Claims.AUDIENCE);
-        caller.removeCustomizedField(Claims.EXPIRATION);
-        caller.removeCustomizedField(Claims.ID);
-        caller.removeCustomizedField(Claims.ISSUED_AT);
-        caller.removeCustomizedField(Claims.ISSUER);
-        caller.removeCustomizedField(Claims.NOT_BEFORE);
-        caller.removeCustomizedField(Claims.SUBJECT);
+        caller.removeCustomizedField(JwtClaims.AUDIENCE); // REF283-9
+        caller.removeCustomizedField(JwtClaims.EXPIRATION); // REF283-9
+        caller.removeCustomizedField(JwtClaims.ID); // REF283-9
+        caller.removeCustomizedField(JwtClaims.ISSUED_AT); // REF283-9
+        caller.removeCustomizedField(JwtClaims.ISSUER); // REF283-9
+        caller.removeCustomizedField(JwtClaims.NOT_BEFORE); // REF283-9
+        caller.removeCustomizedField(JwtClaims.SUBJECT); // REF283-9
 //        caller.removeCustomizedField(KEY_CALLERID);
 //        caller.removeCustomizedField(KEY_TENANTID);
-        caller.removeCustomizedField(KEY_TENANTNAME);
 
         return caller;
     }
@@ -338,7 +323,7 @@ public abstract class BootAuthenticator implements Authenticator {
             context.error(e).status(HttpResponseStatus.UNAUTHORIZED);
         } else {
             try {
-                Claims claims = parseJWT(authToken);
+                JwtClaims claims = parseJWT(authToken); // REF283-9
                 String jti = claims.getId();
                 context.callerId(jti);
                 if (cache == null) {
@@ -362,10 +347,10 @@ public abstract class BootAuthenticator implements Authenticator {
                         context.error(err).status(HttpResponseStatus.FORBIDDEN);
                     }
                 }
-            } catch (ExpiredJwtException ex) {
+            } catch (JwtExpiredException ex) { // REF283-9
                 Err e = new Err(errorCode != null ? errorCode : BootErrorCode.AUTH_EXPIRED_TOKEN, null, "Expired AuthToken", null, "Expired AuthToken: " + ex);
                 context.error(e).status(HttpResponseStatus.UNAUTHORIZED);
-            } catch (JwtException ex) {
+            } catch (JwtAuthException ex) { // REF283-9
                 Err e = new Err(errorCode != null ? errorCode : BootErrorCode.AUTH_INVALID_TOKEN, null, "Invalid AuthToken", null, "Invalid AuthToken: " + ex);
                 context.error(e).status(HttpResponseStatus.UNAUTHORIZED);
             }
@@ -402,11 +387,12 @@ public abstract class BootAuthenticator implements Authenticator {
     @Override
     public void logoutToken(String authToken, AuthTokenCache cache, SessionContext context) {
         try {
-            Claims claims = parseJWT(authToken);
+            JwtClaims claims = parseJWT(authToken); // REF283-9
             String jti = claims.getId();
             String uid = claims.getSubject();
             Date exp = claims.getExpiration();
-            long expireInMilliseconds = exp.getTime() - System.currentTimeMillis();
+            // REF283-9: a token without exp never expires, keep it blacklisted for 10 years
+            long expireInMilliseconds = exp != null ? exp.getTime() - System.currentTimeMillis() : TimeUnit.DAYS.toMillis(3650); // REF283-9
             if (cache == null) {
                 cache = authTokenCache;
             }
@@ -416,9 +402,9 @@ public abstract class BootAuthenticator implements Authenticator {
             if (authenticatorListener != null) {
                 authenticatorListener.onLogout(claims, authToken, expireInMilliseconds);
             }
-        } catch (ExpiredJwtException ex) {
+        } catch (JwtExpiredException ex) { // REF283-9
             //ignore
-        } catch (JwtException ex) {
+        } catch (JwtAuthException ex) { // REF283-9
             context.status(HttpResponseStatus.FORBIDDEN);
             return;
         }

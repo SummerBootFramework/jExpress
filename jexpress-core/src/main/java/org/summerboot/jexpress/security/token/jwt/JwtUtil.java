@@ -16,20 +16,31 @@
  */
 package org.summerboot.jexpress.security.token.jwt;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jws;
 import io.jsonwebtoken.JwtBuilder;
 import io.jsonwebtoken.JwtParser;
 import io.jsonwebtoken.JwtParserBuilder;
 import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.security.Jwk;
+import io.jsonwebtoken.security.Jwks;
 import io.jsonwebtoken.security.Keys;
 import io.jsonwebtoken.security.MacAlgorithm;
 import io.jsonwebtoken.security.SignatureAlgorithm;
+import org.bouncycastle.operator.OperatorCreationException;
+import org.summerboot.jexpress.boot.BackOffice;
 import org.summerboot.jexpress.security.EncryptorUtil;
+import org.summerboot.jexpress.security.token.jwt.jjwt.Jackson3Deserializer;
+import org.summerboot.jexpress.security.token.jwt.jjwt.Jackson3Serializer;
+import org.summerboot.jexpress.security.token.jwt.jjwt.MlDsaJwsAlgorithm;
 import tools.jackson.databind.ObjectMapper;
 
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
+import java.io.File;
+import java.io.IOException;
+import java.security.GeneralSecurityException;
 import java.security.Key;
 import java.security.KeyPair;
 import java.security.PrivateKey;
@@ -43,6 +54,60 @@ import java.util.Date;
  * @author Changski Tie Zheng Zhang 张铁铮, 魏泽北, 杜旺财, 杜富贵
  */
 public class JwtUtil {
+    protected static final String ERROR_NO_CFG = "JWT is not configured at " + BackOffice.agent.getAuthConfigFileName();
+
+    @JsonIgnore
+    protected static volatile Key jwtSigningKey;
+
+    @JsonIgnore
+    protected static volatile JwtParser jwtParser;
+
+    protected static String jwtKid = "jExpress";
+
+    public static void init(String symmetricKey, File privateKeyFile, String privateKeyPwd, File publicKeyFile) throws GeneralSecurityException, IOException, OperatorCreationException {
+        // 1. try symmetric key first, if not found then try asymmetric keys
+        if (symmetricKey != null) {
+            jwtSigningKey = JwtUtil.parseSigningKey(symmetricKey);
+            jwtParser = Jwts.parser() // (1)
+                    .verifyWith((SecretKey) jwtSigningKey) // (2)
+                    .build(); // (3)
+        }
+        // 2. try asymmetric signing (private) key, overrides symmetric signing key if both are provided
+        //File rootFolder = cfgFile.getParentFile().getParentFile();
+        if (privateKeyFile != null) {
+            //createIfNotExist(JWT_PRIVATE_KEY_FILE, JWT_PRIVATE_KEY_FILE); throw new UnsupportedOperationException(ERROR_NO_CFG);
+            jwtSigningKey = EncryptorUtil.loadPrivateKey(privateKeyFile, privateKeyPwd == null ? null : privateKeyPwd.toCharArray()); // null or empty: unencrypted key
+        }
+        // 3. try asymmetric parser (public) key, overrides symmetric parser key if both are provided
+        if (publicKeyFile != null) {
+            //createIfNotExist(JWT_PUBLIC_KEY_FILE, JWT_PUBLIC_KEY_FILE);
+            // REF283-6: only a "-----BEGIN PUBLIC KEY-----" PEM or an X.509 certificate (PEM/DER) is accepted, algorithm auto-detected
+            EncryptorUtil.KeyFileType detectedPublicKeyFileType = EncryptorUtil.detectPublicKeyFileType(publicKeyFile);
+            PublicKey publicKey = EncryptorUtil.loadPublicKey(detectedPublicKeyFileType, publicKeyFile);
+            /* REF283-5
+            jwtParser = Jwts.parser() // (1)
+                    .verifyWith(publicKey) // (2)
+                    .build(); // (3)
+            */
+            jwtParser = JwtUtil.buildParser(publicKey); // REF283-5: RSA, EC or ML-DSA (post-quantum)
+            jwtKid = JwtUtil.generateKidWithJjwt(publicKey);
+        }
+    }
+
+    public static String getJwtKid() {
+        return jwtKid;
+    }
+
+    public static void setJwtKid(String jwtKid) {
+        JwtUtil.jwtKid = jwtKid;
+    }
+
+    public static String generateKidWithJjwt(PublicKey publicKey) {
+        // 1. 将 Java 公钥包装为 JWK 对象
+        Jwk<?> jwk = Jwks.builder().key(publicKey).build();
+        // 2. 计算标准 SHA-256 指纹作为 kid（例如："NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs"）
+        return jwk.thumbprint().toString();
+    }
 
     public static String buildSigningKey(MacAlgorithm signatureAlgorithm) {
         SecretKey key = signatureAlgorithm.key().build();
@@ -184,7 +249,14 @@ public class JwtUtil {
         return createJWT(privateKey, builder, Duration.ofSeconds(ttlSeconds));
     }
 
+    public static String createJWT(JwtBuilder builder, Duration ttl) {
+        return createJWT(jwtSigningKey, builder, ttl);
+    }
+
     public static String createJWT(Key privateKey, JwtBuilder builder, Duration ttl) {
+        if (privateKey == null) {
+            throw new UnsupportedOperationException(ERROR_NO_CFG);
+        }
         setJwtExpireTime(builder, ttl);
         builder.issuedAt(new Date());
         if (MlDsaJwsAlgorithm.isMlDsa(privateKey)) { // REF283-5: post-quantum signature, not auto-detected by JJWT
@@ -252,7 +324,14 @@ public class JwtUtil {
         return parser.parseClaimsJws(token); // (4)
     }*/
 
+    public static Jws<Claims> parseJWT(String token) {
+        return parseJWT(jwtParser, token);
+    }
+
     public static Jws<Claims> parseJWT(JwtParser parser, String token) {
+        if (parser == null) {
+            throw new UnsupportedOperationException(ERROR_NO_CFG);
+        }
         //return parser.parseClaimsJws(token); // (4)
         return parser.parseSignedClaims(token);
     }

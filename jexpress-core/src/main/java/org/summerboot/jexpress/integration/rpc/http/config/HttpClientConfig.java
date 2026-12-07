@@ -174,9 +174,9 @@ abstract public class HttpClientConfig extends BootConfig {
     @Config(key = ID + ".proxy.userPwd", validate = Config.Validate.Encrypted)
     protected volatile String proxyUserPwd;
 
-    @Config(key = "jdk.http.auth.tunneling.disabledSchemes", trim = false, defaultValue = "", desc = "The authentication schemes to disable when tunneling HTTPS through an authenticating proxy (JDK property jdk.http.auth.tunneling.disabledSchemes). " +
-            "\nDefault is empty, which enables Basic authentication with the proxy. " +
-            "\nThe JDK itself disables Basic by default since java 8u111; set this property to Basic to restore that behavior (the proxy will then return 407 for Basic credentials). " +
+    @Config(key = "jdk.http.auth.tunneling.disabledSchemes", trim = false, defaultValue = "", desc = "The authentication schemes to disable when tunneling HTTPS through an authenticating proxy (JDK property jdk.http.auth.tunneling.disabledSchemes)." +
+            "\nDefault is empty, which enables Basic authentication with the proxy." +
+            "\nThe JDK itself disables Basic by default since java 8u111; set this property to Basic to restore that behavior (the proxy will then return 407 for Basic credentials)." +
             "\nValid values: Basic, Digest, NTLM, Kerberos (comma separated).")
     protected volatile String proxyAuthTunnelingDisabledSchemes = "";// REF283-2： was "Basic" since 2.7.4, now restored to empty (Basic enabled) to fix regression REF283-2
 
@@ -238,7 +238,8 @@ abstract public class HttpClientConfig extends BootConfig {
     @Config(key = ID + ".responseCallback.executor.enabled", defaultValue = "false", desc = "enable/disable the responseCallback.executor, default is false for quick and small response body, enable it when response is slow and large, and the responseCallback is CPU bound")
     protected volatile boolean isResponseCallbackTpeEnabled = false;
     @Config(key = "responseCallback.executor.mode", defaultValue = "VirtualThread",
-            desc = "valid value = VirtualThread (default), CPU, IO and Mixed \n use CPU core + 1 when application is CPU bound\n"
+            desc = "valid value = VirtualThread (default), CPU, IO and Mixed\n"
+                    + "use CPU core + 1 when application is CPU bound\n"
                     + "use CPU core x 2 + 1 when application is I/O bound\n"
                     + "need to find the best value based on your performance test result when nio.server.BizExecutor.mode=Mixed")
     protected volatile ThreadingMode responseCallbackThreadingMode = ThreadingMode.VirtualThread;

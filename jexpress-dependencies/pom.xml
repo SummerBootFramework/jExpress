@@ -50,7 +50,8 @@
         <!-- Security -->
         <bouncycastle.version>1.87</bouncycastle.version>
         <!-- JWT -->
-        <jwt.version>0.13.0</jwt.version>
+        <jjwt.version>0.13.0</jjwt.version>
+        <nimbus-jose-jwt.version>10.11</nimbus-jose-jwt.version>
         <!-- NIO Netty -->
         <netty.version>4.2.21.Final</netty.version>
 
@@ -213,9 +214,14 @@
 
             <!-- JWT -->
             <dependency>
+                <groupId>com.nimbusds</groupId>
+                <artifactId>nimbus-jose-jwt</artifactId>
+                <version>${nimbus-jose-jwt.version}</version>
+            </dependency>
+            <dependency>
                 <groupId>io.jsonwebtoken</groupId>
                 <artifactId>jjwt-api</artifactId>
-                <version>${jwt.version}</version>
+                <version>${jjwt.version}</version>
                 <exclusions>
                     <exclusion>
                         <groupId>com.fasterxml.jackson.core</groupId>
@@ -226,7 +232,7 @@
             <dependency>
                 <groupId>io.jsonwebtoken</groupId>
                 <artifactId>jjwt-impl</artifactId>
-                <version>${jwt.version}</version>
+                <version>${jjwt.version}</version>
                 <exclusions>
                     <exclusion>
                         <groupId>com.fasterxml.jackson.core</groupId>
@@ -237,7 +243,7 @@
             <dependency>
                 <groupId>io.jsonwebtoken</groupId>
                 <artifactId>jjwt-jackson</artifactId> <!-- or jjwt-gson if Gson is preferred -->
-                <version>${jwt.version}</version>
+                <version>${jjwt.version}</version>
                 <exclusions>
                     <exclusion>
                         <groupId>com.fasterxml.jackson.core</groupId>
@@ -249,7 +255,6 @@
                 <groupId>com.fasterxml.jackson.core</groupId>
                 <artifactId>jackson-databind</artifactId>
                 <version>${jackson2.version}</version>
-                <scope>compile</scope>
             </dependency>
 
             <!-- NIO Netty -->

@@ -67,12 +67,12 @@
             <groupId>com.itextpdf</groupId>
             <artifactId>itext-core</artifactId>
             <type>pom</type>
-            <scope>provided</scope>
+            <optional>true</optional>
         </dependency>
         <dependency>
             <groupId>com.itextpdf</groupId>
             <artifactId>html2pdf</artifactId>
-            <scope>provided</scope>
+            <optional>true</optional>
         </dependency>
 
         <!-- PDF - openhtmltopdf -->

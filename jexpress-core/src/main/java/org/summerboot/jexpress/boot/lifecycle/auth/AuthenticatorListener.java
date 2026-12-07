@@ -16,7 +16,7 @@
  */
 package org.summerboot.jexpress.boot.lifecycle.auth;
 
-import io.jsonwebtoken.Claims;
+import org.summerboot.jexpress.security.token.jwt.JwtClaims;
 
 /**
  * @author Changski Tie Zheng Zhang 张铁铮, 魏泽北, 杜旺财, 杜富贵
@@ -29,5 +29,5 @@ public interface AuthenticatorListener {
 
     void onLoginUserNotFound(String username, String password);
 
-    void onLogout(Claims claims, String token, long expireInMilliseconds);
+    void onLogout(JwtClaims claims, String token, long expireInMilliseconds); // REF283-9
 }

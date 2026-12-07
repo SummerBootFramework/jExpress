@@ -1,0 +1,135 @@
+/*
+ * Copyright 2005-2026 Du Law Office - jExpress, The Summer Boot Framework Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     https://apache.org
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ */
+package org.summerboot.jexpress.security.token.jwt;
+
+import java.time.Instant;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Date;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Library-neutral, read-only JWT claims, independent of jjwt or Nimbus.
+ * The kid is a header value, not a claim, see {@link JwtAgent#getKid()}.
+ */
+public class JwtClaims {
+    public static final String ID = "jti";
+    public static final String ISSUER = "iss";
+    public static final String SUBJECT = "sub";
+    public static final String AUDIENCE = "aud";
+    public static final String EXPIRATION = "exp";
+    public static final String NOT_BEFORE = "nbf";
+    public static final String ISSUED_AT = "iat";
+
+    private final Map<String, Object> claims;
+
+    public JwtClaims(Map<String, ?> claims) {
+        this.claims = Collections.unmodifiableMap(new LinkedHashMap<>(claims));
+    }
+
+    public Map<String, Object> asMap() {
+        return claims;
+    }
+
+    public Object get(String name) {
+        return claims.get(name);
+    }
+
+    /**
+     * @return the claim value, or null if absent or not an instance of type
+     */
+    public <T> T get(String name, Class<T> type) {
+        Object v = claims.get(name);
+        return type.isInstance(v) ? type.cast(v) : null;
+    }
+
+    public Set<String> keySet() {
+        return claims.keySet();
+    }
+
+    public String getId() {
+        return asString(claims.get(ID));
+    }
+
+    public String getIssuer() {
+        return asString(claims.get(ISSUER));
+    }
+
+    public String getSubject() {
+        return asString(claims.get(SUBJECT));
+    }
+
+    /**
+     * @return never null, aud may be a single string or an array in a token
+     */
+    public Set<String> getAudience() {
+        Object aud = claims.get(AUDIENCE);
+        if (aud == null) {
+            return Collections.emptySet();
+        }
+        if (aud instanceof Collection<?> c) {
+            Set<String> result = new LinkedHashSet<>();
+            c.forEach(e -> result.add(String.valueOf(e)));
+            return result;
+        }
+        return Set.of(aud.toString());
+    }
+
+    public Date getExpiration() {
+        return asDate(claims.get(EXPIRATION));
+    }
+
+    public Date getIssuedAt() {
+        return asDate(claims.get(ISSUED_AT));
+    }
+
+    public Date getNotBefore() {
+        return asDate(claims.get(NOT_BEFORE));
+    }
+
+    /**
+     * @return false if the token has no exp
+     */
+    public boolean isExpired() {
+        Date exp = getExpiration();
+        return exp != null && exp.getTime() <= System.currentTimeMillis();
+    }
+
+    private static String asString(Object value) {
+        return value == null ? null : value.toString();
+    }
+
+    // JWT NumericDate is in seconds, jjwt and Nimbus expose Date
+    private static Date asDate(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof Date d) {
+            return d;
+        }
+        if (value instanceof Instant i) {
+            return Date.from(i);
+        }
+        if (value instanceof Number n) {
+            return new Date(n.longValue() * 1000);
+        }
+        throw new IllegalArgumentException("Not a date claim: " + value);
+    }
+}

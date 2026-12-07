@@ -188,7 +188,7 @@ public class GrpcServerConfig extends BootConfig {
 
     @ConfigHeader(title = "5. " + ID + " health check policy")
     @Config(key = ID + ".defaultRequiredHealthChecks", format = "Leave blank or comment out | REQUIRE_ALL | @HealthCheck.name1, @HealthCheck.name2, ..., @HealthCheck.nameN",
-            desc = "This configuration can be overridden at code level by gRPC BindableService methods with @RequiresHealthCheck annotation: \nLeave blank or comment out (default, and accept request even if any @HealthCheck fails), \nor REQUIRE_ALL (if any class annotated with @HealthCheck fails the check, the request is rejected and a 9 FAILED_PRECONDITION error is returned), \nor a list of @HealthCheck.name in CSV format (if any listed @HealthCheck fails the check, the request is rejected and a 9 FAILED_PRECONDITION error is returned)")
+            desc = "This configuration can be overridden at code level by gRPC BindableService methods with @RequiresHealthCheck annotation:\nLeave blank or comment out (default, and accept request even if any @HealthCheck fails),\nor REQUIRE_ALL (if any class annotated with @HealthCheck fails the check, the request is rejected and a 9 FAILED_PRECONDITION error is returned),\nor a list of @HealthCheck.name in CSV format (if any listed @HealthCheck fails the check, the request is rejected and a 9 FAILED_PRECONDITION error is returned)")
     protected volatile String[] defaultRequiredHealthChecks;
 
     protected volatile HealthMonitor.EmptyHealthCheckPolicy emptyHealthCheckPolicy = HealthMonitor.EmptyHealthCheckPolicy.REQUIRE_NONE;

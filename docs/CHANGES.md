@@ -17,6 +17,16 @@
 - **`algorithm.Asymmetric` default `RSA` → `ML-KEM-1024`**: asymmetric encryption that relied on the default now uses ML-KEM and cannot decrypt RSA-encrypted data. Set `algorithm.Asymmetric=RSA`
   explicitly to keep using existing RSA key pairs (`transformation.Asymmetric` only applies to RSA). Loading existing key files auto-detects the algorithm from the key itself and is not affected.
 - **Runtime requires JDK 25.0.5+** for the post-quantum TLS group `X25519MLKEM768` (see REF283-3).
+- **JWT API no longer exposes jjwt types** (`JwtAgent` replaces direct `JwtUtil` use; `JwtUtil` is kept only as a deprecated reference and is no longer initialized by `AuthConfig`):
+    - `Authenticator.toJwt(Caller, String)` now returns `JwtClaimsBuilder` instead of `io.jsonwebtoken.JwtBuilder`: replace `Jwts.builder().id(..).claim(..).audience().add(..)` with
+      `new JwtClaimsBuilder().id(..).claim(..).audience(..)`.
+    - `AuthenticatorListener.onLogout(Claims, ...)` now takes `JwtClaims` instead of `io.jsonwebtoken.Claims`; `BootAuthenticator.parseJWT/fromJwt` use `JwtClaims` as well.
+    - Use `JwtAgent.current()` (`sign`, `parse`, `generateHmacKey`, ...) instead of the static `JwtUtil` methods.
+    - ✨ New `AuthConfig` setting `jwt.impl` (default `jjwt`): `jjwt`, `nimbus` (HMAC/RSA/EC only, no ML-DSA yet, needs `com.nimbusds:nimbus-jose-jwt` on the classpath), or the fully qualified
+      class name of your own `JwtAgent` implementation.
+    - ✨ New `AuthConfig` setting `jwt.issuers.file`: a JSON file of other trusted issuers (channels) for verifying external tokens. `iss` is a whitelist (unknown `iss` is rejected; no `iss`
+      or `iss` = `jwt.issuer` keeps using the default keys), each channel restricts `algorithms` (RS/PS/ES only) and optional `allowedKids`, and gets its keys from public key / X.509 certificate
+      files and/or an https JWKS endpoint (cached, refreshed on unknown `kid` with a cooldown, a failed fetch only logs a warning and is retried).
 
 ## Version 2.8.3 (2026-12-03)
 
@@ -103,6 +113,8 @@
 ### REF283-7: HttpClientConfig added shutdown hook to close the underlying HttpClient when the JVM exits, preventing resource leaks and ensuring proper cleanup of resources.
 
 ### REF283-8: HttpClientConfig： Identified the following bug: the `ssl.Groups` configuration in `HttpClientConfig` was not taking effect.
+
+### REF283-9: JWT: added Nimbus JOSE + JWT support (HMAC/RSA/EC only, no ML-DSA yet) via `jwt.impl=nimbus` and `com.nimbusds:nimbus-jose-jwt` on the classpath. The default is still `jjwt`.
 
 ### ♻️ ADR-0001: Architecture & Dependency Governance
 

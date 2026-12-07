@@ -17,9 +17,6 @@
 package org.summerboot.jexpress.security.auth.config;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
-import io.jsonwebtoken.Claims;
-import io.jsonwebtoken.JwtParser;
-import io.jsonwebtoken.Jwts;
 import org.apache.tika.utils.StringUtils;
 import org.bouncycastle.operator.OperatorCreationException;
 import org.summerboot.jexpress.annotation.config.Config;
@@ -29,13 +26,15 @@ import org.summerboot.jexpress.boot.config.BootConfig;
 import org.summerboot.jexpress.boot.config.ConfigUtil;
 import org.summerboot.jexpress.integration.ldap.LdapAgent;
 import org.summerboot.jexpress.integration.ldap.ssl.LdapSslConnectionFactory1;
-import org.summerboot.jexpress.security.EncryptorUtil;
 import org.summerboot.jexpress.security.SecurityUtil;
 import org.summerboot.jexpress.security.auth.RoleMapping;
 import org.summerboot.jexpress.security.ssl.SslUtil;
-import org.summerboot.jexpress.security.token.jwt.JwtUtil;
+import org.summerboot.jexpress.security.token.jwt.JwtAgent;
+import org.summerboot.jexpress.security.token.jwt.JwtAgentFactory;
+import org.summerboot.jexpress.security.token.jwt.JwtClaims;
+import org.summerboot.jexpress.security.token.jwt.issuer.JwtIssuerConfigLoader;
+import org.summerboot.jexpress.security.token.jwt.issuer.MultiIssuerJwtAgent;
 
-import javax.crypto.SecretKey;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.TrustManagerFactory;
 import java.io.File;
@@ -43,8 +42,6 @@ import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.security.GeneralSecurityException;
-import java.security.Key;
-import java.security.PublicKey;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Properties;
@@ -167,8 +164,6 @@ public class AuthConfig extends BootConfig {
     protected static final String KEY_privateKeyFile = "jwt.asymmetric.SigningKeyFile";
     protected static final String KEY_privateKeyPwd = "jwt.asymmetric.SigningKeyPwd";
     protected static final String KEY_publicKeyFile = "jwt.asymmetric.ParsingKeyFile";
-    protected static final String KEY_publicKeyPwd = "jwt.asymmetric.ParsingKeyPwd";
-    protected static final String KEY_publicKeyAlias = "jwt.asymmetric.ParsingKeyAlias";
 
     protected static final String JWT_PRIVATE_KEY_FILE = "jwt_private.key";
     protected static final String JWT_PUBLIC_KEY_FILE = "jwt_public.key";
@@ -194,7 +189,7 @@ public class AuthConfig extends BootConfig {
 
     @JsonIgnore
     @Config(key = KEY_privateKeyPwd, validate = Config.Validate.Encrypted,
-            desc = "The password of this private key",
+            desc = "The password for the private key above",
             callbackMethodName4Dump = "generateTemplate_privateKeyPwd")
     protected volatile String privateKeyPwd;
 
@@ -203,45 +198,26 @@ public class AuthConfig extends BootConfig {
     }
 
     @Config(key = KEY_publicKeyFile,
-            desc = "Path to the public key file corresponding to this private key: a PEM/DER public key, or a PKCS12 (.p12/.pfx) / JKS (.jks) keystore whose first certificate holds the public key (opened with " + KEY_publicKeyPwd + ", falling back to " + KEY_privateKeyPwd + "). The algorithm is detected automatically.",
+            desc = "Path to the public key file corresponding to this private key: a \"-----BEGIN PUBLIC KEY-----\" PEM, or an X.509 certificate (PEM or DER). The algorithm is detected automatically.",
             callbackMethodName4Dump = "generateTemplate_publicKeyFile")
     protected volatile File publicKeyFile;
-
-    @JsonIgnore
-    @Config(key = KEY_publicKeyPwd, validate = Config.Validate.Encrypted, required = false,
-            desc = "Optional keystore password for a PKCS12/JKS " + KEY_publicKeyFile + "; if blank, " + KEY_privateKeyPwd + " is used",
-            callbackMethodName4Dump = "generateTemplate_publicKeyPwd")
-    protected volatile String publicKeyPwd;
-
-    protected void generateTemplate_publicKeyPwd(StringBuilder sb, Properties currentValues) {
-        appendCurrentValue(KEY_publicKeyPwd, currentValues, DEFAULT_DEC_VALUE, sb);
-    }
-
-    @Config(key = KEY_publicKeyAlias, required = false,
-            desc = "Optional keystore alias of the certificate holding the public key; if blank, the first certificate is used")
-    protected volatile String publicKeyAlias;
-
-    /**
-     * Loads the JWT parsing (verification) public key: PEM/DER, or a PKCS12/JKS keystore
-     * opened with publicKeyPwd, falling back to privateKeyPwd when blank.
-     */
-    public static PublicKey loadParsingKey(File file, String publicKeyPwd, String privateKeyPwd, String alias) throws IOException, GeneralSecurityException {
-        String name = file.getName().toLowerCase();
-        boolean p12 = name.endsWith(".p12") || name.endsWith(".pfx");
-        if (!p12 && !name.endsWith(".jks")) {
-            return EncryptorUtil.loadPublicKey(EncryptorUtil.KeyFileType.X509, file);
-        }
-        String pwd = publicKeyPwd != null && !publicKeyPwd.isBlank() ? publicKeyPwd : privateKeyPwd;
-        if (pwd == null || pwd.isBlank()) {
-            throw new IllegalArgumentException("Keystore " + file + " needs a password: configure " + KEY_publicKeyPwd + " (or " + KEY_privateKeyPwd + ")");
-        }
-        String a = alias == null || alias.isBlank() ? null : alias.trim();
-        return EncryptorUtil.loadPublicKey(p12 ? EncryptorUtil.KeyFileType.PKCS12 : EncryptorUtil.KeyFileType.JKS, file, pwd.toCharArray(), a);
-    }
 
     protected void generateTemplate_publicKeyFile(StringBuilder sb, Properties currentValues) {
         appendCurrentValue(KEY_publicKeyFile, currentValues, JWT_PUBLIC_KEY_FILE, sb);
     }
+
+    // REF283-9
+    @Config(key = "jwt.impl", defaultValue = "jjwt",
+            desc = "JWT library, selected at startup: jjwt, nimbus (HMAC/RSA/EC only, no ML-DSA yet), or the fully qualified class name of a org.summerboot.jexpress.security.token.jwt.JwtAgent implementation with a public no-arg constructor")
+    protected volatile String jwtImpl;
+    // REF283-9
+    @Config(key = "jwt.issuers.file",
+            desc = "Optional JSON file listing other trusted token issuers (channels). A token with an iss is accepted only if the iss is listed, and then verified with the "
+                    + "public keys (PEM public key or X.509 certificate files) or JWKS endpoint of that issuer, selected by the kid, restricted to the listed algorithms and allowedKids. "
+                    + "Tokens without iss, or with iss equal to jwt.issuer, are verified with the keys above. Relative key file paths are resolved against the directory of this file.",
+            example = "{\"issuers\":[{\"name\":\"partnerA\",\"iss\":\"https://idp.a.com\",\"algorithms\":[\"RS256\"],\"allowedKids\":[\"a-1\"],\"keys\":[{\"kid\":\"a-1\",\"file\":\"a1.pem\"}]},"
+                    + "{\"name\":\"partnerB\",\"iss\":\"https://idp.b.com\",\"algorithms\":[\"ES256\"],\"jwks\":{\"url\":\"https://idp.b.com/.well-known/jwks.json\"}}]}")
+    protected volatile File jwtIssuersFile;
 
     @JsonIgnore
     @Config(key = "jwt.symmetric.key", validate = Config.Validate.Encrypted,
@@ -249,20 +225,16 @@ public class AuthConfig extends BootConfig {
                     + "Use this command to generate this key: java -jar <app>.jar -jwt <HS256, HS384, HS512>")
     protected volatile String symmetricKey;
 
-    @JsonIgnore
-    protected volatile Key jwtSigningKey;
-
-    @JsonIgnore
-    protected volatile JwtParser jwtParser;
-
     @Config(key = "jwt.ttl.minutes", defaultValue = "1440")
     protected volatile int jwtTTLMinutes;
 
+    // REF283-9
     @Config(key = "jwt.issuer")
     protected volatile String jwtIssuer;
 
     @Config(key = "jwt.filter.by", desc = "filter JWT by attribute key name: " +
-            Claims.ID + ", " + Claims.ISSUER + ", " + Claims.SUBJECT + ", " + Claims.AUDIENCE + ", " + Claims.ISSUED_AT + ", " + Claims.EXPIRATION + ", " + Claims.NOT_BEFORE +
+            // REF283-9
+            JwtClaims.ID + ", " + JwtClaims.ISSUER + ", " + JwtClaims.SUBJECT + ", " + JwtClaims.AUDIENCE + ", " + JwtClaims.ISSUED_AT + ", " + JwtClaims.EXPIRATION + ", " + JwtClaims.NOT_BEFORE +
             ", and customized fields")
     protected volatile String jwtFilterKey;
     @Config(key = "jwt.filter.Whitelist", desc = "Whitelist in CSV format", format = "fixedvalue1, fixedvalue2, regex1, regex2", example = "abcd.1234.efg, .*1234.*")
@@ -332,30 +304,23 @@ public class AuthConfig extends BootConfig {
             //1.2 LDAP info
             ldapConfig = LdapAgent.buildCfg(ldapHost, ldapPort, isSSLEnabled, ldapSSLConnectionFactoryClassName, ldapTLSProtocol, bindingUserDN, bindingPassword);
         }
-        // 2. JWT
-        if (symmetricKey != null) {
-            //jwtSigningKey = EncryptorUtil.keyFromString(jwtSigningKeyString, jwtSignatureAlgorithm.getJcaName());
-            jwtSigningKey = JwtUtil.parseSigningKey(symmetricKey);
-            jwtParser = Jwts.parser() // (1)
-                    .verifyWith((SecretKey) jwtSigningKey) // (2)
-                    .build(); // (3)
-        }
-        //File rootFolder = cfgFile.getParentFile().getParentFile();
+
+        // 2. --- JWT ---
         if (privateKeyFile != null) {
             createIfNotExist(JWT_PRIVATE_KEY_FILE, JWT_PRIVATE_KEY_FILE);
-            jwtSigningKey = EncryptorUtil.loadPrivateKey(privateKeyFile, privateKeyPwd == null ? null : privateKeyPwd.toCharArray()); // null or empty: unencrypted key
         }
         if (publicKeyFile != null) {
             createIfNotExist(JWT_PUBLIC_KEY_FILE, JWT_PUBLIC_KEY_FILE);
-            // REF283-6: PEM/DER public key or real keystore, algorithm auto-detected
-            PublicKey publicKey = loadParsingKey(publicKeyFile, publicKeyPwd, privateKeyPwd, publicKeyAlias);
-            /* REF283-5
-            jwtParser = Jwts.parser() // (1)
-                    .verifyWith(publicKey) // (2)
-                    .build(); // (3)
-            */
-            jwtParser = JwtUtil.buildParser(publicKey); // REF283-5: RSA, EC or ML-DSA (post-quantum)
         }
+        // REF283-9: JWT: added Nimbus JOSE + JWT support (HMAC/RSA/EC only, no ML-DSA yet) via `jwt.impl=nimbus` and `com.nimbusds:nimbus-jose-jwt` on the classpath. The default is still `jjwt`.
+        JwtAgent jwtAgent = JwtAgentFactory.create(jwtImpl);
+        jwtAgent.init(symmetricKey, privateKeyFile, privateKeyPwd, publicKeyFile);
+        if (jwtIssuersFile != null) {
+            // tokens of other issuers: whitelisted by iss, kid and algorithm; tokens without iss or with this service's jwt.issuer keep using the keys above
+            jwtAgent = MultiIssuerJwtAgent.create(jwtAgent, getJwtIssuer(), JwtIssuerConfigLoader.load(jwtIssuersFile));
+        }
+        JwtAgent.use(jwtAgent);
+
         // pre-compile regexes for whitelist and blacklist
         if (jwtFilterWhitelist != null) {
             for (String regex : jwtFilterWhitelist) {
@@ -448,18 +413,8 @@ public class AuthConfig extends BootConfig {
         return ldapConfig;
     }
 
-    @JsonIgnore
-    public Key getJwtSigningKey() {
-        return jwtSigningKey;
-    }
-
-    @JsonIgnore
-    public JwtParser getJwtParser() {
-        return jwtParser;
-    }
-
     public String getJwtIssuer() {
-        return jwtIssuer;
+        return jwtIssuer == null || jwtIssuer.isBlank() ? null : jwtIssuer.trim();
     }
 
     public int getJwtTTLMinutes() {
