@@ -493,7 +493,7 @@ public class SslUtil {
                 + (jdkDefault ? "ssl.Groups is empty, JDK default " : "configured " + Arrays.asList(configured) + ", ") + "effective " + effective;
         String key = msg + hybridEffective;
         if (strict && !hybridEffective) {
-            throw new IllegalStateException(msg + " - " + HYBRID_GROUP + " is not effective but tls.RequirePostQuantumGroup=true"
+            throw new IllegalStateException(msg + " - " + HYBRID_GROUP + " is not effective but etc/boot.conf (tls.RequirePostQuantumGroup=true)"
                     + (hybridSupported ? " (enable it in ssl.Groups)" : " (requires JDK 25.0.5+)"));
         }
         if (!LOGGED.add(key)) {

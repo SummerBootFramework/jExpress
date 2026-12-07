@@ -742,11 +742,16 @@ public class EncryptorUtil {
         return publicKey;
     }
 
+    public static PublicKey loadX509EncodedPublicKey(byte[] permData) throws NoSuchAlgorithmException, InvalidKeySpecException {
+        return loadX509EncodedPublicKey(permData, null); // REF283-6: algorithm is detected from the key itself, algorithm.Asymmetric is the fallback
+    }
+
     public static PublicKey loadX509EncodedPublicKey(byte[] permData, String algorithm) throws NoSuchAlgorithmException, InvalidKeySpecException {
         // Turn the encoded key into a real RSA public key.
         // Public keys are encoded in X.509.
         EncodedKeySpec keySpec = new X509EncodedKeySpec(permData);
-        KeyFactory factory = keyFactory(resolveAlgorithm(permData, algorithm)); // REF283-5, REF283-6: JDK first, BouncyCastle for ML-KEM/ML-DSA on JDK < 24
+        String resolvedAlgorithm = resolveAlgorithm(permData, algorithm); // REF283-6: algorithm is detected from the key itself, algorithm.Asymmetric is the fallback
+        KeyFactory factory = keyFactory(resolvedAlgorithm); // REF283-5, REF283-6: JDK first, BouncyCastle for ML-KEM/ML-DSA on JDK < 24
         return factory.generatePublic(keySpec);
     }
 
@@ -761,7 +766,7 @@ public class EncryptorUtil {
 
 
     public static PrivateKey loadPrivateKey(File pemFile) throws IOException, InvalidKeySpecException, NoSuchAlgorithmException {
-        return loadPrivateKey(pemFile, ALGORITHM_ASYMMETRIC_KEY);
+        return loadPrivateKey(pemFile, (String) null); // REF283-6: algorithm is detected from the key itself, algorithm.Asymmetric is the fallback
     }
 
     public static PrivateKey loadPrivateKey(File pemFile, String algorithm) throws IOException, InvalidKeySpecException, NoSuchAlgorithmException {
@@ -769,24 +774,25 @@ public class EncryptorUtil {
         return loadPrivateKey(pkcs8Data, algorithm);
     }
 
+    public static PrivateKey loadPrivateKey(byte[] pkcs8Data) throws InvalidKeySpecException, NoSuchAlgorithmException {
+        return loadPrivateKey(pkcs8Data, null);
+    }
+
     public static PrivateKey loadPrivateKey(byte[] pkcs8Data, String algorithm) throws InvalidKeySpecException, NoSuchAlgorithmException {
         // Turn the encoded key into a real RSA private key.
         // Private keys are encoded in PKCS#8.
         //KeyFactory keyFactory = KeyFactory.getInstance(algorithm);
-        KeyFactory keyFactory = keyFactory(algorithm); // REF283-5
+        String resolvedAlgorithm = resolveAlgorithm(pkcs8Data, algorithm); // REF283-6: algorithm is detected from the key itself, algorithm.Asymmetric is the fallback
+        KeyFactory keyFactory = keyFactory(resolvedAlgorithm); // REF283-5
         PKCS8EncodedKeySpec keySpec = new PKCS8EncodedKeySpec(pkcs8Data);
         PrivateKey privateKey = keyFactory.generatePrivate(keySpec);
 
         return privateKey;
     }
 
-    public static PrivateKey loadPrivateKey(File pemFile, char... password) throws GeneralSecurityException, IOException, OperatorCreationException {
-        return loadPrivateKey(pemFile, ALGORITHM_ASYMMETRIC_KEY, password);
-    }
-
-    public static PrivateKey loadPrivateKey(File pemFile, String algorithm, char... password) throws IOException, OperatorCreationException, GeneralSecurityException {
+    public static PrivateKey loadPrivateKey(File pemFile, char... password) throws IOException, OperatorCreationException, GeneralSecurityException {
         if (password == null || password.length < 1) {
-            return loadPrivateKey(pemFile, algorithm);
+            return loadPrivateKey(pemFile);
         }
 //        Provider[] ps = Security.getProviders();
 //        for (Provider p : ps) {
