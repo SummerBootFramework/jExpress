@@ -24,11 +24,11 @@
     - Use `JwtAgent.current()` (`sign`, `parse`, `generateHmacKey`, ...) instead of the static `JwtUtil` methods.
     - ✨ New `AuthConfig` setting `jwt.impl` (default `jjwt`): `jjwt`, `nimbus` (HMAC/RSA/EC only, no ML-DSA yet, needs `com.nimbusds:nimbus-jose-jwt` on the classpath), or the fully qualified
       class name of your own `JwtAgent` implementation.
-    - ✨ New `AuthConfig` setting `jwt.issuers.file`: a JSON file of other trusted issuers (channels) for verifying external tokens. `iss` is a whitelist (unknown `iss` is rejected; no `iss`
+    - ✨ N
+      New `AuthConfig` setting `jwt.issuers.file`: a JSON file of other trusted issuers (channels) for verifying external tokens. `iss` is a whitelist (unknown `iss` is rejected; no `iss`
       or `iss` = `jwt.issuer` keeps using the default keys), each channel restricts `algorithms` (RS/PS/ES only) and optional `allowedKids`, and gets its keys from public key / X.509 certificate
       files and/or an https JWKS endpoint (cached, refreshed on unknown `kid` with a cooldown, a failed fetch only logs a warning and is retried). See [jwt-issuers-sample.md](jwt-issuers-sample.md)
-      for
-      the full sample and field reference.
+      for the full sample and field reference, and [jwt-multi-issuer.md](jwt-multi-issuer.md) ([中文](jwt-multi-issuer_zh-CN.md)) for usage and benefits.
 
 ## Version 2.8.3 (2026-12-03)
 
