@@ -35,7 +35,7 @@ import java.util.Set;
 /**
  * JwtAgent backed by jjwt, supports HMAC, RSA, EC and ML-DSA (post-quantum).
  */
-public class JwtUtilJjwtImpl implements JwtAgent {
+public class JwtAgentJjwtImpl implements JwtAgent {
 
     private static final Set<String> STANDARD_CLAIMS = Set.of(JwtClaims.ID, JwtClaims.ISSUER, JwtClaims.SUBJECT, JwtClaims.AUDIENCE, JwtClaims.EXPIRATION, JwtClaims.ISSUED_AT, JwtClaims.NOT_BEFORE);
 
@@ -148,12 +148,12 @@ public class JwtUtilJjwtImpl implements JwtAgent {
     }
 
     @Override
-    public JwtClaims parse(String token) {
+    public JwtClaims parseEx(String token) {
         return parse(parser, token);
     }
 
     @Override
-    public JwtClaims parse(Key verifyKey, String token) {
+    public JwtClaims parseEx(Key verifyKey, String token) {
         return parse(buildParser(verifyKey), token);
     }
 
@@ -165,9 +165,9 @@ public class JwtUtilJjwtImpl implements JwtAgent {
             Claims claims = jwtParser.parseSignedClaims(token).getPayload();
             return new JwtClaims(claims);
         } catch (ExpiredJwtException ex) {
-            throw new JwtExpiredException(ex.getMessage(), ex);
+            throw new JwtExpiredException(JwtAuthException.safe(ex.getMessage(), 300), ex); // REF283-15
         } catch (JwtException | IllegalArgumentException ex) {
-            throw new JwtAuthException(ex.getMessage(), ex);
+            throw new JwtAuthException(JwtAuthException.safe(ex.getMessage(), 300), ex); // REF283-15: the message of a parser may quote the token
         }
     }
 

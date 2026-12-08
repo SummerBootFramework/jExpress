@@ -7,6 +7,8 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 /**
  * HTTPS only, no redirects, timeouts, and a response size limit.
@@ -31,14 +33,26 @@ public class HttpJwksFetcher implements JwksFetcher {
             HttpRequest request = HttpRequest.newBuilder(url).timeout(readTimeout).header("Accept", "application/json").GET().build();
             HttpResponse<InputStream> response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
             try (InputStream in = response.body()) {
-                if (response.statusCode() != 200) {
-                    throw new IOException("JWKS endpoint returned HTTP " + response.statusCode() + ": " + url);
+                // REF283-12: the request timeout ends with the response headers, so a body that is sent slowly must be cut off as well (closing the stream aborts the read)
+                CompletableFuture<Void> watchdog = CompletableFuture.runAsync(() -> {
+                    try {
+                        in.close();
+                    } catch (IOException ignored) {
+                        // already closed or broken
+                    }
+                }, CompletableFuture.delayedExecutor(readTimeout.toMillis(), TimeUnit.MILLISECONDS));
+                try {
+                    if (response.statusCode() != 200) {
+                        throw new IOException("JWKS endpoint returned HTTP " + response.statusCode() + ": " + url);
+                    }
+                    byte[] body = in.readNBytes(MAX_BYTES + 1);
+                    if (body.length > MAX_BYTES) {
+                        throw new IOException("JWKS response is larger than " + MAX_BYTES + " bytes: " + url);
+                    }
+                    return new String(body, java.nio.charset.StandardCharsets.UTF_8);
+                } finally {
+                    watchdog.cancel(false);
                 }
-                byte[] body = in.readNBytes(MAX_BYTES + 1);
-                if (body.length > MAX_BYTES) {
-                    throw new IOException("JWKS response is larger than " + MAX_BYTES + " bytes: " + url);
-                }
-                return new String(body, java.nio.charset.StandardCharsets.UTF_8);
             }
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();

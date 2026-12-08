@@ -163,8 +163,8 @@ public class NioConfig extends BootConfig {
     @Config(key = ID + ".ssl.Protocols", defaultValue = SslUtil.DEFAULT_PROTOCOLS, desc = DESC_TLS_PROTOCOL)
     protected String[] tlsProtocols = SslUtil.DEFAULT_PROTOCOLS.split(",\\s*");
 
-    @Config(key = ID + ".ssl.CipherSuites",
-            desc = "use system default cipher suites when not specified")
+    @Config(key = ID + ".ssl.CipherSuites", // REF283-11
+            desc = SslUtil.CIPHER_SUITES_DESC)
     protected String[] tlsCipherSuites;
 
     // REF283-3.P1

@@ -41,11 +41,18 @@ import org.summerboot.jexpress.security.token.jwt.JwtAuthException;
 import org.summerboot.jexpress.security.token.jwt.JwtClaims;
 import org.summerboot.jexpress.security.token.jwt.JwtClaimsBuilder;
 import org.summerboot.jexpress.security.token.jwt.JwtExpiredException;
+import org.summerboot.jexpress.security.token.jwt.issuer.JwtIssuerConfig;
+import org.summerboot.jexpress.security.token.jwt.issuer.MultiIssuerJwtAgent;
 import org.summerboot.jexpress.util.format.FormatterUtil;
 
 import javax.naming.NamingException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.HexFormat;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -117,6 +124,13 @@ public abstract class BootAuthenticator implements Authenticator {
     abstract protected Caller authenticate(String username, String password, Object metaData, AuthenticatorListener listener, final SessionContext context) throws NamingException;
 
     /**
+     * REF283-14: temporary switch for the groups of this service's own tokens. true: toJwt also writes the groups to aud and fromJwt also reads the groups
+     * from aud (tokens issued before REF283-14 have the groups only in aud). Set it to false when all such tokens have expired, aud is then not used for groups anymore.
+     */
+    private static final boolean COPY_AUD_TO_GROUPS_CLAIM = true;
+    private static final String OWN_GROUPS_CLAIM = JwtIssuerConfig.DEFAULT_GROUPS_CLAIM;
+
+    /**
      * REF283-9: Convert Caller to auth token, override this method to implement
      * customized token format
      *
@@ -138,8 +152,13 @@ public abstract class BootAuthenticator implements Authenticator {
         JwtClaimsBuilder builder = new JwtClaimsBuilder(); // REF283-9
         builder.id(jti)
                 .issuer(issuer)
-                .subject(userName)
-                .audience(groups); // REF283-9
+                .subject(userName);
+        if (COPY_AUD_TO_GROUPS_CLAIM) { // REF283-14
+            builder.audience(groups); // REF283-9
+        }
+        if (groups != null && !groups.isEmpty()) {
+            builder.claim(OWN_GROUPS_CLAIM, new ArrayList<>(groups)); // REF283-14
+        }
 //        if (caller.getId() != null) {
 //            builder.claim(KEY_CALLERID, caller.getId());
 //        }
@@ -182,6 +201,52 @@ public abstract class BootAuthenticator implements Authenticator {
      * @return Caller
      */
     public static Caller fromJwt(JwtClaims claims) {
+        JwtAgent agent = JwtAgent.current();
+        JwtIssuerConfig channel = agent instanceof MultiIssuerJwtAgent m ? m.channelConfig(claims.getIssuer()) : null; // REF283-14
+        return fromJwt(claims, AuthConfig.cfg.getJwtIssuer(), channel);
+    }
+
+    /**
+     * REF283-14: a token of another issuer without channel settings gets no group
+     */
+    public static Caller fromJwt(JwtClaims claims, String selfIssuer) {
+        return fromJwt(claims, selfIssuer, null);
+    }
+
+    /**
+     * @return true if the token has no iss or the iss is this service's jwt.issuer, false for a token of another issuer (channel)
+     */
+    public static boolean isOwnToken(JwtClaims claims, String selfIssuer) {
+        String iss = claims.getIssuer();
+        return StringUtils.isBlank(iss) || iss.equals(selfIssuer);
+    }
+
+    /**
+     * The key of a token in the logout blacklist, used by both verifyToken and logoutToken: iss|jti for every token, so that equal jti of different issuers
+     * do not collide. A token without jti uses a hash of the token, so that tokens without jti do not share one key.
+     * Note: blacklist entries created before this format (plain jti) no longer match.
+     */
+    public static String blacklistKey(JwtClaims claims, String token) {
+        String id = claims.getId();
+        if (StringUtils.isBlank(id)) {
+            id = "sha256:" + HexFormat.of().formatHex(sha256(token));
+        }
+        String iss = claims.getIssuer();
+        return (iss == null ? "" : iss) + "|" + id;
+    }
+
+    private static byte[] sha256(String token) {
+        try {
+            return MessageDigest.getInstance("SHA-256").digest(String.valueOf(token).getBytes(StandardCharsets.UTF_8));
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    /**
+     * Only the jti of a token of this service is parsed into tenantId and userId, the jti of another issuer is not trusted: tenantId and userId stay 0.
+     */
+    public static Caller fromJwt(JwtClaims claims, String selfIssuer, JwtIssuerConfig channel) {
         //String issuer = claims.getIssuer();
         String userName = claims.getSubject();
         Set<String> audience = claims.getAudience();
@@ -189,9 +254,10 @@ public abstract class BootAuthenticator implements Authenticator {
 //        Long tenantId = claims.get(KEY_TENANTID, Long.class);
         String jti = claims.getId(); // tenantId-userId@txId
         Long tenantId = 0L, userId = 0L;
+        boolean own = isOwnToken(claims, selfIssuer);
         // parse jti into tenantId and userId
         try {
-            String[] arr0 = FormatterUtil.parseDsv(jti, "-");
+            String[] arr0 = own ? FormatterUtil.parseDsv(jti, "-") : null;
             if (arr0 != null && arr0.length > 1) {
                 tenantId = Long.parseLong(arr0[0]);
                 String[] arr1 = FormatterUtil.parseDsv(arr0[1], "@");
@@ -204,7 +270,14 @@ public abstract class BootAuthenticator implements Authenticator {
 
         User caller = new User(jti, tenantId, tenantName, userId, userName);
 
-        if (audience != null) {
+        // REF283-14: groups come from the groups claim, never from aud of another issuer
+        String groupsClaim = own ? OWN_GROUPS_CLAIM : channel == null ? null : channel.groupsClaim();
+        if (own) {
+            claims.getStringSet(OWN_GROUPS_CLAIM).forEach(caller::addGroup);
+        } else if (channel != null) {
+            channel.resolveGroups(claims).forEach(caller::addGroup);
+        }
+        if (own && COPY_AUD_TO_GROUPS_CLAIM) {
             for (String group : audience) {
                 caller.addGroup(group);
                 if (BootConstants.CFG_JWT_AUD_AS_CSV && audience.size() == 1) {
@@ -228,6 +301,9 @@ public abstract class BootAuthenticator implements Authenticator {
             }
         }
         caller.removeCustomizedField(JwtClaims.AUDIENCE); // REF283-9
+        if (groupsClaim != null) {
+            caller.removeCustomizedField(groupsClaim); // REF283-14: already converted to groups, do not re-issue the raw claim
+        }
         caller.removeCustomizedField(JwtClaims.EXPIRATION); // REF283-9
         caller.removeCustomizedField(JwtClaims.ID); // REF283-9
         caller.removeCustomizedField(JwtClaims.ISSUED_AT); // REF283-9
@@ -324,13 +400,13 @@ public abstract class BootAuthenticator implements Authenticator {
         } else {
             try {
                 JwtClaims claims = parseJWT(authToken); // REF283-9
-                String jti = claims.getId();
+                String jti = blacklistKey(claims, authToken); // iss|jti
                 context.callerId(jti);
                 if (cache == null) {
                     cache = authTokenCache;
                 }
                 if (cache != null && cache.isBlacklist(jti)) {// because jti is used as blacklist key in logoutToken
-                    Err e = new Err(errorCode != null ? errorCode : BootErrorCode.AUTH_EXPIRED_TOKEN, null, "AuthToken has been logout", null, "AuthToken has been logout: " + jti);
+                    Err e = new Err(errorCode != null ? errorCode : BootErrorCode.AUTH_EXPIRED_TOKEN, null, "AuthToken has been logout", null, "AuthToken has been logout: " + JwtAuthException.safe(jti)); // REF283-15
                     context.error(e).status(HttpResponseStatus.UNAUTHORIZED);
                 } else {
                     final String key = getJwtFilterKey();
@@ -388,7 +464,7 @@ public abstract class BootAuthenticator implements Authenticator {
     public void logoutToken(String authToken, AuthTokenCache cache, SessionContext context) {
         try {
             JwtClaims claims = parseJWT(authToken); // REF283-9
-            String jti = claims.getId();
+            String jti = blacklistKey(claims, authToken); // iss|jti
             String uid = claims.getSubject();
             Date exp = claims.getExpiration();
             // REF283-9: a token without exp never expires, keep it blacklisted for 10 years

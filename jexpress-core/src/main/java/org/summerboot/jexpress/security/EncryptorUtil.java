@@ -294,7 +294,7 @@ public class EncryptorUtil {
 
     public static SecretKey generateSymmetricKey() throws NoSuchAlgorithmException {
         KeyGenerator keyGen = KeyGenerator.getInstance(ALGORITHM_SYMMETRIC_KEY);
-        keyGen.init(ALGORITHM_SYMMETRIC_KEY_BITS, SecureRandom.getInstanceStrong());
+        keyGen.init(ALGORITHM_SYMMETRIC_KEY_BITS, RANDOM); // REF283-10: not getInstanceStrong(), it may block on low-entropy hosts
         return keyGen.generateKey();
     }
 
@@ -760,6 +760,7 @@ public class EncryptorUtil {
                 try (FileInputStream fin = new FileInputStream(publicKeyFile);) {
                     CertificateFactory f = CertificateFactory.getInstance("X.509");
                     X509Certificate certificate = (X509Certificate) f.generateCertificate(fin);
+                    certificate.checkValidity(); // throws CertificateExpiredException / CertificateNotYetValidException
                     publicKey = certificate.getPublicKey();
                 }
                 break;
@@ -767,6 +768,21 @@ public class EncryptorUtil {
                 throw new NoSuchAlgorithmException(fileType.name());
         }
         return publicKey;
+    }
+
+    /**
+     * Describes why a certificate is not valid at the given time (loading a certificate file rejects such a certificate, see {@link X509Certificate#checkValidity()}).
+     *
+     * @return null if the certificate is valid at the given time, otherwise "expired on ..." or "not valid before ..."
+     */
+    public static String certificateValidityProblem(X509Certificate certificate, java.util.Date at) {
+        if (at.after(certificate.getNotAfter())) {
+            return "expired on " + certificate.getNotAfter().toInstant();
+        }
+        if (at.before(certificate.getNotBefore())) {
+            return "not valid before " + certificate.getNotBefore().toInstant();
+        }
+        return null;
     }
 
     public static PublicKey loadX509EncodedPublicKey(byte[] permData) throws NoSuchAlgorithmException, InvalidKeySpecException {

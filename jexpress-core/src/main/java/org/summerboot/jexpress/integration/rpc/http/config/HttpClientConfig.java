@@ -125,6 +125,10 @@ abstract public class HttpClientConfig extends BootConfig {
     @Config(key = ID + ".ssl.Groups", defaultValue = SslUtil.DEFAULT_TLS_GROUPS, desc = SslUtil.DEFAULT_TLS_GROUPS_DESC)
     protected volatile String[] tlsGroups = SslUtil.DEFAULT_TLS_GROUPS.split(",\\s*");
 
+    // REF283-11
+    @Config(key = ID + ".ssl.CipherSuites", desc = SslUtil.CIPHER_SUITES_DESC)
+    protected volatile String[] tlsCipherSuites;
+
     protected static final String KEY_kmf_key = ID + ".ssl.KeyStore";
     protected static final String KEY_kmf_StorePwdKey = ID + ".ssl.KeyStorePwd";
     protected static final String KEY_kmf_AliasKey = ID + ".ssl.KeyAlias";
@@ -376,9 +380,7 @@ abstract public class HttpClientConfig extends BootConfig {
         if (StringUtils.isBlank(tlsProtocol)) {
             sslContext = null;
         } else {
-            if (hostnameVerification != null) {
-                System.setProperty("jdk.internal.http.disableHostnameVerification", hostnameVerification ? "false" : "true");
-            }
+            SslUtil.applyHostnameVerification(hostnameVerification); // REF283-13
             KeyManager[] keyManagers = kmf == null ? null : kmf.getKeyManagers();
             final TrustManager[] trustManagers = tmf == null ? null : tmf.getTrustManagers();
             sslContext = SslUtil.buildSSLContext(keyManagers, trustManagers, tlsProtocol);
@@ -386,7 +388,7 @@ abstract public class HttpClientConfig extends BootConfig {
             // REF283-8: HttpClient ignores SSLParameters.namedGroups, apply ssl.Groups on the SSLContext instead
             if (sslContext == null && trustManagers != null) { // truststore only (no client certificate): buildSSLContext needs key managers, but the truststore and ssl.Groups must still apply
                 sslContext = SSLContext.getInstance(tlsProtocol);
-                sslContext.init(null, trustManagers, java.security.SecureRandom.getInstanceStrong());
+                sslContext.init(null, trustManagers, null); // REF283-10: JDK default CSPRNG, getInstanceStrong() may block
             }
         }
 
@@ -445,6 +447,13 @@ abstract public class HttpClientConfig extends BootConfig {
 
             SslUtil.logEffectiveGroups("HTTP client", "JDK", tlsGroups); // REF283-6
             // REF283-8: HttpClient ignores SSLParameters.namedGroups, apply ssl.Groups on the SSLContext instead
+            // REF283-11: HttpClient copies SSLParameters.cipherSuites (unlike namedGroups), keep only the suites this JDK supports
+            String[] cipherSuites = SslUtil.supportedCipherSuites(tlsCipherSuites, sslContext.getSupportedSSLParameters().getCipherSuites());
+            if (cipherSuites != null) {
+                javax.net.ssl.SSLParameters cipherParameters = new javax.net.ssl.SSLParameters();
+                cipherParameters.setCipherSuites(cipherSuites);
+                httpClientBuilder.sslParameters(cipherParameters);
+            }
             httpClientBuilder.sslContext(SslUtil.withNamedGroups(sslContext, tlsGroups));
         }
 
@@ -558,6 +567,10 @@ abstract public class HttpClientConfig extends BootConfig {
 
     public Boolean isHostnameVerificationEnabled() {
         return hostnameVerification;
+    }
+
+    public String[] getTlsCipherSuites() { // REF283-11
+        return tlsCipherSuites;
     }
 
     public String getProxyHost() {

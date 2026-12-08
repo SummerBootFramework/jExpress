@@ -29,6 +29,7 @@ import io.grpc.netty.shaded.io.netty.channel.unix.DomainSocketAddress;
 import io.grpc.netty.shaded.io.netty.handler.ssl.SslContext;
 import io.grpc.netty.shaded.io.netty.handler.ssl.SslContextBuilder;
 import io.grpc.netty.shaded.io.netty.handler.ssl.SslProvider;
+import io.grpc.netty.shaded.io.netty.handler.ssl.SupportedCipherSuiteFilter;
 import jakarta.annotation.Nullable;
 import org.summerboot.jexpress.annotation.config.Config;
 import org.summerboot.jexpress.annotation.config.ConfigHeader;
@@ -45,6 +46,7 @@ import java.io.File;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Properties;
@@ -142,7 +144,7 @@ abstract public class GrpcClientConfig extends BootConfig {
 
     @Config(key = ID + ".ssl.Protocols", defaultValue = SslUtil.DEFAULT_PROTOCOLS, desc = DESC_TLS_PROTOCOL)
     protected String[] tlsProtocols = SslUtil.DEFAULT_PROTOCOLS.split(",\\s*");
-    @Config(key = ID + ".ssl.ciphers")
+    @Config(key = ID + ".ssl.ciphers", desc = SslUtil.CIPHER_SUITES_DESC) // REF283-11
     protected List<String> ciphers;
     // REF283-3.P1
     @Config(key = ID + ".ssl.Groups", defaultValue = SslUtil.DEFAULT_TLS_GROUPS, desc = SslUtil.DEFAULT_TLS_GROUPS_DESC)
@@ -406,9 +408,12 @@ abstract public class GrpcClientConfig extends BootConfig {
             if (tlsProtocols != null) {
                 sslBuilder.protocols(tlsProtocols);
             }
+            // REF283-11: ssl.ciphers (kept for compatibility), SecurityUtil.CIPHER_SUITES when not specified
+            java.util.List<String> configuredCiphers = new java.util.ArrayList<>();
             if (ciphers != null) {
-                sslBuilder.ciphers(ciphers);
+                ciphers.forEach(configuredCiphers::add);
             }
+            sslBuilder.ciphers(Arrays.asList(SslUtil.effectiveCipherSuites(configuredCiphers.toArray(String[]::new))), SupportedCipherSuiteFilter.INSTANCE);
             // REF283-6
             SslContext sslContext = SslUtil.buildGrpcContext(sslBuilder, sslProvider, "gRPC client", tlsGroups);
             channelBuilder.sslContext(sslContext).useTransportSecurity();

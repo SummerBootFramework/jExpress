@@ -1,5 +1,8 @@
 package org.summerboot.jexpress.security.token.jwt.issuer;
 
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+import org.summerboot.jexpress.security.token.jwt.JwtClaims;
 import tools.jackson.databind.ObjectMapper;
 
 import java.io.File;
@@ -20,6 +23,7 @@ import java.util.Set;
  * Relative key file paths are resolved against the directory of the channels file.
  */
 public final class JwtIssuerConfigLoader {
+    private static final Logger log = LogManager.getLogger(JwtIssuerConfigLoader.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final Set<String> ALLOWED_ALGORITHMS = Set.of("RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512");
 
@@ -106,24 +110,69 @@ public final class JwtIssuerConfigLoader {
             if (!(jwksNode instanceof Map<?, ?> jm)) {
                 throw new IllegalArgumentException(where + ": jwks must be an object");
             }
-            jwks = parseJwks(jm, where + ".jwks");
+            jwks = parseJwks(jm, where + ".jwks", iss);
         }
         if (keys.isEmpty() && jwks == null) {
             throw new IllegalArgumentException(where + ": keys or jwks is required");
         }
-        return new JwtIssuerConfig(name, iss, algorithms, allowedKids, keys, jwks);
+        // REF283-14
+        Set<String> audience = stringSet(m.get("audience"), "audience", where);
+        String groupsClaim = optionalString(m, "groupsClaim", where);
+        if (groupsClaim == null) {
+            groupsClaim = JwtIssuerConfig.DEFAULT_GROUPS_CLAIM;
+        } else if (groupsClaim.isBlank() || JwtClaims.AUDIENCE.equals(groupsClaim)) {
+            throw new IllegalArgumentException(where + ": groupsClaim must not be blank or aud (aud identifies the recipient, not the groups of the caller)");
+        }
+        Set<String> allowedGroups = stringSet(m.get("allowedGroups"), "allowedGroups", where);
+        Map<String, String> groupMapping = new java.util.LinkedHashMap<>();
+        Object mappingNode = m.get("groupMapping");
+        if (mappingNode != null) {
+            if (!(mappingNode instanceof Map<?, ?> mm)) {
+                throw new IllegalArgumentException(where + ": groupMapping must be an object");
+            }
+            for (Map.Entry<?, ?> e : mm.entrySet()) {
+                if (!(e.getKey() instanceof String k) || k.isBlank() || !(e.getValue() instanceof String v) || v.isBlank()) {
+                    throw new IllegalArgumentException(where + ": groupMapping must map non-blank strings to non-blank strings");
+                }
+                groupMapping.put(k, v);
+            }
+        }
+        if (allowedGroups.isEmpty() && groupMapping.isEmpty()) {
+            log.warn("JWT issuer channel {} has no allowedGroups and no groupMapping: its tokens are authenticated but granted no group", name);
+        }
+        return new JwtIssuerConfig(name, iss, algorithms, allowedKids, keys, jwks, audience, groupsClaim, allowedGroups, groupMapping);
     }
 
-    private static JwksConfig parseJwks(Map<?, ?> jm, String where) {
-        String url = requiredString(jm, "url", where);
-        URI uri;
-        try {
-            uri = URI.create(url);
-        } catch (IllegalArgumentException ex) {
-            throw new IllegalArgumentException(where + ".url is invalid: " + url, ex);
+    private static JwksConfig parseJwks(Map<?, ?> jm, String where, String iss) {
+        String url = optionalString(jm, "url", where);
+        String discoveryUrl = optionalString(jm, "discoveryUrl", where);
+        Object discoveryNode = jm.get("discovery");
+        if (discoveryNode != null && !(discoveryNode instanceof Boolean)) {
+            throw new IllegalArgumentException(where + ".discovery must be true or false");
         }
-        if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null) {
-            throw new IllegalArgumentException(where + ".url must be an https URL: " + url);
+        boolean discovery = Boolean.TRUE.equals(discoveryNode);
+        int sources = (url != null ? 1 : 0) + (discoveryUrl != null ? 1 : 0) + (discovery ? 1 : 0);
+        if (sources != 1) {
+            throw new IllegalArgumentException(where + ": exactly one of url, discovery or discoveryUrl is required");
+        }
+        URI uri = null;
+        URI discoveryUri = null;
+        if (url != null) {
+            uri = httpsUri(url, where + ".url");
+        } else if (discoveryUrl != null) {
+            discoveryUri = httpsUri(discoveryUrl, where + ".discoveryUrl");
+        } else {
+            URI issUri;
+            try {
+                issUri = URI.create(iss);
+            } catch (IllegalArgumentException ex) {
+                throw new IllegalArgumentException(where + ".discovery requires iss to be an https URL: " + iss, ex);
+            }
+            if (!"https".equalsIgnoreCase(issUri.getScheme()) || issUri.getHost() == null) {
+                throw new IllegalArgumentException(where + ".discovery requires iss to be an https URL: " + iss);
+            }
+            String base = iss.endsWith("/") ? iss.substring(0, iss.length() - 1) : iss;
+            discoveryUri = httpsUri(base + "/.well-known/openid-configuration", where + ".discovery");
         }
         return new JwksConfig(uri,
                 Duration.ofMinutes(positive(jm, "cacheTtlMinutes", 10, where)),
@@ -131,7 +180,21 @@ public final class JwtIssuerConfigLoader {
                 Duration.ofMinutes(positive(jm, "maxStaleMinutes", 1440, where)),
                 Duration.ofSeconds(positive(jm, "retryIntervalSeconds", 60, where)),
                 Duration.ofSeconds(positive(jm, "connectTimeoutSeconds", 3, where)),
-                Duration.ofSeconds(positive(jm, "readTimeoutSeconds", 5, where)));
+                Duration.ofSeconds(positive(jm, "readTimeoutSeconds", 5, where)),
+                discoveryUri, discoveryUri == null ? null : iss);
+    }
+
+    private static URI httpsUri(String value, String where) {
+        URI uri;
+        try {
+            uri = URI.create(value);
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalArgumentException(where + " is invalid: " + value, ex);
+        }
+        if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null) {
+            throw new IllegalArgumentException(where + " must be an https URL: " + value);
+        }
+        return uri;
     }
 
     private static long positive(Map<?, ?> m, String key, long defaultValue, String where) {

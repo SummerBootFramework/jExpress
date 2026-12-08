@@ -42,6 +42,7 @@ import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.security.GeneralSecurityException;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Properties;
@@ -140,6 +141,10 @@ public class AuthConfig extends BootConfig {
     @Config(key = "ldap.ssl.Groups", defaultValue = SslUtil.DEFAULT_TLS_GROUPS, desc = SslUtil.DEFAULT_TLS_GROUPS_DESC)
     protected volatile String[] ldapTLSGroups = SslUtil.DEFAULT_TLS_GROUPS.split(",\\s*"); // REF283-5
 
+    // REF283-11
+    @Config(key = "ldap.ssl.CipherSuites", desc = SslUtil.CIPHER_SUITES_DESC)
+    protected volatile String[] ldapTLSCipherSuites;
+
     @Config(key = "ldap.SSLConnectionFactoryClass")
     protected volatile String ldapSSLConnectionFactoryClassName;
 
@@ -208,14 +213,17 @@ public class AuthConfig extends BootConfig {
 
     // REF283-9
     @Config(key = "jwt.impl", defaultValue = "jjwt",
-            desc = "JWT library, selected at startup: jjwt, nimbus (HMAC/RSA/EC only, no ML-DSA yet), or the fully qualified class name of a org.summerboot.jexpress.security.token.jwt.JwtAgent implementation with a public no-arg constructor")
+            desc = "JWT library, selected at startup: jjwt, nimbus (HMAC/RSA/EC/ML-DSA), or the fully qualified class name of a org.summerboot.jexpress.security.token.jwt.JwtAgent implementation with a public no-arg constructor")
     protected volatile String jwtImpl;
     // REF283-9
     @Config(key = "jwt.issuers.file",
             desc = "Optional JSON file listing other trusted token issuers (channels). A token with an iss is accepted only if the iss is listed, and then verified with the "
                     + "public keys (PEM public key or X.509 certificate files) or JWKS endpoint of that issuer, selected by the kid, restricted to the listed algorithms and allowedKids. "
-                    + "Tokens without iss, or with iss equal to jwt.issuer, are verified with the keys above. Relative key file paths are resolved against the directory of this file.",
-            example = "{\"issuers\":[{\"name\":\"partnerA\",\"iss\":\"https://idp.a.com\",\"algorithms\":[\"RS256\"],\"allowedKids\":[\"a-1\"],\"keys\":[{\"kid\":\"a-1\",\"file\":\"a1.pem\"}]},"
+                    + "Tokens without iss, or with iss equal to jwt.issuer, are verified with the keys above. Relative key file paths are resolved against the directory of this file. "
+                    + "REF283-14 per issuer: audience (aud of the token must contain one of them, recommended), groupsClaim (default groups, never aud), allowedGroups and groupMapping "
+                    + "(only the listed or mapped groups are granted, otherwise the caller has no group).",
+            example = "{\"issuers\":[{\"name\":\"partnerA\",\"iss\":\"https://idp.a.com\",\"algorithms\":[\"RS256\"],\"allowedKids\":[\"a-1\"],\"keys\":[{\"kid\":\"a-1\",\"file\":\"a1.pem\"}],"
+                    + "\"audience\":[\"my-api\"],\"groupsClaim\":\"groups\",\"allowedGroups\":[\"Reader\"],\"groupMapping\":{\"idp-admins\":\"Admin\"}},"
                     + "{\"name\":\"partnerB\",\"iss\":\"https://idp.b.com\",\"algorithms\":[\"ES256\"],\"jwks\":{\"url\":\"https://idp.b.com/.well-known/jwks.json\"}}]}")
     protected volatile File jwtIssuersFile;
 
@@ -231,6 +239,11 @@ public class AuthConfig extends BootConfig {
     // REF283-9
     @Config(key = "jwt.issuer")
     protected volatile String jwtIssuer;
+
+    @Config(key = JwtClaims.CONFIG_KEY, defaultValue = "21600",
+            desc = "Maximum lifetime (exp - iat) in minutes of every JWT that is accepted, including tokens of other issuers. A token without exp, or living longer than this, is rejected with an "
+                    + "invalid token error. Default 21600 = 15 days. 0 disables the check (not recommended).")
+    protected volatile int jwtAcceptedMaxTtlMinutes;
 
     @Config(key = "jwt.filter.by", desc = "filter JWT by attribute key name: " +
             // REF283-9
@@ -286,19 +299,24 @@ public class AuthConfig extends BootConfig {
                 SslUtil.logEffectiveGroups("LDAP client", "JDK", ldapTLSGroups);
                 try {
                     Class<?> sslFactoryClass = Class.forName(ldapSSLConnectionFactoryClassName);
-                    try {
-                        Method method = sslFactoryClass.getMethod("init", KeyManagerFactory.class, TrustManagerFactory.class, String.class, String[].class);
-                        method.invoke(null, kmf, tmf, ldapTLSProtocol, ldapTLSGroups);
-                    } catch (NoSuchMethodException legacy) { // custom factory without ssl.Groups support
-                        Method method = sslFactoryClass.getMethod("init", KeyManagerFactory.class, TrustManagerFactory.class, String.class);
-                        method.invoke(null, kmf, tmf, ldapTLSProtocol);
+                    try { // REF283-11: init(kmf, tmf, protocol, cipherSuites, groups), then the older signatures of custom factories
+                        Method method = sslFactoryClass.getMethod("init", KeyManagerFactory.class, TrustManagerFactory.class, String.class, String[].class, String[].class);
+                        method.invoke(null, kmf, tmf, ldapTLSProtocol, ldapTLSCipherSuites, ldapTLSGroups);
+                    } catch (NoSuchMethodException noCipherSuites) {
+                        try {
+                            Method method = sslFactoryClass.getMethod("init", KeyManagerFactory.class, TrustManagerFactory.class, String.class, String[].class);
+                            method.invoke(null, kmf, tmf, ldapTLSProtocol, ldapTLSGroups);
+                        } catch (NoSuchMethodException legacy) { // custom factory without ssl.Groups support
+                            Method method = sslFactoryClass.getMethod("init", KeyManagerFactory.class, TrustManagerFactory.class, String.class);
+                            method.invoke(null, kmf, tmf, ldapTLSProtocol);
+                        }
                     }
                 } catch (ClassNotFoundException ex) {
                     helper.addError("invalid \"" + key + ", error=" + ex, ex);
                 } catch (NoSuchMethodException ex) {
-                    helper.addError("invalid \"" + key + "missing method: public static void init(KeyManagerFactory kmf, TrustManagerFactory tmf, String protocol), error=" + ex, ex);
+                    helper.addError("invalid \"" + key + "missing method: public static void init(KeyManagerFactory kmf, TrustManagerFactory tmf, String protocol[, String[] cipherSuites], String[] groups), error=" + ex, ex);
                 } catch (IllegalAccessException | IllegalArgumentException | InvocationTargetException ex) {
-                    helper.addError("invalid \"" + key + "failed to invoke method: public static void init(KeyManagerFactory kmf, TrustManagerFactory tmf, String protocol), error=" + ex, ex);
+                    helper.addError("invalid \"" + key + "failed to invoke method: public static void init(KeyManagerFactory kmf, TrustManagerFactory tmf, String protocol[, String[] cipherSuites], String[] groups), error=" + ex, ex);
                 }
             }
             //1.2 LDAP info
@@ -312,7 +330,7 @@ public class AuthConfig extends BootConfig {
         if (publicKeyFile != null) {
             createIfNotExist(JWT_PUBLIC_KEY_FILE, JWT_PUBLIC_KEY_FILE);
         }
-        // REF283-9: JWT: added Nimbus JOSE + JWT support (HMAC/RSA/EC only, no ML-DSA yet) via `jwt.impl=nimbus` and `com.nimbusds:nimbus-jose-jwt` on the classpath. The default is still `jjwt`.
+        // REF283-9: JWT: added Nimbus JOSE + JWT support (HMAC/RSA/EC/ML-DSA) via `jwt.impl=nimbus` and `com.nimbusds:nimbus-jose-jwt` on the classpath. The default is still `jjwt`.
         JwtAgent jwtAgent = JwtAgentFactory.create(jwtImpl);
         jwtAgent.init(symmetricKey, privateKeyFile, privateKeyPwd, publicKeyFile);
         if (jwtIssuersFile != null) {
@@ -320,6 +338,12 @@ public class AuthConfig extends BootConfig {
             jwtAgent = MultiIssuerJwtAgent.create(jwtAgent, getJwtIssuer(), JwtIssuerConfigLoader.load(jwtIssuersFile));
         }
         JwtAgent.use(jwtAgent);
+        if (jwtAcceptedMaxTtlMinutes < 0) {
+            helper.addError(JwtClaims.CONFIG_KEY + " must not be negative: " + jwtAcceptedMaxTtlMinutes, null);
+        } else if (jwtAcceptedMaxTtlMinutes == 0) {
+            logger.warn("SECURITY WARNING: {}=0 disables the JWT lifetime check, tokens without exp or with a very distant exp are accepted", JwtClaims.CONFIG_KEY);
+        }
+        JwtAgent.setAcceptedMaxTtl(Duration.ofMinutes(jwtAcceptedMaxTtlMinutes));
 
         // pre-compile regexes for whitelist and blacklist
         if (jwtFilterWhitelist != null) {
@@ -402,6 +426,10 @@ public class AuthConfig extends BootConfig {
 
     public String[] getLdapTLSGroups() {
         return ldapTLSGroups;
+    }
+
+    public String[] getLdapTLSCipherSuites() { // REF283-11
+        return ldapTLSCipherSuites;
     }
 
     public boolean isTypeAD() {

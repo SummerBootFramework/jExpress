@@ -504,6 +504,13 @@ public class BackOffice extends BootConfig {
                     + "false (default): only log a warning. Not checked for the OPENSSL provider, whose supported groups depend on the native library.")
     private boolean requirePostQuantumGroup = false;
 
+    // REF283-14
+    @ConfigHeader(title = "5.7 Security Settings: JWT groups claim")
+    @Config(key = "jwt.groupsClaim", defaultValue = "groups",
+            desc = "REF283-14: the JWT claim that carries the groups of the caller: written into the tokens issued by this service, and the default groupsClaim of every issuer channel in jwt.issuers.file. "
+                    + "It must not be blank or aud (aud identifies the recipient), otherwise the default groups is used. The aud of another issuer is never used as groups.")
+    private String jwtGroupsClaim = "groups";
+
 
     public int getBootErrorCodeBase() {
         return bootErrorCodeBase;
@@ -791,5 +798,13 @@ public class BackOffice extends BootConfig {
 
     public boolean isRequirePostQuantumGroup() {
         return requirePostQuantumGroup;
+    }
+
+    /**
+     * REF283-14
+     */
+    public String getJwtGroupsClaim() {
+        String claim = jwtGroupsClaim == null ? "" : jwtGroupsClaim.trim();
+        return claim.isEmpty() || "aud".equals(claim) ? "groups" : claim;
     }
 }

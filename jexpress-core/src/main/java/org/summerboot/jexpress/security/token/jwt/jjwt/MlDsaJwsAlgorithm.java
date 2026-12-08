@@ -39,7 +39,7 @@ import java.util.List;
 
 /**
  * REF283-5: JWS signature algorithm ML-DSA (FIPS 204, post-quantum) for JJWT, JOSE ids: ML-DSA-44, ML-DSA-65, ML-DSA-87.
- * Register it on the parser with {@code Jwts.parser().sig().add(alg)}, see {@link org.summerboot.jexpress.security.token.jwt.jjwt.JwtUtilJjwtImpl}.
+ * Register it on the parser with {@code Jwts.parser().sig().add(alg)}, see {@link JwtAgentJjwtImpl}.
  *
  * @author Changski Tie Zheng Zhang å¼ é“é“®, é­æ³½åŒ—, æœæ—ºè´¢, æœå¯Œè´µ
  */
@@ -60,6 +60,18 @@ public final class MlDsaJwsAlgorithm implements SecureDigestAlgorithm<PrivateKey
 
     public static List<MlDsaJwsAlgorithm> all() {
         return List.of(ML_DSA_44, ML_DSA_65, ML_DSA_87);
+    }
+
+    /**
+     * @return the algorithm with this JOSE id, or null
+     */
+    public static MlDsaJwsAlgorithm forId(String id) {
+        for (MlDsaJwsAlgorithm alg : all()) {
+            if (alg.id.equals(id)) {
+                return alg;
+            }
+        }
+        return null;
     }
 
     public static boolean isMlDsa(Key key) {
@@ -146,26 +158,52 @@ public final class MlDsaJwsAlgorithm implements SecureDigestAlgorithm<PrivateKey
     @Override
     public byte[] digest(SecureRequest<InputStream, PrivateKey> request) throws SecurityException {
         try {
-            Signature signature = newSignature();
-            signature.initSign((PrivateKey) toProviderKey(request.getKey()));
-            signature.update(request.getPayload().readAllBytes());
-            return signature.sign();
-        } catch (GeneralSecurityException | IOException ex) {
+            return sign(request.getKey(), request.getPayload().readAllBytes());
+        } catch (IOException ex) {
             throw new SecurityException("Unable to compute " + id + " signature", ex);
+        }
+    }
+
+    /**
+     * Independent of any JWT library, so other implementations (e.g. Nimbus) can use it.
+     *
+     * @param privateKey an ML-DSA private key
+     * @param signingInput the JWS signing input (header.payload)
+     * @return the raw signature
+     */
+    public byte[] sign(PrivateKey privateKey, byte[] signingInput) {
+        try {
+            Signature signature = newSignature();
+            signature.initSign((PrivateKey) toProviderKey(privateKey));
+            signature.update(signingInput);
+            return signature.sign();
+        } catch (GeneralSecurityException ex) {
+            throw new SecurityException("Unable to compute " + id + " signature", ex);
+        }
+    }
+
+    /**
+     * @return true if the signature is valid and the key parameter set is the one of this algorithm
+     */
+    public boolean verify(PublicKey publicKey, byte[] signingInput, byte[] signatureBytes) {
+        try {
+            if (!id.equalsIgnoreCase(paramName(publicKey))) { // the key parameter set must match the JWS alg header
+                return false;
+            }
+            Signature signature = newSignature();
+            signature.initVerify((PublicKey) toProviderKey(publicKey));
+            signature.update(signingInput);
+            return signature.verify(signatureBytes);
+        } catch (GeneralSecurityException ex) {
+            throw new SecurityException("Unable to verify " + id + " signature", ex);
         }
     }
 
     @Override
     public boolean verify(VerifySecureDigestRequest<PublicKey> request) throws SecurityException {
         try {
-            if (!id.equalsIgnoreCase(paramName(request.getKey()))) { // the key parameter set must match the JWS alg header
-                return false;
-            }
-            Signature signature = newSignature();
-            signature.initVerify((PublicKey) toProviderKey(request.getKey()));
-            signature.update(request.getPayload().readAllBytes());
-            return signature.verify(request.getDigest());
-        } catch (GeneralSecurityException | IOException ex) {
+            return verify(request.getKey(), request.getPayload().readAllBytes(), request.getDigest());
+        } catch (IOException ex) {
             throw new SecurityException("Unable to verify " + id + " signature", ex);
         }
     }

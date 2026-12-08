@@ -3,27 +3,40 @@ package org.summerboot.jexpress.security.token.jwt.issuer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
+
+import java.io.IOException;
+import java.net.URI;
 import java.security.PublicKey;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.LongSupplier;
 
 /**
- * Keys of a JWKS endpoint. Fetched lazily and cached:
+ * Keys of a JWKS endpoint, given directly or found by OIDC discovery. Fetched lazily and cached:
  * <ul>
  * <li>refreshed after cacheTtl, or when an unknown kid is seen (rotation), but never more often than refreshCooldown</li>
  * <li>a failed fetch is retried after retryInterval, the cached keys stay in use until maxStale</li>
  * <li>an invalid or empty response is treated as a failed fetch</li>
+ * <li>with discovery, the jwks_uri is cached and discovered again after a failed fetch</li>
  * </ul>
  */
 public class JwksKeyProvider implements JwtKeyProvider {
     private static final Logger log = LogManager.getLogger(JwksKeyProvider.class);
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final JwksConfig cfg;
     private final JwksFetcher fetcher;
     private final LongSupplier clockMillis;
-    private Map<String, PublicKey> keys;
-    private long loadedAt;
-    private long nextAttemptAt;
+    private final ReentrantLock refreshLock = new ReentrantLock();
+    private URI resolvedUrl; // guarded by refreshLock
+    private volatile Snapshot snapshot; // REF283-12: immutable, replaced as a whole, read without lock
+    private volatile long nextAttemptAt;
+
+    private record Snapshot(Map<String, PublicKey> keys, long loadedAt) {
+    }
 
     public JwksKeyProvider(JwksConfig cfg, JwksFetcher fetcher, LongSupplier clockMillis) {
         this.cfg = cfg;
@@ -31,18 +44,21 @@ public class JwksKeyProvider implements JwtKeyProvider {
         this.clockMillis = clockMillis;
     }
 
+    /**
+     * REF283-12: cached keys are read without lock. Only one thread fetches at a time, the others keep using the cached keys instead of waiting
+     * for a slow endpoint. Only a provider without usable keys (first use, or older than maxStale) makes the callers wait, for at most the fetch timeouts.
+     */
     @Override
-    public synchronized PublicKey find(String kid) {
+    public PublicKey find(String kid) {
         long now = clockMillis.getAsLong();
-        expireStale(now);
-        PublicKey key = lookup(kid);
-        boolean fresh = keys != null && now - loadedAt < cfg.cacheTtl().toMillis();
+        Snapshot s = usable(now);
+        PublicKey key = lookup(s, kid);
+        boolean fresh = s != null && now - s.loadedAt() < cfg.cacheTtl().toMillis();
         if (fresh && key != null) {
             return key;
         }
-        if (now >= nextAttemptAt) {
-            refresh(now);
-            key = lookup(kid);
+        if (now >= nextAttemptAt && tryRefresh(s == null)) {
+            return lookup(usable(clockMillis.getAsLong()), kid);
         }
         return key;
     }
@@ -50,29 +66,53 @@ public class JwksKeyProvider implements JwtKeyProvider {
     /**
      * Tries to load the keys now (if allowed), logs a warning instead of failing.
      */
-    public synchronized void warmUp() {
-        long now = clockMillis.getAsLong();
-        expireStale(now);
-        if (now >= nextAttemptAt) {
-            refresh(now);
+    public void warmUp() {
+        if (clockMillis.getAsLong() >= nextAttemptAt) {
+            tryRefresh(true);
         }
     }
 
-    public synchronized boolean isReady() {
-        expireStale(clockMillis.getAsLong());
-        return keys != null;
+    public boolean isReady() {
+        return usable(clockMillis.getAsLong()) != null;
     }
 
-    private void expireStale(long now) {
-        if (keys != null && now - loadedAt > cfg.maxStale().toMillis()) {
-            keys = null;
+    // true if this thread has waited for or done the refresh attempt (or somebody else finished it meanwhile), so the snapshot is worth reading again
+    private boolean tryRefresh(boolean wait) {
+        try {
+            if (wait) {
+                long maxWaitMs = 2 * (cfg.connectTimeout().toMillis() + cfg.readTimeout().toMillis());
+                if (!refreshLock.tryLock(maxWaitMs, TimeUnit.MILLISECONDS)) {
+                    return false;
+                }
+            } else if (!refreshLock.tryLock()) {
+                return false; // another thread is fetching, use the cached keys meanwhile
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+        try {
+            long now = clockMillis.getAsLong();
+            if (now >= nextAttemptAt) { // otherwise the previous holder has just fetched or failed
+                refresh(now);
+            }
+            return true;
+        } finally {
+            refreshLock.unlock();
         }
     }
 
-    private PublicKey lookup(String kid) {
-        if (keys == null) {
+    // null if nothing was loaded or the keys are older than maxStale
+    private Snapshot usable(long now) {
+        Snapshot s = snapshot;
+        return s != null && now - s.loadedAt() <= cfg.maxStale().toMillis() ? s : null;
+    }
+
+    private PublicKey lookup(Snapshot s, String kid) {
+        if (s == null) {
             return null;
         }
+        Map<String, PublicKey> keys = s.keys();
         if (kid == null) {
             return keys.size() == 1 ? keys.values().iterator().next() : null;
         }
@@ -80,17 +120,53 @@ public class JwksKeyProvider implements JwtKeyProvider {
     }
 
     private void refresh(long now) {
+        URI source = cfg.source();
         try {
-            Map<String, PublicKey> loaded = JwksParser.parse(fetcher.fetch(cfg.url()));
+            if (resolvedUrl == null) {
+                resolvedUrl = cfg.url() != null ? cfg.url() : discover();
+            }
+            source = resolvedUrl;
+            Map<String, PublicKey> loaded = JwksParser.parse(fetcher.fetch(resolvedUrl));
             if (loaded.isEmpty()) {
                 throw new IllegalStateException("no usable signature key");
             }
-            keys = loaded;
-            loadedAt = now;
+            snapshot = new Snapshot(Map.copyOf(loaded), now);
             nextAttemptAt = now + cfg.refreshCooldown().toMillis();
         } catch (Exception ex) {
+            if (cfg.url() == null) {
+                resolvedUrl = null; // the endpoint may have moved, discover it again
+            }
             nextAttemptAt = now + cfg.retryInterval().toMillis();
-            log.warn("Failed to load JWKS from {}, will retry in {}: {}", cfg.url(), cfg.retryInterval(), ex.toString());
+            log.warn("Failed to load JWKS from {}, will retry in {}: {}", source, cfg.retryInterval(), ex.toString());
         }
+    }
+
+    // OIDC discovery: the document must state the expected issuer, and its jwks_uri must be https
+    private URI discover() throws IOException {
+        Object doc;
+        try {
+            doc = MAPPER.readValue(fetcher.fetch(cfg.discoveryUrl()), Object.class);
+        } catch (JacksonException ex) {
+            throw new IOException("invalid OIDC discovery document: " + ex.getOriginalMessage(), ex);
+        }
+        if (!(doc instanceof Map<?, ?> m)) {
+            throw new IOException("invalid OIDC discovery document: not a JSON object");
+        }
+        if (!(m.get("issuer") instanceof String issuer) || !issuer.equals(cfg.issuer())) {
+            throw new IOException("OIDC discovery issuer " + m.get("issuer") + " does not match " + cfg.issuer());
+        }
+        if (!(m.get("jwks_uri") instanceof String jwksUri)) {
+            throw new IOException("OIDC discovery document has no jwks_uri");
+        }
+        URI uri;
+        try {
+            uri = URI.create(jwksUri);
+        } catch (IllegalArgumentException ex) {
+            throw new IOException("OIDC discovery jwks_uri is invalid: " + jwksUri, ex);
+        }
+        if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null) {
+            throw new IOException("OIDC discovery jwks_uri must be https: " + jwksUri);
+        }
+        return uri;
     }
 }

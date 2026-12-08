@@ -16,6 +16,7 @@
  */
 package org.summerboot.jexpress.security.token.jwt;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.Collections;
@@ -92,6 +93,26 @@ public class JwtClaims {
         return Set.of(aud.toString());
     }
 
+    /**
+     * REF283-14
+     *
+     * @return never null, the values of an array claim, or the single value of a string claim (blank values are skipped)
+     */
+    public Set<String> getStringSet(String name) {
+        Object v = name == null ? null : claims.get(name);
+        Set<String> result = new LinkedHashSet<>();
+        if (v instanceof Collection<?> c) {
+            c.forEach(e -> {
+                if (e != null && !String.valueOf(e).isBlank()) {
+                    result.add(String.valueOf(e));
+                }
+            });
+        } else if (v instanceof String s && !s.isBlank()) {
+            result.add(s);
+        }
+        return result;
+    }
+
     public Date getExpiration() {
         return asDate(claims.get(EXPIRATION));
     }
@@ -132,4 +153,29 @@ public class JwtClaims {
         }
         throw new IllegalArgumentException("Not a date claim: " + value);
     }
+
+    /**
+     * @param maxTtl the longest accepted lifetime (exp - iat, measured from now if there is no iat), null, zero or negative disables the check
+     * @return this
+     * @throws JwtAuthException if the token has no exp, or lives longer than maxTtl
+     */
+    public JwtClaims check(Duration maxTtl) {
+        if (maxTtl == null || maxTtl.isZero() || maxTtl.isNegative()) {
+            return this;
+        }
+        Date exp = this.getExpiration();
+        if (exp == null) {
+            throw new JwtAuthException("JWT has no exp (expiration time), every token must expire within " + maxTtl.toMinutes() + " minutes (" + CONFIG_KEY + ")", null);
+        }
+        Date iat = this.getIssuedAt();
+        long from = iat != null ? iat.getTime() : System.currentTimeMillis();
+        Duration lifetime = Duration.ofMillis(exp.getTime() - from);
+        if (lifetime.compareTo(maxTtl) > 0) {
+            throw new JwtAuthException("JWT lifetime (exp - " + (iat != null ? "iat" : "now") + ") of " + lifetime.toMinutes() + " minutes exceeds the maximum of "
+                    + maxTtl.toMinutes() + " minutes (" + CONFIG_KEY + ")", null);
+        }
+        return this;
+    }
+
+    public static final String CONFIG_KEY = "jwt.parse.maxTtl.minutes";
 }

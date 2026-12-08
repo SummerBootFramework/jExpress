@@ -29,8 +29,8 @@ public class JwtAgentFactory {
     public static final String ALIAS_NIMBUS = "nimbus";
     public static final String DEFAULT = ALIAS_JJWT;
 
-    private static final String CLASS_JJWT = "org.summerboot.jexpress.security.token.jwt.jjwt.JwtUtilJjwtImpl";
-    private static final String CLASS_NIMBUS = "org.summerboot.jexpress.security.token.jwt.nimbus.JwtUtilNimbusImpl";
+    private static final String CLASS_JJWT = "org.summerboot.jexpress.security.token.jwt.jjwt.JwtAgentJjwtImpl";
+    private static final String CLASS_NIMBUS = "org.summerboot.jexpress.security.token.jwt.nimbus.JwtAgentNimbusImpl";
 
     private JwtAgentFactory() {
     }
@@ -50,7 +50,8 @@ public class JwtAgentFactory {
         final String hint = " (valid values: " + ALIAS_JJWT + ", " + ALIAS_NIMBUS + ", or the fully qualified class name of a " + JwtAgent.class.getName() + " implementation)";
         Class<?> clazz;
         try {
-            clazz = Class.forName(className);
+            // not initialized yet: the static initializer of a class that is not a JwtAgent must never run because of a configuration value
+            clazz = Class.forName(className, false, JwtAgentFactory.class.getClassLoader());
         } catch (ClassNotFoundException | LinkageError ex) {
             throw new IllegalArgumentException("JWT implementation not found: " + name + hint + ", error=" + ex, ex);
         }

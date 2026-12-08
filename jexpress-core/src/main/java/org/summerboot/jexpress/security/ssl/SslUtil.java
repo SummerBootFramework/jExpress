@@ -22,11 +22,13 @@ import io.grpc.netty.shaded.io.netty.handler.ssl.OpenSslContextOption;
 import io.grpc.netty.shaded.io.netty.handler.ssl.SslContext;
 import io.grpc.netty.shaded.io.netty.handler.ssl.SslContextBuilder;
 import io.grpc.netty.shaded.io.netty.handler.ssl.SslProvider;
+import io.grpc.netty.shaded.io.netty.handler.ssl.SupportedCipherSuiteFilter;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.summerboot.jexpress.boot.BackOffice;
 import org.summerboot.jexpress.security.EncryptorUtil;
+import org.summerboot.jexpress.security.SecurityUtil;
 
 import javax.net.ssl.KeyManager;
 import javax.net.ssl.KeyManagerFactory;
@@ -72,6 +74,69 @@ public class SslUtil {
             + "Groups unknown to the SSL library are ignored and logged as warnings, the handshake only fails if none is supported; "
             + "if the SSL library rejects the whole list, a warning is logged and the library default is used.\n"
             + "To strictly allow the post-quantum hybrid key exchange only (reject all non-post-quantum peers), set it to X25519MLKEM768. Set to empty to always use the library/JDK default.";
+
+    /**
+     * REF283-11: TLS cipher suites (CSV), identical for all components, use SecurityUtil.CIPHER_SUITES when not specified.
+     */
+    public static final String CIPHER_SUITES_DESC = "TLS cipher suites (CSV), use the secure default when not specified: TLS 1.3 suites and TLS 1.2 forward-secret AEAD suites only (no NULL, anonymous, static-RSA key exchange, CBC or DSS).\n"
+            + "Suites unknown to the SSL library/JDK are ignored and logged as warnings. If you must serve legacy peers, list the required suites explicitly.";
+
+    /**
+     * REF283-11
+     *
+     * @param configured ssl.CipherSuites, null or empty means SecurityUtil.CIPHER_SUITES
+     * @return the cipher suites to use, never null or empty
+     */
+    public static String[] effectiveCipherSuites(String[] configured) {
+        if (configured != null) {
+            String[] cleaned = Arrays.stream(configured).filter(s -> s != null && !s.isBlank()).map(String::trim).toArray(String[]::new);
+            if (cleaned.length > 0) {
+                return cleaned;
+            }
+        }
+        return SecurityUtil.CIPHER_SUITES;
+    }
+
+    /**
+     * REF283-13: jdk.internal.http.disableHostnameVerification is JVM-wide (every java.net.http.HttpClient, including the JWKS/OIDC fetcher),
+     * so disabling is logged as a warning and enabling never overrides a value set by the operator (-D).
+     *
+     * @param hostnameVerification null means do not touch the JVM setting
+     */
+    public static void applyHostnameVerification(Boolean hostnameVerification) {
+        final String key = "jdk.internal.http.disableHostnameVerification";
+        if (hostnameVerification == null) {
+            return;
+        }
+        if (!hostnameVerification) {
+            log.warn("TLS hostname verification is DISABLED for ALL java.net.http.HttpClient instances in this JVM (including JWKS/OIDC fetching), "
+                    + "because the JDK offers no per-client switch. Do not use this in production.");
+            System.setProperty(key, "true");
+        } else if (Boolean.getBoolean(key)) {
+            log.warn("TLS hostname verification is disabled by -D" + key + "=true although hostnameVerification=true is configured");
+        }
+    }
+
+    /**
+     * REF283-11: JDK stacks throw IllegalArgumentException at handshake time for an unsupported suite, so keep only the supported ones.
+     *
+     * @param configured ssl.CipherSuites, null or empty means SecurityUtil.CIPHER_SUITES
+     * @param supported  the suites supported by the SSLContext/SSLSocketFactory
+     * @return the supported subset, or null if none is supported (use the JDK default and a warning is logged)
+     */
+    public static String[] supportedCipherSuites(String[] configured, String[] supported) {
+        String[] wanted = effectiveCipherSuites(configured);
+        java.util.Set<String> sup = new java.util.HashSet<>(Arrays.asList(supported));
+        String[] ret = Arrays.stream(wanted).filter(sup::contains).toArray(String[]::new);
+        if (ret.length < wanted.length) {
+            log.warn("TLS cipher suites not supported by this JDK are ignored: " + Arrays.stream(wanted).filter(s -> !sup.contains(s)).toList());
+        }
+        if (ret.length == 0) {
+            log.warn("None of the TLS cipher suites " + Arrays.asList(wanted) + " is supported, the JDK default is used");
+            return null;
+        }
+        return ret;
+    }
 
     /**
      * REF283-3.P1: Builds SSL parameters with the specified key exchange groups.
@@ -293,7 +358,7 @@ public class SslUtil {
         // Initialize the SSLContext to work with TLS
         SSLContext ret = SSLContext.getInstance(protocol);
         // Initialize the SSLContext to work with key and trust managers.
-        ret.init(kms, tms, SecureRandom.getInstanceStrong());
+        ret.init(kms, tms, null); // REF283-10: JDK default CSPRNG, getInstanceStrong() may block on low-entropy hosts
         return ret;
     }
 
@@ -418,10 +483,20 @@ public class SslUtil {
 
     // REF283-5
     public static SslContext buildGrpcSslContext(KeyManagerFactory kmf, TrustManagerFactory tmf, String[] tlsProtocols, String[] tlsGroups, SslProvider sslProvider) throws SSLException {
+        return buildGrpcSslContext(kmf, tmf, tlsProtocols, tlsGroups, null, sslProvider);
+    }
+
+    /**
+     * REF283-11
+     *
+     * @param tlsCipherSuites ssl.CipherSuites, null or empty means SecurityUtil.CIPHER_SUITES
+     */
+    public static SslContext buildGrpcSslContext(KeyManagerFactory kmf, TrustManagerFactory tmf, String[] tlsProtocols, String[] tlsGroups, String[] tlsCipherSuites, SslProvider sslProvider) throws SSLException {
         checkGrpcProvider(sslProvider);
         SslContextBuilder sslBuilder = sslProvider == null
                 ? GrpcSslContexts.configure(SslContextBuilder.forServer(kmf))
                 : GrpcSslContexts.configure(SslContextBuilder.forServer(kmf), sslProvider); // ALPN config must match the provider, JDK != OPENSSL
+        sslBuilder.ciphers(Arrays.asList(effectiveCipherSuites(tlsCipherSuites)), SupportedCipherSuiteFilter.INSTANCE); // REF283-11
 
         if (sslProvider != null) {
             sslBuilder.sslProvider(sslProvider);

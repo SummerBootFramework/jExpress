@@ -4,11 +4,27 @@ import java.net.URI;
 import java.time.Duration;
 
 /**
+ * Exactly one of url and discoveryUrl is set.
+ *
  * @param url             https URL of the JWKS endpoint
  * @param cacheTtl        keys are refreshed after this time
  * @param refreshCooldown minimum time between two refreshes, so unknown kids cannot flood the endpoint
  * @param maxStale        cached keys are still used when the endpoint is down, but not longer than this
  * @param retryInterval   minimum time before retrying a failed fetch
+ * @param discoveryUrl    https URL of the OIDC discovery document, its jwks_uri is used instead of url
+ * @param issuer          the "issuer" the discovery document must state, the iss of the channel
  */
-public record JwksConfig(URI url, Duration cacheTtl, Duration refreshCooldown, Duration maxStale, Duration retryInterval, Duration connectTimeout, Duration readTimeout) {
+public record JwksConfig(URI url, Duration cacheTtl, Duration refreshCooldown, Duration maxStale, Duration retryInterval, Duration connectTimeout, Duration readTimeout,
+                         URI discoveryUrl, String issuer) {
+
+    public JwksConfig(URI url, Duration cacheTtl, Duration refreshCooldown, Duration maxStale, Duration retryInterval, Duration connectTimeout, Duration readTimeout) {
+        this(url, cacheTtl, refreshCooldown, maxStale, retryInterval, connectTimeout, readTimeout, null, null);
+    }
+
+    /**
+     * @return the URL shown in logs
+     */
+    public URI source() {
+        return url != null ? url : discoveryUrl;
+    }
 }

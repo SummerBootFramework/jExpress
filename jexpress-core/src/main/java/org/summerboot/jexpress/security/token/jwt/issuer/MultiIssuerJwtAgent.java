@@ -70,8 +70,11 @@ public class MultiIssuerJwtAgent implements JwtAgent {
                 jwks.warmUp();
                 providers.add(jwks);
             }
+            if (cfg.audience().isEmpty()) { // REF283-14
+                log.warn("SECURITY WARNING: JWT issuer channel {} has no audience, tokens issued by {} for other services are accepted too", cfg.name(), cfg.iss());
+            }
             channels.add(new Channel(cfg, new CompositeKeyProvider(providers)));
-            log.info("JWT issuer channel {}: iss={}, algorithms={}, static keys={}, jwks={}", cfg.name(), cfg.iss(), cfg.algorithms(), cfg.keys().size(), cfg.jwks() != null ? cfg.jwks().url() : "-");
+            log.info("JWT issuer channel {}: iss={}, algorithms={}, static keys={}, jwks={}", cfg.name(), cfg.iss(), cfg.algorithms(), cfg.keys().size(), cfg.jwks() != null ? cfg.jwks().source() : "-");
         }
         return new MultiIssuerJwtAgent(delegate, selfIssuer, channels);
     }
@@ -81,27 +84,41 @@ public class MultiIssuerJwtAgent implements JwtAgent {
     }
 
     @Override
-    public JwtClaims parse(String token) {
+    public JwtClaims parseEx(String token) {
         Peek peek = Peek.of(token);
         if (peek.iss == null || peek.iss.equals(selfIssuer)) {
-            return delegate.parse(token);
+            return delegate.parseEx(token);
         }
         Channel channel = channelsByIss.get(peek.iss);
         if (channel == null) {
-            throw new JwtAuthException("Issuer is not trusted: " + peek.iss, null);
+            throw new JwtAuthException("Issuer is not trusted: " + JwtAuthException.safe(peek.iss), null); // REF283-15
         }
         JwtIssuerConfig cfg = channel.config();
         if (peek.alg == null || !cfg.algorithms().contains(peek.alg)) {
-            throw new JwtAuthException("Algorithm " + peek.alg + " is not allowed for issuer " + cfg.name(), null);
+            throw new JwtAuthException("Algorithm " + JwtAuthException.safe(peek.alg) + " is not allowed for issuer " + cfg.name(), null); // REF283-15
         }
         if (!cfg.allowedKids().isEmpty() && (peek.kid == null || !cfg.allowedKids().contains(peek.kid))) {
-            throw new JwtAuthException("Key id " + peek.kid + " is not allowed for issuer " + cfg.name(), null);
+            throw new JwtAuthException("Key id " + JwtAuthException.safe(peek.kid) + " is not allowed for issuer " + cfg.name(), null); // REF283-15
         }
         PublicKey key = channel.keys().find(peek.kid);
         if (key == null) {
-            throw new JwtAuthException("No verification key " + peek.kid + " available for issuer " + cfg.name(), null);
+            throw new JwtAuthException("No verification key " + JwtAuthException.safe(peek.kid) + " available for issuer " + cfg.name(), null); // REF283-15
         }
-        return delegate.parse(key, token);
+        JwtClaims claims = delegate.parseEx(key, token);
+        if (!cfg.audienceAccepted(claims)) { // REF283-14
+            throw new JwtAuthException("Audience is not accepted for issuer " + cfg.name(), null);
+        }
+        return claims;
+    }
+
+    /**
+     * REF283-14
+     *
+     * @return the channel settings of a trusted issuer, null for this service's own issuer or an unknown iss
+     */
+    public JwtIssuerConfig channelConfig(String iss) {
+        Channel c = iss == null ? null : channelsByIss.get(iss);
+        return c == null ? null : c.config();
     }
 
     /**
@@ -168,7 +185,7 @@ public class MultiIssuerJwtAgent implements JwtAgent {
     }
 
     @Override
-    public JwtClaims parse(Key verifyKey, String token) {
-        return delegate.parse(verifyKey, token);
+    public JwtClaims parseEx(Key verifyKey, String token) {
+        return delegate.parseEx(verifyKey, token);
     }
 }
