@@ -53,10 +53,10 @@
         <jjwt.version>0.13.0</jjwt.version>
         <nimbus-jose-jwt.version>10.11</nimbus-jose-jwt.version>
         <!-- NIO Netty -->
-        <netty.version>4.2.21.Final</netty.version>
+        <netty.version>4.2.22.Final</netty.version>
 
         <!-- Used only by ssl.Provider=OPENSSL on NioServer. Upgrade with netty.version (check the tcnative version listed in Netty's release notes) -->
-        <netty-tcnative.version>2.0.86.Final</netty-tcnative.version>
+        <netty-tcnative.version>2.0.87.Final</netty-tcnative.version>
         <!-- grpc-netty-shaded bundles its OWN shaded netty + BoringSSL (independent of netty-tcnative.version).
              Its BoringSSL version decides gRPC ML-KEM support: re-run GrpcTlsProviderMatrixTest after every grpc.version bump -->
         <!-- gRPC and protobuf -->
@@ -82,7 +82,7 @@
         <!-- IOC Injection -->
         <guice.version>7.0.0</guice.version>
         <!-- JPA -->
-        <hibernate.version>7.4.17.Final</hibernate.version>
+        <hibernate.version>7.4.18.Final</hibernate.version>
         <hikari-cp.version>7.1.0</hikari-cp.version>
         <!-- JNA -->
         <jna.version>5.19.1</jna.version>
@@ -629,7 +629,7 @@
             <dependency>
                 <groupId>jakarta.xml.bind</groupId>
                 <artifactId>jakarta.xml.bind-api</artifactId>
-                <version>4.0.5</version>
+                <version>4.0.6</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

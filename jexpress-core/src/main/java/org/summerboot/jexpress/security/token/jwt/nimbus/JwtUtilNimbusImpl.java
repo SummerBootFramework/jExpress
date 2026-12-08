@@ -4,8 +4,10 @@ import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JOSEObjectType;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.JWSObject;
 import com.nimbusds.jose.JWSSigner;
 import com.nimbusds.jose.JWSVerifier;
+import com.nimbusds.jose.Payload;
 import com.nimbusds.jose.crypto.ECDSASigner;
 import com.nimbusds.jose.crypto.ECDSAVerifier;
 import com.nimbusds.jose.crypto.MACSigner;
@@ -65,6 +67,7 @@ public class JwtUtilNimbusImpl implements JwtAgent {
     private volatile Key signingKey;
     private volatile Key verifyKey;
     private volatile String kid = "jExpress";
+    private static final tools.jackson.databind.ObjectMapper JSON = new tools.jackson.databind.ObjectMapper();
 
     private static String errorNoCfg() {
         return "JWT is not configured at " + BackOffice.agent.getAuthConfigFileName();
@@ -165,19 +168,20 @@ public class JwtUtilNimbusImpl implements JwtAgent {
         }
         rejectMlDsa(key);
         JwtClaims c = claims.expireAfter(ttl).issuedAt(new Date()).build();
-        JWTClaimsSet.Builder set = new JWTClaimsSet.Builder()
-                .jwtID(c.getId())
-                .issuer(c.getIssuer())
-                .subject(c.getSubject())
-                .expirationTime(c.getExpiration())
-                .issueTime(c.getIssuedAt())
-                .notBeforeTime(c.getNotBefore());
+        // same claim order as jjwt: standard claims first, then the audience, then the custom claims
+        Map<String, Object> payload = new java.util.LinkedHashMap<>();
+        putIfNotNull(payload, JwtClaims.ID, c.getId());
+        putIfNotNull(payload, JwtClaims.ISSUER, c.getIssuer());
+        putIfNotNull(payload, JwtClaims.SUBJECT, c.getSubject());
+        putIfNotNull(payload, JwtClaims.EXPIRATION, c.getExpiration() == null ? null : c.getExpiration().getTime() / 1000);
+        putIfNotNull(payload, JwtClaims.ISSUED_AT, c.getIssuedAt() == null ? null : c.getIssuedAt().getTime() / 1000);
+        putIfNotNull(payload, JwtClaims.NOT_BEFORE, c.getNotBefore() == null ? null : c.getNotBefore().getTime() / 1000);
         if (!c.getAudience().isEmpty()) {
-            set.audience(List.copyOf(c.getAudience()));
+            payload.put(JwtClaims.AUDIENCE, List.copyOf(c.getAudience())); // always an array like jjwt, Nimbus writes a single audience as a string
         }
         for (Map.Entry<String, Object> e : c.asMap().entrySet()) {
             if (!JWTClaimsSet.getRegisteredNames().contains(e.getKey())) {
-                set.claim(e.getKey(), e.getValue());
+                putIfNotNull(payload, e.getKey(), e.getValue());
             }
         }
         try {
@@ -186,11 +190,17 @@ public class JwtUtilNimbusImpl implements JwtAgent {
             if (currentKid != null && !currentKid.isBlank()) {
                 header.keyID(currentKid); // lets verifiers pick the key from a JWKS
             }
-            SignedJWT jwt = new SignedJWT(header.build(), set.build());
-            jwt.sign(signerFor(key));
-            return jwt.serialize();
+            JWSObject jws = new JWSObject(header.build(), new Payload(JSON.writeValueAsString(payload))); // Nimbus' own Map serialization does not keep the order
+            jws.sign(signerFor(key));
+            return jws.serialize();
         } catch (JOSEException | IllegalStateException ex) {
             throw new JwtAuthException("Failed to sign JWT: " + ex.getMessage(), ex);
+        }
+    }
+
+    private static void putIfNotNull(Map map, String name, Object value) {
+        if (value != null) {
+            map.put(name, value);
         }
     }
 

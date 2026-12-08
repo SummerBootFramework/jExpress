@@ -35,6 +35,10 @@ import java.nio.file.Files;
  */
 public class FileUtil {
 
+    public static String toBase64(File srcFile, File base64File) throws IOException {
+        return toBase64(srcFile, base64File, 8200); // 8KB per file, 8KB * 1024 = 8192 bytes, plus some overhead for Base64 encoding
+    }
+
     public static String toBase64(File srcFile, File base64File, int maxSizePerFile) throws IOException {
         byte[] bytes = Files.readAllBytes(srcFile.toPath());
         String base64 = java.util.Base64.getEncoder().encodeToString(bytes);
