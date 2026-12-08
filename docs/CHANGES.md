@@ -26,7 +26,9 @@
       class name of your own `JwtAgent` implementation.
     - ✨ New `AuthConfig` setting `jwt.issuers.file`: a JSON file of other trusted issuers (channels) for verifying external tokens. `iss` is a whitelist (unknown `iss` is rejected; no `iss`
       or `iss` = `jwt.issuer` keeps using the default keys), each channel restricts `algorithms` (RS/PS/ES only) and optional `allowedKids`, and gets its keys from public key / X.509 certificate
-      files and/or an https JWKS endpoint (cached, refreshed on unknown `kid` with a cooldown, a failed fetch only logs a warning and is retried).
+      files and/or an https JWKS endpoint (cached, refreshed on unknown `kid` with a cooldown, a failed fetch only logs a warning and is retried). See [jwt-issuers-sample.md](jwt-issuers-sample.md)
+      for
+      the full sample and field reference.
 
 ## Version 2.8.3 (2026-12-03)
 
