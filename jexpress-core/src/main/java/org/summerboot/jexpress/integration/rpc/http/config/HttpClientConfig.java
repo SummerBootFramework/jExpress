@@ -72,6 +72,8 @@ abstract public class HttpClientConfig extends BootConfig {
     }
 
     protected static final String FILENAME_TRUSTSTORE_4CLIENT = "truststore_httpclient.p12";
+    private static final String PROP_DISABLED_SCHEMES = "jdk.http.auth.tunneling.disabledSchemes";
+    private static volatile String appliedDisabledSchemes;
 
     protected final static String ID = "HttpClient";
 
@@ -185,7 +187,7 @@ abstract public class HttpClientConfig extends BootConfig {
     protected volatile String proxyAuthTunnelingDisabledSchemes = "";// REF283-2： was "Basic" since 2.7.4, now restored to empty (Basic enabled) to fix regression REF283-2
 
     @Config(key = ID + ".proxy.authStrategy", defaultValue = "AUTHENTICATOR",
-            desc = "valid values: AUTHENTICATOR (default, sets Authenticator only at the HttpClient level), HEADER (Sets Proxy-Authorization only in the request header)")
+            desc = "valid values: AUTHENTICATOR (default, sets Authenticator only at the HttpClient level), HEADER (deprecated, REF283-16.3: behaves as AUTHENTICATOR, a default Proxy-Authorization header would leak the credentials to the origin server)")
     protected volatile ProxyAuthStrategy proxyAuthStrategy = ProxyAuthStrategy.AUTHENTICATOR;
 
     @JsonIgnore
@@ -386,7 +388,8 @@ abstract public class HttpClientConfig extends BootConfig {
             sslContext = SslUtil.buildSSLContext(keyManagers, trustManagers, tlsProtocol);
 
             // REF283-8: HttpClient ignores SSLParameters.namedGroups, apply ssl.Groups on the SSLContext instead
-            if (sslContext == null && trustManagers != null) { // truststore only (no client certificate): buildSSLContext needs key managers, but the truststore and ssl.Groups must still apply
+            // REF283-16.6: also without keystore/truststore (JDK default trust store), otherwise the hardened settings would silently not apply
+            if (sslContext == null) {
                 sslContext = SSLContext.getInstance(tlsProtocol);
                 sslContext.init(null, trustManagers, null); // REF283-10: JDK default CSPRNG, getInstanceStrong() may block
             }
@@ -449,10 +452,15 @@ abstract public class HttpClientConfig extends BootConfig {
             // REF283-8: HttpClient ignores SSLParameters.namedGroups, apply ssl.Groups on the SSLContext instead
             // REF283-11: HttpClient copies SSLParameters.cipherSuites (unlike namedGroups), keep only the suites this JDK supports
             String[] cipherSuites = SslUtil.supportedCipherSuites(tlsCipherSuites, sslContext.getSupportedSSLParameters().getCipherSuites());
+            javax.net.ssl.SSLParameters tlsParameters = new javax.net.ssl.SSLParameters();
             if (cipherSuites != null) {
-                javax.net.ssl.SSLParameters cipherParameters = new javax.net.ssl.SSLParameters();
-                cipherParameters.setCipherSuites(cipherSuites);
-                httpClientBuilder.sslParameters(cipherParameters);
+                tlsParameters.setCipherSuites(cipherSuites);
+            }
+            if (tlsProtocol.startsWith("TLSv")) {
+                tlsParameters.setProtocols(new String[]{tlsProtocol}); // REF283-16.6: "TLSv1.3" alone would still enable TLSv1.2 in the JDK
+            }
+            if (cipherSuites != null || tlsParameters.getProtocols() != null) {
+                httpClientBuilder.sslParameters(tlsParameters);
             }
             httpClientBuilder.sslContext(SslUtil.withNamedGroups(sslContext, tlsGroups));
         }
@@ -460,7 +468,14 @@ abstract public class HttpClientConfig extends BootConfig {
         if (proxyAuthTunnelingDisabledSchemes == null) {
             proxyAuthTunnelingDisabledSchemes = "";
         }
-        System.setProperty("jdk.http.auth.tunneling.disabledSchemes", proxyAuthTunnelingDisabledSchemes);// -Djdk.http.auth.tunneling.disabledSchemes=""
+        // REF283-16.3: an operator-set -Djdk.http.auth.tunneling.disabledSchemes wins; only a value applied by this class is replaced on reload
+        String currentSchemes = System.getProperty(PROP_DISABLED_SCHEMES);
+        if (currentSchemes == null || currentSchemes.equals(appliedDisabledSchemes)) {
+            System.setProperty(PROP_DISABLED_SCHEMES, proxyAuthTunnelingDisabledSchemes);
+            appliedDisabledSchemes = proxyAuthTunnelingDisabledSchemes;
+        } else {
+            warnAfterLoad("{} is set by the operator to '{}', the configured '{}' is ignored", PROP_DISABLED_SCHEMES, currentSchemes, proxyAuthTunnelingDisabledSchemes); // REF283-17
+        }
         if (StringUtils.isNotBlank(proxyHost)) {
             //1. By default, basic authentication with the proxy is disabled when tunneling through an authenticating proxy since java 8u111.
             httpClientBuilder.proxy(ProxySelector.of(new InetSocketAddress(proxyHost, proxyPort)));
@@ -471,28 +486,22 @@ abstract public class HttpClientConfig extends BootConfig {
                 proxyUserPwd = "";
             }
             if (StringUtils.isNotBlank(proxyUserName)) {
-                switch (proxyAuthStrategy) {
-                    case HEADER -> {
-                        // set proxy authenticator at the request header level: reqBuilder.setHeader("Proxy-Authorization", proxyAuthorizationBasicValue);
-                        String plain = proxyUserName + ":" + proxyUserPwd;
-                        String encoded = new String(java.util.Base64.getEncoder().encode(plain.getBytes()));
-                        proxyAuthorizationBasicValue = "Basic " + encoded;
-                        httpClientDefaultRequestHeaders.put("Proxy-Authorization", proxyAuthorizationBasicValue);
-                    }
-                    case AUTHENTICATOR -> {
-                        // set proxy authenticator at the builder level:
-                        final char[] proxyUserPwdChars = proxyUserPwd.toCharArray();
-                        httpClientBuilder.authenticator(new Authenticator() {
-                            @Override
-                            protected PasswordAuthentication getPasswordAuthentication() {
-                                if (getRequestorType() == Authenticator.RequestorType.PROXY) {
-                                    return new PasswordAuthentication(proxyUserName, proxyUserPwdChars);
-                                }
-                                return null; // for other types of authentication, return null
-                            }
-                        });
-                    }
+                if (proxyAuthStrategy == ProxyAuthStrategy.HEADER) {
+                    // REF283-16.3: a default Proxy-Authorization header is also sent to the origin server through a CONNECT tunnel, so it is never used
+                    warnAfterLoad("{}.proxy.authStrategy=HEADER is not supported anymore (it leaked the proxy credentials to the origin server), the Authenticator is used", ID); // REF283-17
                 }
+                proxyAuthorizationBasicValue = null;
+                final char[] proxyUserPwdChars = proxyUserPwd.toCharArray();
+                final String userName = proxyUserName;
+                httpClientBuilder.authenticator(new Authenticator() {
+                    @Override
+                    protected PasswordAuthentication getPasswordAuthentication() {
+                        if (getRequestorType() == Authenticator.RequestorType.PROXY) {
+                            return new PasswordAuthentication(userName, proxyUserPwdChars);
+                        }
+                        return null; // never answer the challenge of an origin server with the proxy credentials
+                    }
+                });
             }
         } else {
             httpClientBuilder.proxy(ProxySelector.of((InetSocketAddress) Proxy.NO_PROXY.address()));

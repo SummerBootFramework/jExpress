@@ -1,7 +1,6 @@
 package org.summerboot.jexpress.security.token.jwt.issuer;
 
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
+import org.summerboot.jexpress.boot.config.DeferredLog;
 import org.bouncycastle.operator.OperatorCreationException;
 import org.summerboot.jexpress.security.token.jwt.JwtAgent;
 import org.summerboot.jexpress.security.token.jwt.JwtAuthException;
@@ -34,7 +33,7 @@ import java.util.Map;
  * Signing and everything else is delegated.
  */
 public class MultiIssuerJwtAgent implements JwtAgent {
-    private static final Logger log = LogManager.getLogger(MultiIssuerJwtAgent.class);
+    private static final DeferredLog log = DeferredLog.of(MultiIssuerJwtAgent.class); // REF283-17
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     public record Channel(JwtIssuerConfig config, JwtKeyProvider keys) {

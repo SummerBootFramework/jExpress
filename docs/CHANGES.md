@@ -116,8 +116,7 @@
 - 🔧 **Default `algorithm.Asymmetric` changed from `RSA` to `ML-KEM-1024`** (fallback when a key's algorithm cannot be detected). ⚠️ To keep RSA key pairs for encryption set
   `algorithm.Asymmetric=RSA`;
   `transformation.Asymmetric` (RSA-OAEP) applies to RSA only.
-- ✨ **Key algorithm auto-detection**: `EncryptorUtil.loadPublicKey/loadPrivateKey` without an explicit algorithm now detect RSA/EC/Ed25519/ML-KEM/ML-DSA from the key's own OID
-  (`detectKeyAlgorithm`);
+- ✨ **Key algorithm auto-detection**: `EncryptorUtil.loadPublicKey/loadPrivateKey` without an explicit algorithm now detect RSA/EC/Ed25519/ML-KEM/ML-DSA from the key's own OID (`detectKeyAlgorithm`);
   `algorithm.Asymmetric` is only the fallback, so ML-DSA JWT keys no longer need it. New `loadPublicKey(PKCS12|JKS, file, password, alias)` reads the certificate public key from a
   real keystore.
 
@@ -166,33 +165,94 @@
 
 ### REF283-11: `SecurityUtil.CIPHER_SUITES` is now really applied (it was defined but never used) - TLS 1.3 + TLS 1.2 forward-secret AEAD suites only
 
-- ✨ New config `ssl.CipherSuites` (CSV, empty = the secure default) for `HttpClientConfig`, `GrpcServerConfig`, `MqttClientConfig` and LDAP (`ldap.ssl.CipherSuites` in `AuthConfig`); `NioConfig` already had it, `GrpcClientConfig` keeps `ssl.ciphers`.
+- ✨ New config `ssl.CipherSuites` (CSV, empty = the secure default) for `HttpClientConfig`, `GrpcServerConfig`, `MqttClientConfig` and LDAP (`ldap.ssl.CipherSuites` in `AuthConfig`); `NioConfig`
+  already had it, `GrpcClientConfig` keeps `ssl.ciphers`.
   The default list also gained the TLS 1.2 `ECDHE_*_CHACHA20_POLY1305` suites.
 - Netty/gRPC use `SupportedCipherSuiteFilter`; JDK-based clients (HTTP, MQTT, LDAP) keep only the suites supported by the JDK and log the ignored ones, so an unknown name never fails a handshake.
-- LDAP: `LdapSslConnectionFactory1..6` got `init(kmf, tmf, protocol, cipherSuites, groups)`; `AuthConfig` calls it first and falls back to the older `init` signatures for custom factories
-  (those get the secure default only if they delegate to `SslConnectionFactory(sf, cipherSuites, groups)`).
+- LDAP: `LdapSslConnectionFactory1..6` got `init(kmf, tmf, protocol, cipherSuites, groups)`; `AuthConfig` calls it first and falls back to the older `init` signatures for custom factories (those get
+  the secure default only if they delegate to `SslConnectionFactory(sf, cipherSuites, groups)`).
 - Behavior change when not configured: see the BREAKING section.
 
 ### REF283-12
+
 `JwksKeyProvider` no longer does network I/O inside a `synchronized` block.
+
 - Keys are an immutable snapshot read without a lock; only one thread refreshes (`ReentrantLock`), the others keep using the cached keys.
 - Callers wait (bounded by 2 × (connect + read) timeout) only when there are no usable keys yet.
 - Behavior change: right after a key rotation, a thread that loses the refresh race may see the new `kid` as unknown once.
 - `HttpJwksFetcher` now also bounds the response body read by `readTimeout`.
 
 ### REF283-13
-`HttpClientConfig` `hostnameVerification=false` sets the JVM-wide `jdk.internal.http.disableHostnameVerification` (affects every `java.net.http.HttpClient`, including the JWKS/OIDC fetcher). It is now logged as a `WARN`.
-- `hostnameVerification=true` no longer overwrites an operator-supplied `-Djdk.internal.http.disableHostnameVerification=true` (a warning is logged instead).
+
+`HttpClientConfig` `hostnameVerification=false` sets the JVM-wide `jdk.internal.httpclient.disableHostnameVerification` (affects every `java.net.http.HttpClient`, including the JWKS/OIDC fetcher). It
+is now logged as a `WARN`.
+
+- `hostnameVerification=true` no longer overwrites an operator-supplied `-Djdk.internal.httpclient.disableHostnameVerification=true` (a warning is logged instead). (The property name was first written
+  as `jdk.internal.http.*`, see REF283-16.7.)
 
 ### REF283-14
+
 Authorization per JWT issuer channel (`jwt.issuers.file`), see ADR-0002.
-- New optional fields per channel: `audience`, `groupsClaim` (default is `jwt.groupsClaim`, `groups`), `allowedGroups`, `groupMapping`. When `audience` is set, a token whose `aud` does not contain it is rejected.
-- New `BackOffice` section 5.7 with `jwt.groupsClaim` (default `groups`, never blank or `aud`): the groups claim of this service's own tokens and the default `groupsClaim` of every channel (`JwtIssuerConfig.DEFAULT_GROUPS_CLAIM`).
-- BREAKING: the `aud` of a token of another issuer is no longer used as groups. Groups come from `groupsClaim` and only the `allowedGroups` / `groupMapping` ones are granted, so configure them or the caller has no group.
-- Own tokens: `toJwt` writes the groups to the `groups` claim, `fromJwt` reads it. The temporary switch `BootAuthenticator.COPY_AUD_TO_GROUPS_CLAIM` (`true`) keeps writing and reading the groups in `aud` too, set it to `false` when the old tokens have expired.
+
+- New optional fields per channel: `audience`, `groupsClaim` (default is `jwt.groupsClaim`, `groups`), `allowedGroups`, `groupMapping`. When `audience` is set, a token whose `aud` does not contain it
+  is rejected.
+- New `BackOffice` section 5.7 with `jwt.groupsClaim` (default `groups`, never blank or `aud`): the groups claim of this service's own tokens and the default `groupsClaim` of every channel
+  (`JwtIssuerConfig.DEFAULT_GROUPS_CLAIM`).
+- BREAKING: the `aud` of a token of another issuer is no longer used as groups. Groups come from `groupsClaim` and only the `allowedGroups` / `groupMapping` ones are granted, so configure them or the
+  caller has no group.
+- Own tokens: `toJwt` writes the groups to the `groups` claim, `fromJwt` reads it. The temporary switch `BootAuthenticator.COPY_AUD_TO_GROUPS_CLAIM` (set by `jwt.copyAudToGroupsClaim` in `BackOffice`
+  section 5.7, default `false`) keeps writing and reading the groups in `aud` too, turn it on only until the old tokens have expired.
 
 ### REF283-15
-Values taken from a token (`iss`, `kid`, `alg`, `jti`, and the message of the JWT parser) are no longer put into exception messages and logs as they are: control characters (CR/LF...) are replaced by `?` and the value is cut to 100 characters (300 for a parser message), see `JwtAuthException.safe`. This prevents log forging and log bloating by unverified tokens.
+
+Values taken from a token (`iss`, `kid`, `alg`, `jti`, and the message of the JWT parser) are no longer put into exception messages and logs as they are: control characters (CR/LF...) are replaced by
+`?` and the value is cut to 100 characters (300 for a parser message), see `JwtAuthException.safe`. This prevents log forging and log bloating by unverified tokens.
+
+### REF283-16
+
+Security audit fixes (findings #1 to #12).
+
+- REF283-16.1 BREAKING: `roles.<role>.users` (matched by `sub`/uid) now applies only to tokens issued by this service. Callers of an external channel get roles only through `allowedGroups` /
+  `groupMapping` (`User.usersRoleMappingEnabled`, see ADR-0002).
+- REF283-16.2 BREAKING: `audience` is mandatory for every channel of `jwt.issuers.file`, the loader fails with a clear error if it is missing or blank. Explicit opt-out: `"audienceRequired": false` on
+  the channel (logs a `WARN`).
+- REF283-16.3 `HttpClientConfig`: proxy credentials are supplied by a `java.net.Authenticator` that answers proxy challenges only, `Proxy-Authorization` is never added to the default request headers
+  (it leaked to the origin through the CONNECT tunnel). BREAKING: `authStrategy=HEADER` now logs a `WARN` and behaves as `AUTHENTICATOR`. `jdk.http.auth.tunneling.disabledSchemes` is set only when the
+  operator has not set it.
+- REF283-16.4 `LdapAgent`: a blank username or an empty password is rejected centrally (no anonymous/unauthenticated bind); `AuthenticatorListener.onLoginRejected/onLoginUserNotFound` now receive
+  `LdapAgent.MASKED_PASSWORD` instead of the plaintext password (signature unchanged); a `WARN` is logged when LDAP SSL is not configured (clear-text simple bind); `tenantGroupName` is escaped in all
+  LDAP filters.
+- REF283-16.5 `BootAuthenticator.oneTimeTokenAuthenticate` returns right after a failed authorization, no one-time token is generated or cached.
+- REF283-16.6 BREAKING: `HttpClientConfig` without keystore/truststore now also builds the hardened `SSLContext`/`SSLParameters` (`TLSv1.3` only, `CIPHER_SUITES`, `ssl.Groups`) on the JDK default
+  trust store, previously the JDK defaults were used.
+- REF283-16.7 The JDK property is `jdk.internal.httpclient.disableHostnameVerification` (verified in the `java.net.http` sources, empty value means true);
+  `jdk.internal.http.disableHostnameVerification` was ignored by the JDK. Warn-only semantics unchanged. The JDK reads it once at class load, so use `-D` for a reliable effect. Numbering: hostname
+  verification is REF283-13, the JWKS lock is REF283-12 (already consistent in code).
+- REF283-16.8 OIDC discovery: `jwks_uri` must be on the host of the issuer / `discoveryUrl`, or on the same registrable domain (dot-boundary suffix match), or on a host of the optional
+  `jwks.jwksHostAllowList`; otherwise discovery fails.
+- REF283-16.9 `BootHttpFileUploadHandler`: the client file name is sanitized (`SecurityUtil.sanitizeFileName`: no path, control or special characters, no leading dot) before `onFileUploaded`, the raw
+  name is in `originalFileName`; chunks after an oversize reset are dropped instead of forwarded; `Thread.sleep` on the event loop replaced by a scheduled close.
+- REF283-16.10 `AuthTokenCacheLocalImpl`: verify-and-destroy of a one-time token is atomic (`SimpleLocalCacheImpl.getAndDelete`), a token can be redeemed once. `BootCacheRedisImpl` now implements
+  `oneTimeTokenPut` (`PSETEX`) and `oneTimeTokenVerifyAndDestroy` (atomic `GETDEL`).
+- REF283-16.11 `NioHttpUtil.sendWebResource`: the docroot check compares `Path` elements (`Path.startsWith`) of canonical paths instead of strings.
+- REF283-16.12 Minor: (a) `SecurityUtil.sanitizeFilePath` removes traversal until stable; (b) `SslUtil.InsecureTrustManager` has no usage in this repository but stays public (API compatibility), it
+  now logs a `WARN` when exercised; (c) `roles.*` keys are validated, an invalid key/type is a config error instead of an `ArrayIndexOutOfBounds`/`IllegalArgumentException`; (d) non-numeric `exp`/
+  `nbf` raise `JwtAuthException`; (e) null-safe `cause.toString()` in `NioServerHttpRequestHandler`; (f) removed the commented-out JDK SSL block in `NioChannelInitializer`; (g) Redis `blacklist` with
+  a TTL <= 0 logs `ERROR` and blacklists for 1 day instead of silently doing nothing; (h) the 3-arg and 4-arg `SslConnectionFactory` constructors apply the hardened cipher suites (REF283-11) as the
+  5-arg one does.
+
+### REF283-17
+
+The logging is initialized by `SummerSingularity.initLogger` (`LogManager.getLogger`), any Log4j call before it (a static `Logger` initializer or a log call while the configs are loading) breaks the
+logging of the whole framework. Code added by REF283-9 to REF283-16 was doing that, in the worst case with a `NullPointerException` (`BootConfig.logger` is assigned only at the end of `load`).
+
+- New `org.summerboot.jexpress.boot.config.DeferredLog`: queues the messages (max 1000 per instance) and does not touch Log4j until `DeferredLog.enableAll()`, which `SummerSingularity` calls right
+  after the logger is initialized; later messages are logged directly. Use it instead of a static `Logger` in classes that are used while the configs are loading.
+- New `BootConfig.warnAfterLoad(message, params...)`: log a warning from `loadCustomizedConfigs` (never use `logger` there). Applied to the `jwt.acceptedMaxTtl=0` warning (`AuthConfig`), the proxy
+  warnings (`HttpClientConfig`) and the `TrustAll` warning (`GrpcClientConfig`).
+- Switched to `DeferredLog`: `SslUtil`, `LdapAgent`, `MultiIssuerJwtAgent`, `JwtIssuerConfigLoader`, `JwksKeyProvider` and the REF283-5 quantum warning of `EncryptorUtil`.
+- Known remaining: `RedisConfig` still creates its static `Logger` eagerly (not introduced by REF283-9 to REF283-16).
+- If `SummerSingularity` is not used (library or unit test usage), the queued messages are not logged unless `DeferredLog.enableAll()` is called.
 
 ### ♻️ ADR-0001: Architecture & Dependency Governance
 

@@ -252,7 +252,7 @@ abstract public class GrpcClientConfig extends BootConfig {
         }
         if (tmf == null && defaultTrustStore == DefaultTrustStore.TrustAll) { // ignore Server Certificate
             // REF283-3.P0
-            logger.warn("SECURITY WARNING: {}.ssl.TrustStore.Default=TrustAll disables server certificate verification (MITM risk), use JDK or a truststore in production", ID);
+            warnAfterLoad("SECURITY WARNING: {}.ssl.TrustStore.Default=TrustAll disables server certificate verification (MITM risk), use JDK or a truststore in production", ID); // REF283-17
             tmf = io.grpc.netty.shaded.io.netty.handler.ssl.util.InsecureTrustManagerFactory.INSTANCE;
         }
         // REF283-3.P1

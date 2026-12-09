@@ -24,8 +24,7 @@ import io.grpc.netty.shaded.io.netty.handler.ssl.SslContextBuilder;
 import io.grpc.netty.shaded.io.netty.handler.ssl.SslProvider;
 import io.grpc.netty.shaded.io.netty.handler.ssl.SupportedCipherSuiteFilter;
 import org.apache.commons.lang3.StringUtils;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
+import org.summerboot.jexpress.boot.config.DeferredLog;
 import org.summerboot.jexpress.boot.BackOffice;
 import org.summerboot.jexpress.security.EncryptorUtil;
 import org.summerboot.jexpress.security.SecurityUtil;
@@ -54,7 +53,8 @@ import java.util.Arrays;
  */
 public class SslUtil {
 
-    protected static final Logger log = LogManager.getLogger(SslUtil.class);
+    // REF283-17: used while the configs are loading, see DeferredLog
+    protected static final DeferredLog log = DeferredLog.of(SslUtil.class);
 
 
     public static final String DEFAULT_PROTOCOL = "TLSv1.3";
@@ -98,13 +98,14 @@ public class SslUtil {
     }
 
     /**
-     * REF283-13: jdk.internal.http.disableHostnameVerification is JVM-wide (every java.net.http.HttpClient, including the JWKS/OIDC fetcher),
-     * so disabling is logged as a warning and enabling never overrides a value set by the operator (-D).
+     * REF283-13: jdk.internal.httpclient.disableHostnameVerification (REF283-16.7: the name was jdk.internal.http.*, which the JDK ignores) is JVM-wide
+     * (every java.net.http.HttpClient, including the JWKS/OIDC fetcher), so disabling is logged as a warning and enabling never overrides a value set by the operator (-D).
+     * The JDK reads it once, when its HttpClient classes are loaded, so it only takes effect if no HttpClient was used before this call (otherwise use -D).
      *
      * @param hostnameVerification null means do not touch the JVM setting
      */
     public static void applyHostnameVerification(Boolean hostnameVerification) {
-        final String key = "jdk.internal.http.disableHostnameVerification";
+        final String key = "jdk.internal.httpclient.disableHostnameVerification";
         if (hostnameVerification == null) {
             return;
         }
@@ -112,9 +113,14 @@ public class SslUtil {
             log.warn("TLS hostname verification is DISABLED for ALL java.net.http.HttpClient instances in this JVM (including JWKS/OIDC fetching), "
                     + "because the JDK offers no per-client switch. Do not use this in production.");
             System.setProperty(key, "true");
-        } else if (Boolean.getBoolean(key)) {
-            log.warn("TLS hostname verification is disabled by -D" + key + "=true although hostnameVerification=true is configured");
+        } else if (isHostnameVerificationDisabledByProperty(System.getProperty(key))) {
+            log.warn("TLS hostname verification is disabled by -D" + key + " although hostnameVerification=true is configured");
         }
+    }
+
+    // same rule as the JDK: absent is false, empty is true
+    static boolean isHostnameVerificationDisabledByProperty(String value) {
+        return value != null && (value.isEmpty() || Boolean.parseBoolean(value));
     }
 
     /**
@@ -175,7 +181,8 @@ public class SslUtil {
 
     //A trust manager that does not validate certificate chains.
     /**
-     * @deprecated REF283-3.P0 INSECURE: accepts any certificate (enables MITM), do not use in production
+     * @deprecated REF283-3.P0 INSECURE: accepts any certificate (enables MITM), do not use in production;
+     * REF283-16.12b: kept public for API compatibility (no usage in this repository), a WARN is logged whenever it is exercised
      */
     @Deprecated
     public static final TrustManager[] InsecureTrustManager = new TrustManager[]{
@@ -188,12 +195,12 @@ public class SslUtil {
 
                 @Override
                 public void checkClientTrusted(X509Certificate[] certs, String authType) {
-                    //checkTrusted(Caller.client, certs, authType);
+                    log.warn("INSECURE trust manager in use: client certificate is NOT validated");
                 }
 
                 @Override
                 public void checkServerTrusted(X509Certificate[] certs, String authType) {
-                    //checkTrusted(Caller.server, certs, authType);
+                    log.warn("INSECURE trust manager in use: server certificate is NOT validated");
                 }
 
 //            protected void checkTrusted(Caller caller, X509Certificate[] certs, String authType) {

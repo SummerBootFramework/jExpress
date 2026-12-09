@@ -69,7 +69,7 @@ public class SslConnectionFactory extends SSLSocketFactory {
      * @param groups TLS key exchange groups in preference order, JDK default if null or empty
      */
     public SslConnectionFactory(KeyManager[] kms, TrustManager[] tms, String protocol, String... groups) throws GeneralSecurityException, IOException {
-        this(kms, tms, protocol, null, false, groups); // REF283-11: the older signatures keep the JDK default cipher suites
+        this(kms, tms, protocol, null, true, groups); // REF283-16.12h: hardened cipher suites by default, like the 5-arg one
     }
 
     /**

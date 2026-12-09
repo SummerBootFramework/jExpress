@@ -511,6 +511,11 @@ public class BackOffice extends BootConfig {
                     + "It must not be blank or aud (aud identifies the recipient), otherwise the default groups is used. The aud of another issuer is never used as groups.")
     private String jwtGroupsClaim = "groups";
 
+    // REF283-14
+    @Config(key = "jwt.copyAudToGroupsClaim", defaultValue = "false",
+            desc = "REF283-14: temporary switch for the groups of the tokens issued by this service. true: also write the groups to aud and also read the groups from aud "
+                    + "(tokens issued before REF283-14 have the groups only in aud). Set it to true only until those tokens have expired, false (default): aud is never used as groups.")
+    private boolean jwtCopyAudToGroupsClaim = false;
 
     public int getBootErrorCodeBase() {
         return bootErrorCodeBase;
@@ -806,5 +811,12 @@ public class BackOffice extends BootConfig {
     public String getJwtGroupsClaim() {
         String claim = jwtGroupsClaim == null ? "" : jwtGroupsClaim.trim();
         return claim.isEmpty() || "aud".equals(claim) ? "groups" : claim;
+    }
+
+    /**
+     * REF283-14
+     */
+    public boolean isJwtCopyAudToGroupsClaim() {
+        return jwtCopyAudToGroupsClaim;
     }
 }

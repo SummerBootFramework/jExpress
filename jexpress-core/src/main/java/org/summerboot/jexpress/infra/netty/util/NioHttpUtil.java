@@ -437,8 +437,9 @@ public class NioHttpUtil {
         if (webResourceFile == null) {
             webResourceFile = new File(NioConfig.cfg.getDocrootDir(), httpRequestPath);// CWE-73 False Positive
             String requestedPath = webResourceFile.getCanonicalPath();
-            // CWE-73 False Positive prove
-            if (!requestedPath.startsWith(NioConfig.cfg.getDocrootDir())) {
+            // REF283-16.11: compare path elements, not strings ("/docroot-evil" must not match "/docroot")
+            java.nio.file.Path docroot = new File(NioConfig.cfg.getDocrootDir()).getCanonicalFile().toPath();
+            if (!java.nio.file.Path.of(requestedPath).startsWith(docroot)) {
                 Err e = new Err(BootErrorCode.FILE_NOT_ACCESSIBLE, null, null, null, "Invalid request path: " + httpRequestPath);
                 context.status(HttpResponseStatus.FORBIDDEN).error(e);
                 return;

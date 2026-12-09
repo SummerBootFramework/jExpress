@@ -31,6 +31,7 @@ import org.summerboot.jexpress.api.common.BootPoi;
 import org.summerboot.jexpress.api.common.Err;
 import org.summerboot.jexpress.api.common.RequestProcessor;
 import org.summerboot.jexpress.api.common.SessionContext;
+import org.summerboot.jexpress.boot.BackOffice;
 import org.summerboot.jexpress.boot.BootConstants;
 import org.summerboot.jexpress.boot.lifecycle.auth.AuthenticatorListener;
 import org.summerboot.jexpress.infra.netty.util.NioHttpUtil;
@@ -124,10 +125,11 @@ public abstract class BootAuthenticator implements Authenticator {
     abstract protected Caller authenticate(String username, String password, Object metaData, AuthenticatorListener listener, final SessionContext context) throws NamingException;
 
     /**
-     * REF283-14: temporary switch for the groups of this service's own tokens. true: toJwt also writes the groups to aud and fromJwt also reads the groups
-     * from aud (tokens issued before REF283-14 have the groups only in aud). Set it to false when all such tokens have expired, aud is then not used for groups anymore.
+     * REF283-14: temporary switch for the groups of this service's own tokens, set by jwt.copyAudToGroupsClaim in BackOffice (5.7).
+     * true: toJwt also writes the groups to aud and fromJwt also reads the groups from aud (tokens issued before REF283-14 have the groups only in aud).
+     * false (default): aud is not used for groups. Turn it on only until all such tokens have expired.
      */
-    private static final boolean COPY_AUD_TO_GROUPS_CLAIM = true;
+    static final boolean COPY_AUD_TO_GROUPS_CLAIM = BackOffice.agent.isJwtCopyAudToGroupsClaim();
     private static final String OWN_GROUPS_CLAIM = JwtIssuerConfig.DEFAULT_GROUPS_CLAIM;
 
     /**
@@ -269,6 +271,7 @@ public abstract class BootAuthenticator implements Authenticator {
         String tenantName = claims.get(KEY_TENANTNAME, String.class);
 
         User caller = new User(jti, tenantId, tenantName, userId, userName);
+        caller.setUsersRoleMappingEnabled(own); // REF283-16.1
 
         // REF283-14: groups come from the groups claim, never from aud of another issuer
         String groupsClaim = own ? OWN_GROUPS_CLAIM : channel == null ? null : channel.groupsClaim();
@@ -507,6 +510,7 @@ public abstract class BootAuthenticator implements Authenticator {
         if (errorMsg != null) {
             context.status(HttpResponseStatus.FORBIDDEN)
                     .error(new Err(BootErrorCode.AUTH_NO_PERMISSION, null, errorMsg, null));
+            return null; // REF283-16.5
         }
         String ott = SecurityUtil.generateOneTimeToken();
         authTokenCache.oneTimeTokenPut(ott, caller, Duration.ofSeconds(AuthConfig.cfg.getOttTtlSeconds()).toMillis());

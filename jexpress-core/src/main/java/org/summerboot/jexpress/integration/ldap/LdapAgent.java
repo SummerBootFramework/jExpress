@@ -17,8 +17,7 @@
 package org.summerboot.jexpress.integration.ldap;
 
 import org.apache.commons.lang3.StringUtils;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
+import org.summerboot.jexpress.boot.config.DeferredLog;
 import org.summerboot.jexpress.api.auth.Authenticator;
 import org.summerboot.jexpress.api.auth.User;
 import org.summerboot.jexpress.boot.lifecycle.auth.AuthenticatorListener;
@@ -70,7 +69,7 @@ public class LdapAgent implements Closeable {
         //return value;
     }
 
-    protected static final Logger log = LogManager.getLogger(LdapAgent.class);
+    protected static final DeferredLog log = DeferredLog.of(LdapAgent.class); // REF283-17: used while the configs are loading
 
     public static String replaceO(String dn, String newO) {
         return dn.replaceFirst("(o=)([^,]*)", "$1" + escapeQuery(newO));
@@ -107,6 +106,8 @@ public class LdapAgent implements Closeable {
             if (ldapSSLConnectionFactoryClassName != null) {
                 tempCfg.put("java.naming.ldap.factory.socket", ldapSSLConnectionFactoryClassName);
             }
+        } else {
+            log.warn("SECURITY WARNING: LDAP ssl.protocol is blank, {}:{} is accessed with clear-text simple bind: the binding and user passwords are sent unencrypted", host, port); // REF283-16.4
         }
 //        tempCfg.put("com.sun.jndi.ldap.read.timeout", "20000");
 //        tempCfg.put("com.sun.jndi.ldap.connect.timeout", "15000");
@@ -119,6 +120,7 @@ public class LdapAgent implements Closeable {
     protected final String baseDN;
     protected final boolean isAD;
     protected final String tenantGroupName;
+    protected final String tenantGroupFilterValue; // REF283-16.4: tenantGroupName escaped for LDAP filters
     protected LdapContext m_ctx = null;//not thread safe
     protected String uidKey;
 
@@ -137,6 +139,7 @@ public class LdapAgent implements Closeable {
         this.baseDN = baseDN;
         this.isAD = isAD;
         this.tenantGroupName = tenantGroupName;
+        this.tenantGroupFilterValue = tenantGroupName == null ? null : escapeQuery(tenantGroupName);
         uidKey = isAD ? "sAMAccountName" : "uid";
         connect();
     }
@@ -346,18 +349,12 @@ public class LdapAgent implements Closeable {
     }
 
     public void authenticate(String dn, String currentPassword) throws NamingException {
-//        if (dn == null) {
-//            // use root dn
-//            dn = "cn=root," + baseDN;
-//        }
-//        if (currentPassword == null) {
-//            currentPassword = accessPassword;
-//        }
+        if (StringUtils.isBlank(dn) || StringUtils.isEmpty(currentPassword)) { // REF283-16.4: a blank dn or password would be an anonymous/unauthenticated bind, which many servers accept
+            throw new AuthenticationException("Blank DN or password is rejected");
+        }
         try {
-            m_ctx.addToEnvironment(Context.SECURITY_PRINCIPAL, dn == null ? "" : dn);   // user dn
-            if (currentPassword != null) {
-                m_ctx.addToEnvironment(Context.SECURITY_CREDENTIALS, currentPassword); // user password
-            }
+            m_ctx.addToEnvironment(Context.SECURITY_PRINCIPAL, dn);   // user dn
+            m_ctx.addToEnvironment(Context.SECURITY_CREDENTIALS, currentPassword); // user password
             m_ctx.reconnect(null);
             Control[] controls = m_ctx.getResponseControls();
             if (controls != null) {
@@ -371,7 +368,15 @@ public class LdapAgent implements Closeable {
         }
     }
 
+    public static final String MASKED_PASSWORD = "******";
+
     public User authenticateUser(String username, String password, AuthenticatorListener listener) throws NamingException {
+        if (StringUtils.isBlank(username) || StringUtils.isEmpty(password)) { // REF283-16.4: never reach the directory with an empty bind
+            if (listener != null) {
+                listener.onLoginRejected(username, MASKED_PASSWORD);
+            }
+            return null;
+        }
         List<Attributes> userAttrs = queryPerson(uidKey, username);//key =[uid, mail, email, employeeNumber, etc.]
         int size = userAttrs.size();
         String[] ret = new String[size];
@@ -381,7 +386,7 @@ public class LdapAgent implements Closeable {
         String dn = size > 0 ? ret[0] : null;
         if (dn == null) {
             if (listener != null) {
-                listener.onLoginUserNotFound(username, password);
+                listener.onLoginUserNotFound(username, MASKED_PASSWORD);
             }
             return null;
         }
@@ -399,7 +404,7 @@ public class LdapAgent implements Closeable {
             authenticate(dn, password);
         } catch (AuthenticationException ex) {
             if (listener != null) {
-                listener.onLoginRejected(username, password);
+                listener.onLoginRejected(username, MASKED_PASSWORD);
             }
             return null;
         }
@@ -615,10 +620,10 @@ public class LdapAgent implements Closeable {
     public List<Attributes> queryOrganization(final String o) throws NamingException {
         String sFilter;
         if (StringUtils.isBlank(o)) {
-            sFilter = "(&(objectClass=organization)&(ou:dn:=" + tenantGroupName + "))";
+            sFilter = "(&(objectClass=organization)&(ou:dn:=" + tenantGroupFilterValue + "))";
         } else {
             String value = escapeQuery(o);// CWE-90 False Positive prove
-            sFilter = "(&(objectClass=organization)&(ou:dn:=" + tenantGroupName + ")&(o:dn:=" + value + "))";
+            sFilter = "(&(objectClass=organization)&(ou:dn:=" + tenantGroupFilterValue + ")&(o:dn:=" + value + "))";
         }
         return query(sFilter);
     }
@@ -629,9 +634,9 @@ public class LdapAgent implements Closeable {
         ou = escapeQuery(ou);// CWE-90 False Positive prove
         String sFilter;
         if (StringUtils.isBlank(ou)) {
-            sFilter = "(&(objectClass=organizationalUnit)&(ou:dn:=" + tenantGroupName + ")&(o:dn:=" + o + "))";
+            sFilter = "(&(objectClass=organizationalUnit)&(ou:dn:=" + tenantGroupFilterValue + ")&(o:dn:=" + o + "))";
         } else {
-            sFilter = "(&(objectClass=organizationalUnit)&(ou:dn:=" + tenantGroupName + ")&(o:dn:=" + o + ")&(ou:dn:=" + ou + "))";
+            sFilter = "(&(objectClass=organizationalUnit)&(ou:dn:=" + tenantGroupFilterValue + ")&(o:dn:=" + o + ")&(ou:dn:=" + ou + "))";
         }
         return query(sFilter);
     }
@@ -642,9 +647,9 @@ public class LdapAgent implements Closeable {
         String sFilter;
         //sFilter = "(&(objectClass=inetOrgPerson)&(ou:dn:=" + tenantGroupName + ")&(o:dn:=" + dn + "))";
         if (StringUtils.isBlank(ou)) {
-            sFilter = "(&(objectClass=inetOrgPerson)&(ou:dn:=" + tenantGroupName + ")&(o:dn:=" + o + "))";
+            sFilter = "(&(objectClass=inetOrgPerson)&(ou:dn:=" + tenantGroupFilterValue + ")&(o:dn:=" + o + "))";
         } else {
-            sFilter = "(&(objectClass=inetOrgPerson)&(ou:dn:=" + tenantGroupName + ")&(o:dn:=" + o + ")&(ou:dn:=" + ou + "))";
+            sFilter = "(&(objectClass=inetOrgPerson)&(ou:dn:=" + tenantGroupFilterValue + ")&(o:dn:=" + o + ")&(ou:dn:=" + ou + "))";
         }
         return query(sFilter);
     }

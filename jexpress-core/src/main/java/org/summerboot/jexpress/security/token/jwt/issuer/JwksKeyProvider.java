@@ -1,7 +1,6 @@
 package org.summerboot.jexpress.security.token.jwt.issuer;
 
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
+import org.summerboot.jexpress.boot.config.DeferredLog;
 
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
@@ -9,6 +8,9 @@ import tools.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.net.URI;
 import java.security.PublicKey;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
@@ -24,7 +26,7 @@ import java.util.function.LongSupplier;
  * </ul>
  */
 public class JwksKeyProvider implements JwtKeyProvider {
-    private static final Logger log = LogManager.getLogger(JwksKeyProvider.class);
+    private static final DeferredLog log = DeferredLog.of(JwksKeyProvider.class); // REF283-17
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final JwksConfig cfg;
@@ -167,6 +169,50 @@ public class JwksKeyProvider implements JwtKeyProvider {
         if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null) {
             throw new IOException("OIDC discovery jwks_uri must be https: " + jwksUri);
         }
+        if (!hostBound(uri.getHost())) { // REF283-16.8
+            throw new IOException("OIDC discovery jwks_uri host " + uri.getHost() + " is not bound to issuer " + cfg.issuer()
+                    + ", add it to jwksHostAllowList if it is trusted: " + jwksUri);
+        }
         return uri;
+    }
+
+    // REF283-16.8: the jwks_uri host must be the issuer's host or discovery host, share their registrable domain, or be listed in jwksHostAllowList
+    private boolean hostBound(String jwksHost) {
+        String host = jwksHost.toLowerCase(Locale.ROOT);
+        if (cfg.jwksHostAllowList() != null && cfg.jwksHostAllowList().contains(host)) {
+            return true;
+        }
+        List<String> refs = new ArrayList<>();
+        refs.add(cfg.discoveryUrl().getHost());
+        try {
+            String issuerHost = URI.create(cfg.issuer()).getHost();
+            if (issuerHost != null) {
+                refs.add(issuerHost);
+            }
+        } catch (IllegalArgumentException ex) {
+            // the issuer is not a URL
+        }
+        String registrable = registrableDomain(host);
+        for (String ref : refs) {
+            String r = ref.toLowerCase(Locale.ROOT);
+            if (r.equals(host) || (registrable != null && registrable.equals(registrableDomain(r)))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // no public suffix list: two labels, or three when the TLD is a 2-letter country code under a short second level label (co.uk, com.au); null for IP literals
+    static String registrableDomain(String host) {
+        if (host.indexOf(':') >= 0 || host.matches("[0-9.]+")) {
+            return null;
+        }
+        String[] labels = host.split("\\.");
+        int n = labels.length;
+        if (n <= 2) {
+            return host;
+        }
+        int take = labels[n - 1].length() == 2 && labels[n - 2].length() <= 3 ? 3 : 2;
+        return String.join(".", java.util.Arrays.copyOfRange(labels, n - take, n));
     }
 }

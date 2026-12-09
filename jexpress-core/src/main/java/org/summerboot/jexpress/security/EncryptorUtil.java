@@ -916,10 +916,13 @@ public class EncryptorUtil {
     // REF283-5
     private static final java.util.concurrent.atomic.AtomicBoolean PQC_WARNED = new java.util.concurrent.atomic.AtomicBoolean();
 
+    // REF283-17: reached while the configs are decrypted, so it is logged after the logging is initialized (see DeferredLog)
+    private static final org.summerboot.jexpress.boot.config.DeferredLog PQC_LOG = org.summerboot.jexpress.boot.config.DeferredLog.of(EncryptorUtil.class);
+
     // REF283-5
     private static void warnQuantumVulnerableOnce(Key key) {
         if (PQC_WARNED.compareAndSet(false, true)) {
-            org.apache.logging.log4j.LogManager.getLogger(EncryptorUtil.class).warn(
+            PQC_LOG.warn(
                     "Asymmetric encryption with {} is vulnerable to 'harvest now, decrypt later' quantum attacks, "
                             + "migrate to post-quantum ML-KEM-1024: set algorithm.Asymmetric=ML-KEM-1024 and re-generate keys",
                     key.getAlgorithm());

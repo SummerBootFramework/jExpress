@@ -151,7 +151,7 @@ public class JwtClaims {
         if (value instanceof Number n) {
             return new Date(n.longValue() * 1000);
         }
-        throw new IllegalArgumentException("Not a date claim: " + value);
+        throw new JwtAuthException("Invalid date claim: " + value, null); // REF283-16.12d
     }
 
     /**

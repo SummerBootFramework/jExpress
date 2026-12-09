@@ -220,11 +220,11 @@ public class AuthConfig extends BootConfig {
             desc = "Optional JSON file listing other trusted token issuers (channels). A token with an iss is accepted only if the iss is listed, and then verified with the "
                     + "public keys (PEM public key or X.509 certificate files) or JWKS endpoint of that issuer, selected by the kid, restricted to the listed algorithms and allowedKids. "
                     + "Tokens without iss, or with iss equal to jwt.issuer, are verified with the keys above. Relative key file paths are resolved against the directory of this file. "
-                    + "REF283-14 per issuer: audience (aud of the token must contain one of them, recommended), groupsClaim (default groups, never aud), allowedGroups and groupMapping "
+                    + "REF283-14 per issuer: audience (REF283-16.2: required, aud of the token must contain one of them; audienceRequired=false opts out), groupsClaim (default groups, never aud), allowedGroups and groupMapping "
                     + "(only the listed or mapped groups are granted, otherwise the caller has no group).",
             example = "{\"issuers\":[{\"name\":\"partnerA\",\"iss\":\"https://idp.a.com\",\"algorithms\":[\"RS256\"],\"allowedKids\":[\"a-1\"],\"keys\":[{\"kid\":\"a-1\",\"file\":\"a1.pem\"}],"
                     + "\"audience\":[\"my-api\"],\"groupsClaim\":\"groups\",\"allowedGroups\":[\"Reader\"],\"groupMapping\":{\"idp-admins\":\"Admin\"}},"
-                    + "{\"name\":\"partnerB\",\"iss\":\"https://idp.b.com\",\"algorithms\":[\"ES256\"],\"jwks\":{\"url\":\"https://idp.b.com/.well-known/jwks.json\"}}]}")
+                    + "{\"name\":\"partnerB\",\"iss\":\"https://idp.b.com\",\"algorithms\":[\"ES256\"],\"audience\":[\"my-api\"],\"jwks\":{\"url\":\"https://idp.b.com/.well-known/jwks.json\"}}]}")
     protected volatile File jwtIssuersFile;
 
     @JsonIgnore
@@ -341,7 +341,7 @@ public class AuthConfig extends BootConfig {
         if (jwtAcceptedMaxTtlMinutes < 0) {
             helper.addError(JwtClaims.CONFIG_KEY + " must not be negative: " + jwtAcceptedMaxTtlMinutes, null);
         } else if (jwtAcceptedMaxTtlMinutes == 0) {
-            logger.warn("SECURITY WARNING: {}=0 disables the JWT lifetime check, tokens without exp or with a very distant exp are accepted", JwtClaims.CONFIG_KEY);
+            warnAfterLoad("SECURITY WARNING: {}=0 disables the JWT lifetime check, tokens without exp or with a very distant exp are accepted", JwtClaims.CONFIG_KEY); // REF283-17
         }
         JwtAgent.setAcceptedMaxTtl(Duration.ofMinutes(jwtAcceptedMaxTtlMinutes));
 
@@ -367,11 +367,21 @@ public class AuthConfig extends BootConfig {
             String name = key.toString();
             if (name.startsWith("roles.")) {
                 String[] names = name.split("\\.");
+                if (names.length != 3) { // REF283-16.12c
+                    helper.addError("Invalid role mapping key (expect roles.<role>.<" + java.util.Arrays.toString(RoleMapping.Type.values()) + ">): " + key, null);
+                    return;
+                }
                 String roleName = names[1];
                 if (!declareRoles.contains(roleName)) {
                     helper.addError("Undefined role: (\"" + roleName + "\") is not defined in any @Controller @RolesAllowed(" + declareRoles + ") - line: " + key + "=" + props.getProperty(key.toString()), null);
                 }
-                RoleMapping.Type type = RoleMapping.Type.valueOf(names[2]);
+                RoleMapping.Type type;
+                try {
+                    type = RoleMapping.Type.valueOf(names[2]);
+                } catch (IllegalArgumentException ex) {
+                    helper.addError("Invalid role mapping type \"" + names[2] + "\" in " + key + ", expect " + java.util.Arrays.toString(RoleMapping.Type.values()), null);
+                    return;
+                }
                 RoleMapping rm = rolesTemp.get(roleName);
                 if (rm == null) {
                     rm = new RoleMapping(roleName);

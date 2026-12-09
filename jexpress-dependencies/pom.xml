@@ -66,7 +66,7 @@
         <!-- Web JAX-RS -->
         <swagger.core.version>3.0.0</swagger.core.version>
         <!-- MIME-Type -->
-        <tika.version>4.2.0</tika.version>
+        <tika.version>4.3.0</tika.version>
         <!-- JAX-RS -->
         <rs-api.version>4.0.0</rs-api.version>
         <jakarta.annotation.version>3.0.0</jakarta.annotation.version>
@@ -77,7 +77,7 @@
         <jackson2.version>2.23.0</jackson2.version>
         <!-- Bean Validation -->
         <jakarta.el.version>6.0.1</jakarta.el.version>
-        <tomcat-embed-el.version>11.0.29</tomcat-embed-el.version>
+        <tomcat-embed-el.version>11.0.30</tomcat-embed-el.version>
         <hibernate-validator.version>9.2.0.Final</hibernate-validator.version>
         <!-- IOC Injection -->
         <guice.version>7.0.0</guice.version>

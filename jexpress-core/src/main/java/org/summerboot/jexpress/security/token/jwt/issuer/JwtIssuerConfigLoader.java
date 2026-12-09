@@ -1,7 +1,6 @@
 package org.summerboot.jexpress.security.token.jwt.issuer;
 
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
+import org.summerboot.jexpress.boot.config.DeferredLog;
 import org.summerboot.jexpress.security.token.jwt.JwtClaims;
 import tools.jackson.databind.ObjectMapper;
 
@@ -23,7 +22,7 @@ import java.util.Set;
  * Relative key file paths are resolved against the directory of the channels file.
  */
 public final class JwtIssuerConfigLoader {
-    private static final Logger log = LogManager.getLogger(JwtIssuerConfigLoader.class);
+    private static final DeferredLog log = DeferredLog.of(JwtIssuerConfigLoader.class); // REF283-17
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final Set<String> ALLOWED_ALGORITHMS = Set.of("RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512");
 
@@ -117,6 +116,16 @@ public final class JwtIssuerConfigLoader {
         }
         // REF283-14
         Set<String> audience = stringSet(m.get("audience"), "audience", where);
+        Object audienceRequiredNode = m.get("audienceRequired");
+        if (audienceRequiredNode != null && !(audienceRequiredNode instanceof Boolean)) {
+            throw new IllegalArgumentException(where + ": audienceRequired must be true or false");
+        }
+        if (audience.isEmpty()) { // REF283-16.2
+            if (!Boolean.FALSE.equals(audienceRequiredNode)) {
+                throw new IllegalArgumentException(where + ": audience is required (the aud of this service at the issuer), or set audienceRequired to false to accept any aud");
+            }
+            log.warn("SECURITY WARNING: JWT issuer channel {} sets audienceRequired=false, tokens issued by {} for other services are accepted too", name, iss);
+        }
         String groupsClaim = optionalString(m, "groupsClaim", where);
         if (groupsClaim == null) {
             groupsClaim = JwtIssuerConfig.DEFAULT_GROUPS_CLAIM;
@@ -155,6 +164,10 @@ public final class JwtIssuerConfigLoader {
         if (sources != 1) {
             throw new IllegalArgumentException(where + ": exactly one of url, discovery or discoveryUrl is required");
         }
+        Set<String> hostAllowList = new LinkedHashSet<>(); // REF283-16.8
+        for (String h : stringSet(jm.get("jwksHostAllowList"), "jwksHostAllowList", where)) {
+            hostAllowList.add(h.toLowerCase(java.util.Locale.ROOT));
+        }
         URI uri = null;
         URI discoveryUri = null;
         if (url != null) {
@@ -181,7 +194,7 @@ public final class JwtIssuerConfigLoader {
                 Duration.ofSeconds(positive(jm, "retryIntervalSeconds", 60, where)),
                 Duration.ofSeconds(positive(jm, "connectTimeoutSeconds", 3, where)),
                 Duration.ofSeconds(positive(jm, "readTimeoutSeconds", 5, where)),
-                discoveryUri, discoveryUri == null ? null : iss);
+                discoveryUri, discoveryUri == null ? null : iss, hostAllowList);
     }
 
     private static URI httpsUri(String value, String where) {

@@ -36,6 +36,7 @@ import org.summerboot.jexpress.annotation.config.ConfigFilename;
 import org.summerboot.jexpress.annotation.validation.Unique;
 import org.summerboot.jexpress.api.common.BootErrorCode;
 import org.summerboot.jexpress.boot.config.ConfigUtil;
+import org.summerboot.jexpress.boot.config.DeferredLog;
 import org.summerboot.jexpress.boot.config.JExpressConfig;
 import org.summerboot.jexpress.infra.grpc.server.config.GrpcServerConfig;
 import org.summerboot.jexpress.infra.netty.config.NioConfig;
@@ -362,6 +363,7 @@ abstract public class SummerSingularity {
         String log4j2ConfigFile = logFilePath.toString();
         System.setProperty(BootConstants.LOG4J2_KEY, log4j2ConfigFile);
         log = LogManager.getLogger(SummerApplication.class);// init log
+        DeferredLog.enableAll();// REF283-17: logs what the classes used by the configs queued before the logging was initialized
         log.info("Logging initialized from {}", userSpecifiedConfigDir);
         Locale userSpecifiedResourceBundle = null;
         memo.append(BootConstants.BR).append("\t- ").append(I18n.info.launchingLog.format(userSpecifiedResourceBundle, System.getProperty(BootConstants.LOG4J2_KEY)));

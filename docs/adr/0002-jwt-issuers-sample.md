@@ -11,7 +11,8 @@ It is plain JSON (no comments). Relative key file paths are resolved against the
 4. If `allowedKids` is not empty, the token must carry a `kid` listed there.
 5. The key is looked up by `kid` in the channel's static `keys` first, then in its `jwks`.
    A token without `kid` is accepted only when the channel has exactly one key.
-6. `exp` / `nbf` are checked as usual. `aud` is not enforced.
+6. `exp` / `nbf` are checked as usual. `aud` must contain one of the channel `audience` values (REF283-16.2, mandatory unless `"audienceRequired": false`).
+7. Roles of an external token come only from `allowedGroups` / `groupMapping`; `roles.<role>.users` of `AuthConfig` is matched for this service's own tokens only (REF283-16.1).
 
 ## Full sample
 
@@ -21,6 +22,9 @@ It is plain JSON (no comments). Relative key file paths are resolved against the
     {
       "name": "partnerA",
       "iss": "https://idp.a.example.com",
+      "audience": [
+        "my-service"
+      ],
       "algorithms": [
         "RS256",
         "RS512"
@@ -46,6 +50,9 @@ It is plain JSON (no comments). Relative key file paths are resolved against the
     {
       "name": "partnerB",
       "iss": "https://idp.b.example.com",
+      "audience": [
+        "my-service"
+      ],
       "algorithms": [
         "ES256"
       ],
@@ -62,6 +69,9 @@ It is plain JSON (no comments). Relative key file paths are resolved against the
     {
       "name": "partnerC",
       "iss": "partnerC",
+      "audience": [
+        "my-service"
+      ],
       "algorithms": [
         "PS384"
       ],
@@ -92,7 +102,8 @@ It is plain JSON (no comments). Relative key file paths are resolved against the
 | `algorithms`  | yes                    | Accepted JWS algorithms: `RS256/384/512`, `PS256/384/512`, `ES256/384/512`. `none` and `HS*` are rejected.                                                             |
 | `allowedKids` | no                     | Whitelist of `kid`. No duplicated or blank items. Empty or absent means any `kid` that resolves to a key.                                                              |
 | `keys`        | one of `keys` / `jwks` | Static public keys. `file` is a `-----BEGIN PUBLIC KEY-----` PEM or an X.509 certificate (PEM/DER). `kid` is optional, defaults to the RFC 7638 thumbprint of the key. |
-| `audience`    | no (recommended)       | REF283-14: the token `aud` must contain one of these values, otherwise it is rejected. Absent means any `aud` is accepted (a warning is logged at startup).            |
+| `audience`    | **yes** (REF283-16.2)  | The token `aud` must contain one of these values, otherwise it is rejected. A missing or blank value fails the loading.                                                |
+| `audienceRequired` | no                | `false` explicitly opts out of `audience` (any `aud` is accepted, a warning is logged at startup). Default `true`.                                                     |
 | `groupsClaim` | no                     | REF283-14: claim carrying the groups, default `jwt.groupsClaim` of `BackOffice` section 5.7 (`groups`). `aud` is not allowed.                                          |
 | `allowedGroups` | no                   | REF283-14: token groups granted as they are. Groups that are neither here nor in `groupMapping` are dropped.                                                           |
 | `groupMapping`| no                     | REF283-14: object, token group to local group, e.g. `{"idp-admins":"Admin"}`. Without `allowedGroups` and `groupMapping` the caller has no group.                      |
@@ -106,7 +117,7 @@ It is plain JSON (no comments). Relative key file paths are resolved against the
 | `discovery`    | `true`: OIDC discovery. Reads `<iss>/.well-known/openid-configuration` (a trailing `/` of `iss` is trimmed), then the `jwks_uri` found there. `iss` must be an https URL.                                   |
 | `discoveryUrl` | OIDC discovery with an explicit document URL, for providers whose document is not under `iss`. The channel `iss` is still the expected issuer.                                                               |
 
-With discovery, the document's `issuer` must equal the channel `iss` exactly and `jwks_uri` must be `https`, otherwise the document is rejected and no keys are fetched. The `jwks_uri` is cached and discovered again after a failed fetch.
+With discovery, the document's `issuer` must equal the channel `iss` exactly and `jwks_uri` must be `https`, otherwise the document is rejected and no keys are fetched. REF283-16.8: the `jwks_uri` host must be the host of `iss` / `discoveryUrl`, share its registrable domain (dot-boundary suffix match), or be listed in the optional `jwks.jwksHostAllowList` (array of host names). The `jwks_uri` is cached and discovered again after a failed fetch.
 
 ```json
 "jwks": { "discovery": true }

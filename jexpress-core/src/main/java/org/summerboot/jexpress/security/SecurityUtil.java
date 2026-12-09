@@ -171,8 +171,45 @@ public class SecurityUtil {
         if (StringUtils.isEmpty(plainText)) {
             return plainText;
         }
-        String str = RegExUtils.replaceAll(plainText, "\\.\\./", "/");
+        String str = plainText;
+        String previous;
+        do { // REF283-16.12a: "....//" becomes "../" after one pass
+            previous = str;
+            str = RegExUtils.replaceAll(str, "\\.\\.[/\\\\]", "/");
+        } while (!str.equals(previous));
         return (String) str.chars().mapToObj((i) -> (char) i).map((c) -> Character.isWhitespace(c) ? '_' : c).filter((c) -> Character.isLetterOrDigit(c) || c == '-' || c == '_' || c == ':' || c == '/' || c == '\\' || c == '@' || c == '.').map(String::valueOf).collect(Collectors.joining());
+    }
+
+    /**
+     * REF283-16.9: a client-supplied upload file name reduced to a safe single path element: directories, control characters and everything
+     * except letters, digits, space, '.', '-', '_' are removed, leading dots are dropped (no hidden file, no "..").
+     *
+     * @return the safe name, or the fallback if nothing usable is left
+     */
+    @FilePathCleanser
+    public static String sanitizeFileName(String clientFileName, String fallback) {
+        if (clientFileName == null) {
+            return fallback;
+        }
+        String name = clientFileName;
+        int i = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
+        if (i >= 0) {
+            name = name.substring(i + 1);
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int k = 0; k < name.length(); k++) {
+            char c = name.charAt(k);
+            if (Character.isLetterOrDigit(c) || c == ' ' || c == '.' || c == '-' || c == '_') {
+                sb.append(c);
+            }
+        }
+        String safe = sb.toString().strip();
+        int start = 0;
+        while (start < safe.length() && safe.charAt(start) == '.') {
+            start++;
+        }
+        safe = safe.substring(start);
+        return safe.isEmpty() ? fallback : safe;
     }
 
     @FilePathCleanser
