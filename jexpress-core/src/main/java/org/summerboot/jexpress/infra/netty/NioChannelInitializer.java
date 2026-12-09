@@ -152,42 +152,4 @@ abstract public class NioChannelInitializer extends ChannelInitializer<SocketCha
     }
 
     protected abstract void initChannelPipeline(ChannelPipeline pipeline, NioConfig nioCfg);
-
-    /*@Deprecated
-    protected void initSSL_JDK(ChannelPipeline pipeline) {
-        if (ctx.jdkSslContext == null) {
-            return;
-        }
-        // create SSL engine
-        SSLEngine engine = ctx.jdkSslContext.createSSLEngine();
-        engine.setUseClientMode(false);
-        engine.setNeedClientAuth(ctx.verifyClient);
-        engine.setWantClientAuth(ctx.verifyClient);
-        // specify protocols
-        String[] protocols = ctx.getNioCfg().getSslProtocols();
-        if (protocols != null && protocols.length > 0) {
-            engine.setEnabledProtocols(protocols);
-        }
-        // specify cipher suites
-        String[] cipherSuites = ctx.getNioCfg().getSslCipherSuites();
-        if (cipherSuites != null && cipherSuites.length > 0) {
-            engine.setEnabledCipherSuites(cipherSuites);
-        }
-        // Add SSL handler first to encrypt and decrypt everything.
-        SslHandler sslHandler = new SslHandler(engine);
-        long sslHandshakeTimeoutSeconds = ctx.getNioCfg().getSslHandshakeTimeoutSeconds();
-        if (sslHandshakeTimeoutSeconds > 0) {
-            sslHandler.setHandshakeTimeout(sslHandshakeTimeoutSeconds, TimeUnit.SECONDS);
-        }
-        // log
-        if (log.isTraceEnabled()) {
-            for (String s : engine.getEnabledProtocols()) {
-                log.trace("\tProtocol = " + s);
-            }
-            for (String s : engine.getEnabledCipherSuites()) {
-                log.trace("\tCipher = " + s);
-            }
-        }
-        pipeline.addLast("ssl", sslHandler);
-    }*/
 }

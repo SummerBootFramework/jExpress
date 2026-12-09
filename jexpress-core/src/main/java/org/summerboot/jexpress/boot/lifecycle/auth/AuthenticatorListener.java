@@ -16,7 +16,7 @@
  */
 package org.summerboot.jexpress.boot.lifecycle.auth;
 
-import io.jsonwebtoken.Claims;
+import org.summerboot.jexpress.security.token.jwt.JwtClaims;
 
 /**
  * @author Changski Tie Zheng Zhang 张铁铮, 魏泽北, 杜旺财, 杜富贵
@@ -25,9 +25,15 @@ public interface AuthenticatorListener {
 
     void onLoginSuccess(String username, String token);
 
+    /**
+     * @param password REF283-16.4: LdapAgent passes the masked value {@code ******}, never the submitted password; do not rely on it being the real one
+     */
     void onLoginRejected(String username, String password);
 
+    /**
+     * @param password REF283-16.4: LdapAgent passes the masked value {@code ******}, never the submitted password; do not rely on it being the real one
+     */
     void onLoginUserNotFound(String username, String password);
 
-    void onLogout(Claims claims, String token, long expireInMilliseconds);
+    void onLogout(JwtClaims claims, String token, long expireInMilliseconds); // REF283-9
 }

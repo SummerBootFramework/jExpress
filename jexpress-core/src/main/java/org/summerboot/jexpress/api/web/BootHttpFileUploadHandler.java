@@ -47,6 +47,7 @@ import org.summerboot.jexpress.api.common.SessionContext;
 import org.summerboot.jexpress.boot.BootConstants;
 import org.summerboot.jexpress.infra.netty.config.NioConfig;
 import org.summerboot.jexpress.infra.netty.util.NioHttpUtil;
+import org.summerboot.jexpress.security.SecurityUtil;
 import org.summerboot.jexpress.webserver.multipart.MultipartUtil;
 
 import java.io.File;
@@ -102,6 +103,10 @@ public abstract class BootHttpFileUploadHandler<T> extends SimpleChannelInboundH
     protected long fileSizeQuota;
     protected Caller caller;
     protected Map<String, String> params;
+    /**
+     * REF283-16.9: the raw, untrusted file name sent by the client of the file being passed to onFileUploaded; never use it as a path
+     */
+    protected String originalFileName;
 
     @Override
     public void exceptionCaught(ChannelHandlerContext ctx, Throwable ex) {
@@ -129,12 +134,8 @@ public abstract class BootHttpFileUploadHandler<T> extends SimpleChannelInboundH
                 if (fileSizeQuota < 1) {
                     ReferenceCountUtil.release(httpObject);
                     //NioHttpUtil.sendError(ctx, HttpResponseStatus.FORBIDDEN, BootErrorCode.NIO_FILE_UPLOAD_EXCEED_SIZE_LIMIT, "file upload not supported", null);
-                    try {
-                        TimeUnit.MILLISECONDS.sleep(1000);// give it time to flush the error message to client
-                    } catch (InterruptedException ex) {
-                        Thread.currentThread().interrupt();
-                    }
-                    ctx.channel().close();// the only way to stop uploading is to close socket 
+                    // give it time to flush the error message to client, without blocking the event loop
+                    ctx.executor().schedule(() -> ctx.channel().close(), 1, TimeUnit.SECONDS);// the only way to stop uploading is to close socket
                     return;
                 }
                 httpDecoder = new HttpPostRequestDecoder(HDF, request);
@@ -165,8 +166,8 @@ public abstract class BootHttpFileUploadHandler<T> extends SimpleChannelInboundH
                     ReferenceCountUtil.release(httpObject);
                 }
             } else {
-                ctx.fireChannelRead(httpObject);
-                //return;
+                // REF283-16.9: the decoder is gone (upload rejected as oversized, or done): drop the remaining chunks instead of forwarding them to the next handler
+                ReferenceCountUtil.release(httpObject);
             }
         }
     }
@@ -212,7 +213,13 @@ public abstract class BootHttpFileUploadHandler<T> extends SimpleChannelInboundH
                             FileUpload fileUpload = (FileUpload) data;
                             if (fileUpload.isCompleted()) {
                                 log.debug("file completed " + fileUpload.length());
-                                T ret = onFileUploaded(ctx, fileUpload.getFilename(), fileUpload.getFile(), params, caller, context);
+                                String clientFileName = fileUpload.getFilename();
+                                String safeFileName = SecurityUtil.sanitizeFileName(clientFileName, "upload-" + hitIndex); // REF283-16.9
+                                if (!safeFileName.equals(clientFileName)) {
+                                    log.warn(() -> "upload file name sanitized: " + SecurityUtil.sanitizeCRLF(clientFileName) + " -> " + safeFileName);
+                                }
+                                originalFileName = clientFileName;
+                                T ret = onFileUploaded(ctx, safeFileName, fileUpload.getFile(), params, caller, context);
                                 context.response(ret);
                                 NioHttpUtil.sendResponse(ctx, true, context, null, null);
                             }
@@ -323,6 +330,10 @@ public abstract class BootHttpFileUploadHandler<T> extends SimpleChannelInboundH
 
     protected abstract long getCallerFileUploadSizeLimit_Bytes(Caller caller, SessionContext context);
 
+    /**
+     * @param fileName REF283-16.9: the client file name reduced to a safe single path element (see SecurityUtil.sanitizeFileName), or upload-&lt;n&gt;;
+     *                 the raw client value is in {@link #originalFileName} and must not be used as a path
+     */
     protected abstract T onFileUploaded(ChannelHandlerContext ctx, String fileName, File file, Map<String, String> params, Caller caller, SessionContext context);
 
 }

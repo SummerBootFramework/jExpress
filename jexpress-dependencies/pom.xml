@@ -50,12 +50,13 @@
         <!-- Security -->
         <bouncycastle.version>1.87</bouncycastle.version>
         <!-- JWT -->
-        <jwt.version>0.13.0</jwt.version>
+        <jjwt.version>0.13.0</jjwt.version>
+        <nimbus-jose-jwt.version>10.11</nimbus-jose-jwt.version>
         <!-- NIO Netty -->
-        <netty.version>4.2.21.Final</netty.version>
+        <netty.version>4.2.22.Final</netty.version>
 
         <!-- Used only by ssl.Provider=OPENSSL on NioServer. Upgrade with netty.version (check the tcnative version listed in Netty's release notes) -->
-        <netty-tcnative.version>2.0.86.Final</netty-tcnative.version>
+        <netty-tcnative.version>2.0.87.Final</netty-tcnative.version>
         <!-- grpc-netty-shaded bundles its OWN shaded netty + BoringSSL (independent of netty-tcnative.version).
              Its BoringSSL version decides gRPC ML-KEM support: re-run GrpcTlsProviderMatrixTest after every grpc.version bump -->
         <!-- gRPC and protobuf -->
@@ -65,7 +66,7 @@
         <!-- Web JAX-RS -->
         <swagger.core.version>3.0.0</swagger.core.version>
         <!-- MIME-Type -->
-        <tika.version>4.2.0</tika.version>
+        <tika.version>4.3.0</tika.version>
         <!-- JAX-RS -->
         <rs-api.version>4.0.0</rs-api.version>
         <jakarta.annotation.version>3.0.0</jakarta.annotation.version>
@@ -76,12 +77,12 @@
         <jackson2.version>2.23.0</jackson2.version>
         <!-- Bean Validation -->
         <jakarta.el.version>6.0.1</jakarta.el.version>
-        <tomcat-embed-el.version>11.0.29</tomcat-embed-el.version>
+        <tomcat-embed-el.version>11.0.30</tomcat-embed-el.version>
         <hibernate-validator.version>9.2.0.Final</hibernate-validator.version>
         <!-- IOC Injection -->
         <guice.version>7.0.0</guice.version>
         <!-- JPA -->
-        <hibernate.version>7.4.17.Final</hibernate.version>
+        <hibernate.version>7.4.18.Final</hibernate.version>
         <hikari-cp.version>7.1.0</hikari-cp.version>
         <!-- JNA -->
         <jna.version>5.19.1</jna.version>
@@ -213,9 +214,14 @@
 
             <!-- JWT -->
             <dependency>
+                <groupId>com.nimbusds</groupId>
+                <artifactId>nimbus-jose-jwt</artifactId>
+                <version>${nimbus-jose-jwt.version}</version>
+            </dependency>
+            <dependency>
                 <groupId>io.jsonwebtoken</groupId>
                 <artifactId>jjwt-api</artifactId>
-                <version>${jwt.version}</version>
+                <version>${jjwt.version}</version>
                 <exclusions>
                     <exclusion>
                         <groupId>com.fasterxml.jackson.core</groupId>
@@ -226,7 +232,7 @@
             <dependency>
                 <groupId>io.jsonwebtoken</groupId>
                 <artifactId>jjwt-impl</artifactId>
-                <version>${jwt.version}</version>
+                <version>${jjwt.version}</version>
                 <exclusions>
                     <exclusion>
                         <groupId>com.fasterxml.jackson.core</groupId>
@@ -237,7 +243,7 @@
             <dependency>
                 <groupId>io.jsonwebtoken</groupId>
                 <artifactId>jjwt-jackson</artifactId> <!-- or jjwt-gson if Gson is preferred -->
-                <version>${jwt.version}</version>
+                <version>${jjwt.version}</version>
                 <exclusions>
                     <exclusion>
                         <groupId>com.fasterxml.jackson.core</groupId>
@@ -249,7 +255,6 @@
                 <groupId>com.fasterxml.jackson.core</groupId>
                 <artifactId>jackson-databind</artifactId>
                 <version>${jackson2.version}</version>
-                <scope>compile</scope>
             </dependency>
 
             <!-- NIO Netty -->
@@ -624,7 +629,7 @@
             <dependency>
                 <groupId>jakarta.xml.bind</groupId>
                 <artifactId>jakarta.xml.bind-api</artifactId>
-                <version>4.0.5</version>
+                <version>4.0.6</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

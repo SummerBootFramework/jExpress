@@ -22,8 +22,6 @@ import com.google.inject.Injector;
 import com.google.inject.Module;
 import com.google.inject.Stage;
 import com.google.inject.util.Modules;
-import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.security.MacAlgorithm;
 import org.apache.commons.cli.CommandLineParser;
 import org.apache.commons.cli.DefaultParser;
 import org.apache.commons.cli.Option;
@@ -46,7 +44,7 @@ import org.summerboot.jexpress.integration.HealthMonitor;
 import org.summerboot.jexpress.integration.scheduling.quartz.QuartzUtil;
 import org.summerboot.jexpress.security.EncryptorUtil;
 import org.summerboot.jexpress.security.SecurityUtil;
-import org.summerboot.jexpress.security.token.jwt.JwtUtil;
+import org.summerboot.jexpress.security.token.jwt.JwtAgent;
 import org.summerboot.jexpress.util.format.FormatterUtil;
 import org.summerboot.jexpress.util.i18n.I18n;
 import org.summerboot.jexpress.util.io.PropertiesFile;
@@ -334,17 +332,13 @@ abstract public class SummerBigBang extends SummerSingularity {
         if (cli.hasOption(BootConstants.CLI_JWT)) {
             continueCLI = false;
             String algorithm = cli.getOptionValue(BootConstants.CLI_JWT);// <HS256, HS384, HS512>
-            MacAlgorithm signatureAlgorithm;
-            switch (algorithm) {
-                case "HS256" -> signatureAlgorithm = Jwts.SIG.HS256;
-                case "HS384" -> signatureAlgorithm = Jwts.SIG.HS384;
-                case "HS512" -> signatureAlgorithm = Jwts.SIG.HS512;
-                default -> {
-                    System.out.println("invalid -" + BootConstants.CLI_JWT + " value: " + algorithm + ", valid -" + BootConstants.CLI_JWT + " values: <HS256, HS384, HS512>");
-                    return false;
-                }
+            String jwt;
+            try {
+                jwt = JwtAgent.current().generateHmacKey(algorithm); // REF283-9
+            } catch (IllegalArgumentException ex) {
+                System.out.println("invalid -" + BootConstants.CLI_JWT + " value: " + algorithm + ", valid -" + BootConstants.CLI_JWT + " values: <HS256, HS384, HS512>");
+                return false;
             }
-            String jwt = JwtUtil.buildSigningKey(signatureAlgorithm);
             System.out.println(jwt);
         }
         // check unique

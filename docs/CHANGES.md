@@ -2,21 +2,62 @@
 
 ## 📌 TODO (post-quantum, waiting for ecosystem/standards)
 
-- [ ] **PQC TLS certificates / server identity (ML-DSA)**: TLS certificates are still classical (RSA/EC). Blocked by JDK ML-DSA certificate support in the TLS stack and CA/client ecosystem. Until then
+- [ ] **PQC TLS certificates / server identity (ML-DSA)**: TLS certificates are still classical (RSA/EC). Blocked by JDK ML-DSA certificate support in the TLS stack and CA/client
+  ecosystem. Until then
   keep RSA >= 3072 / EC >= P-384 (`SslUtil.warnQuantumVulnerableKeys` warns). Key exchange is already post-quantum (`X25519MLKEM768`).
-- [ ] **JWT ML-DSA `alg` identifiers**: `MlDsaJwsAlgorithm` uses names from an IETF draft that is not a final RFC, so tokens may not interoperate with other implementations. Use ML-DSA JWTs only
+- [ ] **JWT ML-DSA `alg` identifiers**: `MlDsaJwsAlgorithm` uses names from an IETF draft that is not a final RFC, so tokens may not interoperate with other implementations. Use
+  ML-DSA JWTs only
   between jExpress services; re-check the names and keep the old ones accepted once the RFC is published.
 
 ## ⚠️ BREAKING CHANGES in 2.8.3 - read before upgrading
 
-- **`count.algorithm.SecretKey.iteration` default `310000` → `600000`** (PBKDF2-HMAC-SHA256, OWASP). The value feeds the AES key derivation of `EncryptorUtil.encrypt/decrypt(password, ...)` and of
+- **JWT lifetime is limited (`jwt.parse.maxTtl.minutes`, default `21600` = 15 days)**: every parsed JWT (own and other issuers) must carry `exp`, and `exp - iat` must not exceed
+  the limit (no `iat`: measured from now), otherwise `JwtAuthException` is thrown. Tokens without `exp` are no longer accepted. Set the value above your longest token lifetime, or
+  `0` to disable (not recommended, logs a warning). Custom `JwtAgent` implementations must implement
+  `parseEx(...)` instead of `parse(...)`, see [ADR-0002](adr/0002-jwt-agent-multi-issuer.md).
+
+
+- **Expired / not yet valid X.509 certificate files are rejected at load time** (`EncryptorUtil.loadPublicKey`, used for JWT public keys and `jwt.issuers.file` channels):
+  startup fails with `CertificateExpiredException` / `CertificateNotYetValidException`. Renew the certificate, or use a `-----BEGIN PUBLIC KEY-----` file instead.
+- **JWKS / JWT hardening**: JWKS keys that are RSA < 2048 or > 8192 bits, have an even / < 3 / > 32-bit exponent, or EC points not on the curve are skipped; the Nimbus ML-DSA
+  verifier rejects tokens with an unknown `crit` header; `JwtAgentFactory` no longer runs static initializers of configured classes that are not a `JwtAgent`.
+- **Default TLS cipher suites changed (REF283-11)** when `ssl.CipherSuites` is not set: `SecurityUtil.CIPHER_SUITES` (TLS 1.3 + TLS 1.2 ECDHE GCM/ChaCha20 only) now applies to the HTTP
+  server (replaces Netty's `Http2SecurityUtil.CIPHERS`), the gRPC server/client, the HTTP client and the MQTT client (they used the JDK/library defaults before). Peers that need CBC or
+  static-RSA suites must be upgraded, or set `ssl.CipherSuites` explicitly (the gRPC client keeps its `ssl.ciphers` key).
+- **Token blacklist keys changed** to `iss|jti` (or `iss|sha256:<token hash>` when `jti` is missing): old blacklist entries (plain `jti`) no longer match, and `tenantId/userId`
+  are parsed from `jti` only for own tokens.
+
+
+- **`count.algorithm.SecretKey.iteration` default `310000` → `600000`** (PBKDF2-HMAC-SHA256, OWASP). The value feeds the AES key derivation of
+  `EncryptorUtil.encrypt/decrypt(password, ...)` and of
   every `ENC(...)` config value, so anything encrypted with the old default can no longer be decrypted and fails with `javax.crypto.AEADBadTagException: Tag mismatch`.
     - Keep existing data working: set `count.algorithm.SecretKey.iteration=310000` in `boot.conf` (any explicitly configured value is unaffected), or
     - re-encrypt all `ENC(...)` values and encrypted files with the new default. Values encrypted with 600000 cannot be decrypted by older versions.
-    - Also verify `algorithm.SecretKey`, `length.algorithm.SecretKey.Bits`, `length.algorithm.SecretKey.Salt.Bits` and the master password are the same as when the data was encrypted.
-- **`algorithm.Asymmetric` default `RSA` → `ML-KEM-1024`**: asymmetric encryption that relied on the default now uses ML-KEM and cannot decrypt RSA-encrypted data. Set `algorithm.Asymmetric=RSA`
-  explicitly to keep using existing RSA key pairs (`transformation.Asymmetric` only applies to RSA). Loading existing key files auto-detects the algorithm from the key itself and is not affected.
+    - Also verify `algorithm.SecretKey`, `length.algorithm.SecretKey.Bits`, `length.algorithm.SecretKey.Salt.Bits` and the master password are the same as when the data was
+      encrypted.
+- **`algorithm.Asymmetric` default `RSA` → `ML-KEM-1024`**: asymmetric encryption that relied on the default now uses ML-KEM and cannot decrypt RSA-encrypted data. Set
+  `algorithm.Asymmetric=RSA`
+  explicitly to keep using existing RSA key pairs (`transformation.Asymmetric` only applies to RSA). Loading existing key files auto-detects the algorithm from the key itself and
+  is not affected.
 - **Runtime requires JDK 25.0.5+** for the post-quantum TLS group `X25519MLKEM768` (see REF283-3).
+- **JWT API no longer exposes jjwt types** (`JwtAgent` replaces direct `JwtUtil` use; `JwtUtil` is kept only as a deprecated reference and is no longer initialized by
+  `AuthConfig`):
+    - `Authenticator.toJwt(Caller, String)` now returns `JwtClaimsBuilder` instead of `io.jsonwebtoken.JwtBuilder`: replace `Jwts.builder().id(..).claim(..).audience().add(..)`
+      with
+      `new JwtClaimsBuilder().id(..).claim(..).audience(..)`.
+    - `AuthenticatorListener.onLogout(Claims, ...)` now takes `JwtClaims` instead of `io.jsonwebtoken.Claims`; `BootAuthenticator.parseJWT/fromJwt` use `JwtClaims` as well.
+    - Use `JwtAgent.current()` (`sign`, `parse`, `generateHmacKey`, ...) instead of the static `JwtUtil` methods.
+    - ✨ New `AuthConfig` setting `jwt.impl` (default `jjwt`): `jjwt`, `nimbus` (HMAC/RSA/EC/ML-DSA, needs `com.nimbusds:nimbus-jose-jwt` on the classpath), or the fully qualified
+      class name of your own `JwtAgent` implementation.
+    - ✨ N
+      New `AuthConfig` setting `jwt.issuers.file`: a JSON file of other trusted issuers (channels) for verifying external tokens. `iss` is a whitelist (unknown `iss` is rejected;
+      no `iss`
+      or `iss` = `jwt.issuer` keeps using the default keys), each channel restricts `algorithms` (RS/PS/ES only) and optional `allowedKids`, and gets its keys from public key /
+      X.509 certificate
+      files and/or an https JWKS endpoint, given directly or by OIDC discovery (`"discovery": true` or `"discoveryUrl"`) (cached, refreshed on unknown `kid` with a cooldown, a
+      failed fetch only logs a warning and is retried). See [jwt-issuers-sample.md](adr/0002-jwt-issuers-sample.md)
+      for the full sample and field reference, [ADR-0002](adr/0002-jwt-agent-multi-issuer.md) for the design (`JwtAgent` replaces `JwtUtil`, jjwt/Nimbus switch, multi-issuer,
+      comparison with Spring Security), and [jwt-multi-issuer.md](adr/0002-jwt-multi-issuer.md) ([中文](adr/0002-jwt-multi-issuer_zh-CN.md)) for usage and benefits.
 
 ## Version 2.8.3 (2026-12-03)
 
@@ -44,31 +85,46 @@
 
 ### REF283-3: Post-quantum hardening - Security patch, requires JDK 25.0.5+ (Tested on Eclipse Temurin 25.0.5+)
 
+- 📐 REF283-3 to REF283-6 are decided together in [ADR-0003](adr/0003-post-quantum-hardening.md) ([中文](adr/0003-post-quantum-hardening_zh-CN.md)).
+
 ### REF283-4: Post-quantum hardening - Add a handshake-complete listener that logs when a peer negotiates TLS 1.2 or lower.
 
 ### REF283-5: Post-quantum hardening (follow-up of REF283-3)
 
-- 🔧 **Legacy crypto warning + `algorithm.RejectLegacy`** (BackOffice, default `false`): startup logs a SECURITY WARNING for MD5/SHA-1 digest, DES/3DES/Blowfish/RC4/RC2, ECB/CBC modes, RSA PKCS1Padding
+- 🔧 **Legacy crypto warning + `algorithm.RejectLegacy`** (BackOffice, default `false`): startup logs a SECURITY WARNING for MD5/SHA-1 digest, DES/3DES/Blowfish/RC4/RC2, ECB/CBC
+  modes, RSA PKCS1Padding
   or SHA-1 OAEP, PBKDF2WithHmacSHA1; `true` makes it a config error. Defaults are unaffected.
-- 🔧 **New config `tls.RequirePostQuantumGroup`** (BackOffice, default `false`): when `true`, startup fails if `X25519MLKEM768` is not effective for a JDK-TLS component (HTTP/gRPC server with
+- 🔧 **New config `tls.RequirePostQuantumGroup`** (BackOffice, default `false`): when `true`, startup fails if `X25519MLKEM768` is not effective for a JDK-TLS component (HTTP/gRPC
+  server with
   `ssl.Provider=JDK`, HTTP/MQTT/LDAP clients), e.g. JDK < 25.0.5 or `ssl.Groups` without it. Not checked for the OPENSSL provider.
 - 🔒 `EncryptorUtil` hybrid decrypt compares the message digest with `MessageDigest.isEqual` (constant time).
-- 🔧 **`jwt.asymmetric.ParsingKeyPwd` / `ParsingKeyAlias`** (AuthConfig, both optional): keystore password and alias for a `.p12`/`.pfx`/`.jks` `ParsingKeyFile`; the password falls back to
+- 🔧 **`jwt.asymmetric.ParsingKeyPwd` / `ParsingKeyAlias`** (AuthConfig, both optional): keystore password and alias for a `.p12`/`.pfx`/`.jks` `ParsingKeyFile`; the password falls
+  back to
   `SigningKeyPwd` when blank, and a missing password now fails with a clear message.
 
-- 🔒 **`PqcKemUtil.encrypt`**: the ML-KEM secret now goes through HKDF-SHA256 (salt = header) before it becomes the AES key (envelope VERSION 2); VERSION 1 envelopes are still decryptable.
-- 🔒 **Encrypt-then-sign identity binding**: `encryptAndSign(recipientPub, senderPriv, senderPub, data)` / `decryptAndVerify(recipientPriv, recipientPub, senderVerifyKey, signed)` authenticate
+
+- 🔒 **`PqcKemUtil.encrypt`**: the ML-KEM secret now goes through HKDF-SHA256 (salt = header) before it becomes the AES key (envelope VERSION 2); VERSION 1 envelopes are still
+  decryptable.
+- 🔒 **Encrypt-then-sign identity binding**: `encryptAndSign(recipientPub, senderPriv, senderPub, data)` / `decryptAndVerify(recipientPriv, recipientPub, senderVerifyKey, signed)`
+  authenticate
   the SHA-256 fingerprints of both public keys as AES-GCM AAD, so signature stripping and re-signing, or redirecting an envelope to another recipient, fails.
   ⚠️ The old 3-argument `encryptAndSign` / `decryptAndVerify` were replaced; envelopes made with them cannot be verified by the new methods.
 
-- 🔧 **Native ML-KEM / ML-DSA**: `PqcKemUtil` (KEM, key generation, sender signature) and `MlDsaJwsAlgorithm` now use the JDK 24+ provider when available and keep BouncyCastle as the fallback for older
-  JDKs; envelopes and signatures stay interoperable between both. The ML-KEM / ML-DSA parameter set is read from the key OID.
-- 🔧 **Two-level key check**: weak keys (RSA < 3072, EC < 384) log a WARN; every other classical keystore key (RSA/EC/EdDSA) logs an INFO that it is quantum-vulnerable regardless of size.
 
-- 🔧 **Default `algorithm.Asymmetric` changed from `RSA` to `ML-KEM-1024`** (fallback when a key's algorithm cannot be detected). ⚠️ To keep RSA key pairs for encryption set `algorithm.Asymmetric=RSA`;
+- 🔧 **Native ML-KEM / ML-DSA**: `PqcKemUtil` (KEM, key generation, sender signature) and `MlDsaJwsAlgorithm` now use the JDK 24+ provider when available and keep BouncyCastle as
+  the fallback for older
+  JDKs; envelopes and signatures stay interoperable between both. The ML-KEM / ML-DSA parameter set is read from the key OID.
+- 🔧 **Two-level key check**: weak keys (RSA < 3072, EC < 384) log a WARN; every other classical keystore key (RSA/EC/EdDSA) logs an INFO that it is quantum-vulnerable regardless of
+  size.
+
+
+- 🔧 **Default `algorithm.Asymmetric` changed from `RSA` to `ML-KEM-1024`** (fallback when a key's algorithm cannot be detected). ⚠️ To keep RSA key pairs for encryption set
+  `algorithm.Asymmetric=RSA`;
   `transformation.Asymmetric` (RSA-OAEP) applies to RSA only.
 - ✨ **Key algorithm auto-detection**: `EncryptorUtil.loadPublicKey/loadPrivateKey` without an explicit algorithm now detect RSA/EC/Ed25519/ML-KEM/ML-DSA from the key's own OID (`detectKeyAlgorithm`);
-  `algorithm.Asymmetric` is only the fallback, so ML-DSA JWT keys no longer need it. New `loadPublicKey(PKCS12|JKS, file, password, alias)` reads the certificate public key from a real keystore.
+  `algorithm.Asymmetric` is only the fallback, so ML-DSA JWT keys no longer need it. New `loadPublicKey(PKCS12|JKS, file, password, alias)` reads the certificate public key from a
+  real keystore.
+
 
 - 🐛 **ML-KEM / ML-DSA keys loaded from files**: on JDK 24+ the JDK provider returns keys named just `ML-KEM`/`ML-DSA`, which caused `InvalidKeyException` (e.g.
   `algorithm.Asymmetric=ML-KEM-1024`). `PqcKemUtil` and `MlDsaJwsAlgorithm` now re-import such keys into BouncyCastle and detect the parameter set from the key.
@@ -93,30 +149,131 @@
 - 🐛 `HttpClientConfig` with only a truststore (no client keystore) ignored both the truststore and `ssl.Groups`, because `SslUtil.buildSSLContext` returns null without key
   managers. An SSLContext is now built from the truststore alone.
 - ✨ gRPC server: new `ssl.Protocols`, `ssl.Groups`, `ssl.Provider` settings (same semantics as the NIO server), and it now binds to the configured address when TLS is on.
-- ✨ **gRPC `ssl.Groups` now also applies with `ssl.Provider=JDK`** (default): the groups are set on every SSLEngine through a `DelegatingSslContext` (`SslUtil.buildGrpcContext`), previously they were
+- ✨ **gRPC `ssl.Groups` now also applies with `ssl.Provider=JDK`** (default): the groups are set on every SSLEngine through a `DelegatingSslContext` (`SslUtil.buildGrpcContext`),
+  previously they were
   silently ignored unless `OPENSSL`. Covered by `GrpcTlsProviderMatrixTest.testJdkHybridGroupOnly`.
-- ✨ **Startup log of the effective key exchange groups** (`SslUtil.logEffectiveGroups`) for HTTP server, HTTP/MQTT/LDAP/gRPC clients: it probes the running JDK, logs configured vs effective groups,
+- ✨ **Startup log of the effective key exchange groups** (`SslUtil.logEffectiveGroups`) for HTTP server, HTTP/MQTT/LDAP/gRPC clients: it probes the running JDK, logs configured vs
+  effective groups,
   and warns when `X25519MLKEM768` is not usable (JDK older than 25.0.5) or not enabled by `ssl.Groups`.
 
-### REF283-6: lists configured legacy/weak algorithms (not a quantum issue, but part of the same crypto hygiene).
+### REF283-6: Post-quantum hardening - lists configured legacy/weak algorithms (not a quantum issue, but part of the same crypto hygiene).
 
 ### REF283-7: HttpClientConfig added shutdown hook to close the underlying HttpClient when the JVM exits, preventing resource leaks and ensuring proper cleanup of resources.
 
 ### REF283-8: HttpClientConfig： Identified the following bug: the `ssl.Groups` configuration in `HttpClientConfig` was not taking effect.
 
+### REF283-9: JWT: added Nimbus JOSE + JWT support (HMAC/RSA/EC, ML-DSA added later) via `jwt.impl=nimbus` and `com.nimbusds:nimbus-jose-jwt` on the classpath. The default is still `jjwt`.
+
+### REF283-10: `SecureRandom.getInstanceStrong()` removed (it may block at startup on low-entropy hosts such as containers/VMs)
+
+- `SslUtil.buildSSLContext` and `HttpClientConfig` now call `SSLContext.init(..., null)` (JDK default CSPRNG); `EncryptorUtil.generateSymmetricKey` uses the shared `new SecureRandom()`.
+  The strength is the same, no configuration change is needed.
+
+### REF283-11: `SecurityUtil.CIPHER_SUITES` is now really applied (it was defined but never used) - TLS 1.3 + TLS 1.2 forward-secret AEAD suites only
+
+- ✨ New config `ssl.CipherSuites` (CSV, empty = the secure default) for `HttpClientConfig`, `GrpcServerConfig`, `MqttClientConfig` and LDAP (`ldap.ssl.CipherSuites` in `AuthConfig`); `NioConfig`
+  already had it, `GrpcClientConfig` keeps `ssl.ciphers`.
+  The default list also gained the TLS 1.2 `ECDHE_*_CHACHA20_POLY1305` suites.
+- Netty/gRPC use `SupportedCipherSuiteFilter`; JDK-based clients (HTTP, MQTT, LDAP) keep only the suites supported by the JDK and log the ignored ones, so an unknown name never fails a handshake.
+- LDAP: `LdapSslConnectionFactory1..6` got `init(kmf, tmf, protocol, cipherSuites, groups)`; `AuthConfig` calls it first and falls back to the older `init` signatures for custom factories (those get
+  the secure default only if they delegate to `SslConnectionFactory(sf, cipherSuites, groups)`).
+- Behavior change when not configured: see the BREAKING section.
+
+### REF283-12
+
+`JwksKeyProvider` no longer does network I/O inside a `synchronized` block.
+
+- Keys are an immutable snapshot read without a lock; only one thread refreshes (`ReentrantLock`), the others keep using the cached keys.
+- Callers wait (bounded by 2 × (connect + read) timeout) only when there are no usable keys yet.
+- Behavior change: right after a key rotation, a thread that loses the refresh race may see the new `kid` as unknown once.
+- `HttpJwksFetcher` now also bounds the response body read by `readTimeout`.
+
+### REF283-13
+
+`HttpClientConfig` `hostnameVerification=false` sets the JVM-wide `jdk.internal.httpclient.disableHostnameVerification` (affects every `java.net.http.HttpClient`, including the JWKS/OIDC fetcher). It
+is now logged as a `WARN`.
+
+- `hostnameVerification=true` no longer overwrites an operator-supplied `-Djdk.internal.httpclient.disableHostnameVerification=true` (a warning is logged instead). (The property name was first written
+  as `jdk.internal.http.*`, see REF283-16.7.)
+
+### REF283-14
+
+Authorization per JWT issuer channel (`jwt.issuers.file`), see ADR-0002.
+
+- New optional fields per channel: `audience`, `groupsClaim` (default is `jwt.groupsClaim`, `groups`), `allowedGroups`, `groupMapping`. When `audience` is set, a token whose `aud` does not contain it
+  is rejected.
+- New `BackOffice` section 5.7 with `jwt.groupsClaim` (default `groups`, never blank or `aud`): the groups claim of this service's own tokens and the default `groupsClaim` of every channel
+  (`JwtIssuerConfig.DEFAULT_GROUPS_CLAIM`).
+- BREAKING: the `aud` of a token of another issuer is no longer used as groups. Groups come from `groupsClaim` and only the `allowedGroups` / `groupMapping` ones are granted, so configure them or the
+  caller has no group.
+- Own tokens: `toJwt` writes the groups to the `groups` claim, `fromJwt` reads it. The temporary switch `BootAuthenticator.COPY_AUD_TO_GROUPS_CLAIM` (set by `jwt.copyAudToGroupsClaim` in `BackOffice`
+  section 5.7, default `false`) keeps writing and reading the groups in `aud` too, turn it on only until the old tokens have expired.
+
+### REF283-15
+
+Values taken from a token (`iss`, `kid`, `alg`, `jti`, and the message of the JWT parser) are no longer put into exception messages and logs as they are: control characters (CR/LF...) are replaced by
+`?` and the value is cut to 100 characters (300 for a parser message), see `JwtAuthException.safe`. This prevents log forging and log bloating by unverified tokens.
+
+### REF283-16
+
+Security audit fixes (findings #1 to #12).
+
+- REF283-16.1 BREAKING: `roles.<role>.users` (matched by `sub`/uid) now applies only to tokens issued by this service. Callers of an external channel get roles only through `allowedGroups` /
+  `groupMapping` (`User.usersRoleMappingEnabled`, see ADR-0002).
+- REF283-16.2 BREAKING: `audience` is mandatory for every channel of `jwt.issuers.file`, the loader fails with a clear error if it is missing or blank. Explicit opt-out: `"audienceRequired": false` on
+  the channel (logs a `WARN`).
+- REF283-16.3 `HttpClientConfig`: proxy credentials are supplied by a `java.net.Authenticator` that answers proxy challenges only, `Proxy-Authorization` is never added to the default request headers
+  (it leaked to the origin through the CONNECT tunnel). BREAKING: `authStrategy=HEADER` now logs a `WARN` and behaves as `AUTHENTICATOR`. `jdk.http.auth.tunneling.disabledSchemes` is set only when the
+  operator has not set it. It must be set before the first use of `HttpClient.Builder` (e.g. `sslParameters()`): the JDK reads it only once, in the static init of its `HttpClient` `Utils` class, and a
+  later value is ignored, so the proxy answers HTTPS (CONNECT) with `407` and the `Authenticator` is never called (REF283-16.6 exposed this by always calling `sslParameters()`).
+- REF283-16.4 `LdapAgent`: a blank username or an empty password is rejected centrally (no anonymous/unauthenticated bind); `AuthenticatorListener.onLoginRejected/onLoginUserNotFound` now receive
+  `LdapAgent.MASKED_PASSWORD` instead of the plaintext password (signature unchanged); a `WARN` is logged when LDAP SSL is not configured (clear-text simple bind); `tenantGroupName` is escaped in all
+  LDAP filters.
+- REF283-16.5 `BootAuthenticator.oneTimeTokenAuthenticate` returns right after a failed authorization, no one-time token is generated or cached.
+- REF283-16.6 BREAKING: `HttpClientConfig` without keystore/truststore now also builds the hardened `SSLContext`/`SSLParameters` (`TLSv1.3` only, `CIPHER_SUITES`, `ssl.Groups`) on the JDK default
+  trust store, previously the JDK defaults were used.
+- REF283-16.7 The JDK property is `jdk.internal.httpclient.disableHostnameVerification` (verified in the `java.net.http` sources, empty value means true);
+  `jdk.internal.http.disableHostnameVerification` was ignored by the JDK. Warn-only semantics unchanged. The JDK reads it once at class load, so use `-D` for a reliable effect. Numbering: hostname
+  verification is REF283-13, the JWKS lock is REF283-12 (already consistent in code).
+- REF283-16.8 OIDC discovery: `jwks_uri` must be on the host of the issuer / `discoveryUrl`, or on the same registrable domain (dot-boundary suffix match), or on a host of the optional
+  `jwks.jwksHostAllowList`; otherwise discovery fails.
+- REF283-16.9 `BootHttpFileUploadHandler`: the client file name is sanitized (`SecurityUtil.sanitizeFileName`: no path, control or special characters, no leading dot) before `onFileUploaded`, the raw
+  name is in `originalFileName`; chunks after an oversize reset are dropped instead of forwarded; `Thread.sleep` on the event loop replaced by a scheduled close.
+- REF283-16.10 `AuthTokenCacheLocalImpl`: verify-and-destroy of a one-time token is atomic (`SimpleLocalCacheImpl.getAndDelete`), a token can be redeemed once. `BootCacheRedisImpl` now implements
+  `oneTimeTokenPut` (`PSETEX`) and `oneTimeTokenVerifyAndDestroy` (atomic `GETDEL`).
+- REF283-16.11 `NioHttpUtil.sendWebResource`: the docroot check compares `Path` elements (`Path.startsWith`) of canonical paths instead of strings.
+- REF283-16.12 Minor: (a) `SecurityUtil.sanitizeFilePath` removes traversal until stable; (b) `SslUtil.InsecureTrustManager` has no usage in this repository but stays public (API compatibility), it
+  now logs a `WARN` when exercised; (c) `roles.*` keys are validated, an invalid key/type is a config error instead of an `ArrayIndexOutOfBounds`/`IllegalArgumentException`; (d) non-numeric `exp`/
+  `nbf` raise `JwtAuthException`; (e) null-safe `cause.toString()` in `NioServerHttpRequestHandler`; (f) removed the commented-out JDK SSL block in `NioChannelInitializer`; (g) Redis `blacklist` with
+  a TTL <= 0 logs `ERROR` and blacklists for 1 day instead of silently doing nothing; (h) the 3-arg and 4-arg `SslConnectionFactory` constructors apply the hardened cipher suites (REF283-11) as the
+  5-arg one does.
+
+### REF283-17
+
+The logging is initialized by `SummerSingularity.initLogger` (`LogManager.getLogger`), any Log4j call before it (a static `Logger` initializer or a log call while the configs are loading) breaks the
+logging of the whole framework. Code added by REF283-9 to REF283-16 was doing that, in the worst case with a `NullPointerException` (`BootConfig.logger` is assigned only at the end of `load`).
+
+- New `org.summerboot.jexpress.boot.config.DeferredLog`: queues the messages (max 1000 per instance) and does not touch Log4j until `DeferredLog.enableAll()`, which `SummerSingularity` calls right
+  after the logger is initialized; later messages are logged directly. Use it instead of a static `Logger` in classes that are used while the configs are loading.
+- New `BootConfig.warnAfterLoad(message, params...)`: log a warning from `loadCustomizedConfigs` (never use `logger` there). Applied to the `jwt.acceptedMaxTtl=0` warning (`AuthConfig`), the proxy
+  warnings (`HttpClientConfig`) and the `TrustAll` warning (`GrpcClientConfig`).
+- Switched to `DeferredLog`: `SslUtil`, `LdapAgent`, `MultiIssuerJwtAgent`, `JwtIssuerConfigLoader`, `JwksKeyProvider` and the REF283-5 quantum warning of `EncryptorUtil`.
+- Known remaining: `RedisConfig` still creates its static `Logger` eagerly (not introduced by REF283-9 to REF283-16).
+- If `SummerSingularity` is not used (library or unit test usage), the queued messages are not logged unless `DeferredLog.enableAll()` is called.
+
 ### ♻️ ADR-0001: Architecture & Dependency Governance
 
 - 💡 **Overview of Directory Structure**
 
-  ```text
-  jexpress-build/                   <-- Root build aggregator POM (packaging: pom)
-  ├── jexpress-dependencies/        <-- Module 1: Bill of Materials (BOM) for dependency management (packaging: pom)
-  ├── jexpress-starter-parent/      <-- Module 2: Parent POM for downstream applications (packaging: pom)
-  ├── jexpress-core/                <-- Module 3: Pure core implementation with clean dependencies (packaging: jar)
-  ├── jexpress-pdf/                 <-- Module 4: Optional PDF & FreeMarker support (iText, openhtmltopdf, PDFBox, Batik overrides)
-  ├── jexpress-starter/             <-- Module 5: Standard OOTB starter (core + enforced security overrides, no PDF)
-  └── jexpress/                     <-- Module 6: [Backward-Compatible Facade] jexpress-starter + jexpress-pdf
-  ```
+ ```text
+ jexpress-build/                   <-- Root build aggregator POM (packaging: pom)
+ ├── jexpress-dependencies/        <-- Module 1: Bill of Materials (BOM) for dependency management (packaging: pom)
+ ├── jexpress-starter-parent/      <-- Module 2: Parent POM for downstream applications (packaging: pom)
+ ├── jexpress-core/                <-- Module 3: Pure core implementation with clean dependencies (packaging: jar)
+ ├── jexpress-pdf/                 <-- Module 4: Optional PDF & FreeMarker support (iText, openhtmltopdf, PDFBox, Batik overrides)
+ ├── jexpress-starter/             <-- Module 5: Standard OOTB starter (core + enforced security overrides, no PDF)
+ └── jexpress/                     <-- Module 6: [Backward-Compatible Facade] jexpress-starter + jexpress-pdf
+ ```
 
 - 📦 **PDF & FreeMarker moved to the new optional module `jexpress-pdf`**
     - Moved from `jexpress-core`: `org.summerboot.jexpress.integration.pdf.*`, `org.summerboot.jexpress.integration.template.freemarker.FreeMarker`, and
@@ -124,12 +281,14 @@
     - Moved dependencies: `freemarker`, `jsoup`, `iText` (`provided`), `html2pdf` (`provided`), `openhtmltopdf`, `PDFBox`, `xmpbox`, and the Batik/xmlgraphics overrides.
     - `jexpress-core` and `jexpress-starter` no longer bring any PDF/FreeMarker dependencies, so no `<exclusions>` are needed. Applications that use them add:
 
-      ```xml
-      <dependency>
+
+       ```xml
+       <dependency>
           <groupId>org.summerboot</groupId>
           <artifactId>jexpress-pdf</artifactId>
-      </dependency>
-      ```
+       </dependency>
+       ```
+
 
     - The legacy `jexpress` artifact keeps them out of the box (depends on `jexpress-starter` + `jexpress-pdf`). To drop PDF, switch to `jexpress-starter`.
 
@@ -138,32 +297,38 @@
 - 🔧 **Migration Guide**
     - **Option 1 (Recommended)**: Inherit directly from `jexpress-starter-parent` for out-of-the-box compiler baselines and dependency management:
 
-      ```xml
-      <parent>
+
+       ```xml
+       <parent>
           <groupId>org.summerboot</groupId>
           <artifactId>jexpress-starter-parent</artifactId>
           <version>2.8.3</version>
           <relativePath/>
-      </parent>
+       </parent>
   
-      <dependencies>
+  
+       <dependencies>
           <dependency>
               <groupId>org.summerboot</groupId>
               <artifactId>jexpress-starter</artifactId>
           </dependency>
+  
   
           <!-- Optional: add PDF/FreeMarker support -->
           <dependency>
               <groupId>org.summerboot</groupId>
               <artifactId>jexpress-pdf</artifactId>
           </dependency>
-      </dependencies>
-      ```
+       </dependencies>
+       ```
 
-    - **Option 2 (Custom Corporate Parent POM)**: If your business application must inherit from a unified internal parent project and cannot modify `<parent>`, import the `jexpress-dependencies` BOM:
 
-      ```xml
-      <dependencyManagement>
+    - **Option 2 (Custom Corporate Parent POM)**: If your business application must inherit from a unified internal parent project and cannot modify `<parent>`, import the
+      `jexpress-dependencies` BOM:
+
+
+       ```xml
+       <dependencyManagement>
           <dependencies>
               <dependency>
                   <groupId>org.summerboot</groupId>
@@ -173,32 +338,39 @@
                   <scope>import</scope>
               </dependency>
           </dependencies>
-      </dependencyManagement>
+       </dependencyManagement>
   
-      <dependencies>
+  
+       <dependencies>
           <dependency>
               <groupId>org.summerboot</groupId>
               <artifactId>jexpress-starter</artifactId>
           </dependency>
-      </dependencies>
-      ```
+       </dependencies>
+       ```
+
 
     - **Option 3 (Seamless `<= 2.8.2` Backward Compatibility)**: Existing applications can upgrade to `2.8.3` without changing coordinates:
 
-      ```xml
-      <dependency>
+
+       ```xml
+       <dependency>
           <groupId>org.summerboot</groupId>
           <artifactId>jexpress</artifactId>
           <version>2.8.3</version>
-      </dependency>
-      ```
+       </dependency>
+       ```
 
-    - **Option 4 (Shared Library / SDK Development)**: When developing a shared library or SDK (`library-a`) that compiles against jExpress APIs without leaking transitive dependencies to downstream
-      applications, import the `jexpress-dependencies` BOM and declare `jexpress-core` with `<scope>provided</scope>` (downstream business applications consuming this library should supply the runtime
+
+    - **Option 4 (Shared Library / SDK Development)**: When developing a shared library or SDK (`library-a`) that compiles against jExpress APIs without leaking transitive
+      dependencies to downstream
+      applications, import the `jexpress-dependencies` BOM and declare `jexpress-core` with `<scope>provided</scope>` (downstream business applications consuming this library
+      should supply the runtime
       via **Option 1** or **Option 2**):
 
-      ```xml
-      <dependencyManagement>
+
+       ```xml
+       <dependencyManagement>
           <dependencies>
               <dependency>
                   <groupId>org.summerboot</groupId>
@@ -208,16 +380,17 @@
                   <scope>import</scope>
               </dependency>
           </dependencies>
-      </dependencyManagement>
+       </dependencyManagement>
   
-      <dependencies>
+  
+       <dependencies>
           <dependency>
               <groupId>org.summerboot</groupId>
               <artifactId>jexpress-core</artifactId>
               <scope>provided</scope>
           </dependency>
-      </dependencies>
-      ```
+       </dependencies>
+       ```
 
 ---
 
@@ -227,6 +400,7 @@
 - 🔒 Fixed vulnerabilities from dependencies:
     - [CVE-2022-34169](https://mvnrepository.com/vulnerabilities/CVE-2022-34169)
 
+
 - REF282-1: Properly handle null inputs in HealthMonitor.inspect(null) and BootAuthenticator.getBearerToken(HttpHeaders)
 
 ## Version 2.8.1 (2026-11-24)
@@ -235,46 +409,57 @@
     - [CVE-2026-102554](https://mvnrepository.com/vulnerabilities/CVE-2026-102554)
 - 🔧 Migration guide: configuration updated, to migrate: use `java -jar <yourapp>.jar -format [-domain <domainname>]`
 - 💥 log4j2.xml updated
-- 💥 GrpcServerConfig.overrideDefaultConfig now reads new config section **`4. gRpc.server ServerBuilder Settings`** to allow user override default value of Enforcement Policy, Server Keepalive,
+- 💥 GrpcServerConfig.overrideDefaultConfig now reads new config section **`4. gRpc.server ServerBuilder Settings`** to allow user override default value of Enforcement Policy,
+  Server Keepalive,
   Connection Management and Size Protection.
 - gRPC server detect ping: override GrpcServerInterceptor.isPing(methodName)
 - gRPC server sanitize user input and logging: override `GrpcServerInterceptor.buildListener(...)`, and override `GrpcServerCallListener.sanitizeUserInput(originalInput)` and
   `buildClientServerCommunication(...)`
-- Default line break (etc/boot.conf default.lineSeparator=LF): default to LF (Unix/Linux) (was system) for all generated files, including log files, config files, and generated PDF files. This change
+- Default line break (etc/boot.conf default.lineSeparator=LF): default to LF (Unix/Linux) (was system) for all generated files, including log files, config files, and generated PDF
+  files. This change
   ensures consistent line endings across different operating systems and prevents potential issues when transferring files between Windows and Unix/Linux environments.
 - 💥 HttpRpcClient: added index# in the log for each concurrent request to help identify and trace individual requests in high-concurrency scenarios.
     - RpcDelegate renamed to RpcClient
     - RpcDelegateHttpClientImpl renamed to HttpRpcClient
     - HttpRpcClient.getHttpClientConfig() renamed to getConfig() to provide access to the underlying HttpClientConfig for advanced configuration and customization.
-    - HttpClientConfig: refactoring to support new configuration (**`HttpClient.request.limiter.max.concurrent`** and **`HttpClient.request.limiter.queuing.timeout.ms`**) items for limiting concurrent
+    - HttpClientConfig: refactoring to support new configuration (**`HttpClient.request.limiter.max.concurrent`** and **`HttpClient.request.limiter.queuing.timeout.ms`**) items for
+      limiting concurrent
       requests
       in
       high-concurrency scenarios.
-    - HttpClientConfig: refactoring to support new configuration (**`networkaddress.cache.ttl`** and **`networkaddress.cache.negative.ttl`**) items for controlling DNS cache behavior, allowing
+    - HttpClientConfig: refactoring to support new configuration (**`networkaddress.cache.ttl`** and **`networkaddress.cache.negative.ttl`**) items for controlling DNS cache
+      behavior, allowing
       fine-tuning of DNS resolution and caching strategies.
-    - HttpClientConfig: refactoring to support new configuration (**`jdk.httpclient.keepalive.timeout`** and **`jdk.httpclient.keepalive.timeout.h2`**) items for controlling the lifetime of idle
+    - HttpClientConfig: refactoring to support new configuration (**`jdk.httpclient.keepalive.timeout`** and **`jdk.httpclient.keepalive.timeout.h2`**) items for controlling the
+      lifetime of idle
       connections in the HTTP/1.1 and HTTP/2 connection pools, improving resource management and connection reuse.
-    - RpcDelegate.rpcEx(): refactoring to support exception logging, exception details and exception cause in the context memo log, and to support exception cause in the ServiceError response.
-    - RpcResult: refactoring to handle streaming response auto-close and auto-cleanup, preventing resource leaks and ensuring proper cleanup of resources after processing streaming responses.
+    - RpcDelegate.rpcEx(): refactoring to support exception logging, exception details and exception cause in the context memo log, and to support exception cause in the
+      ServiceError response.
+    - RpcResult: refactoring to handle streaming response auto-close and auto-cleanup, preventing resource leaks and ensuring proper cleanup of resources after processing streaming
+      responses.
     - At the moment an exception occurs, capture the full list of candidate IP addresses resolved for the current domain name.
     - support request type: String, InputStream, Stream, byte[], Path, Flow.Publisher and custom
     - HttpClientConfig: new config items for idle event - **`HttpClient.request.idleEventMonitor.threshold.second`** and **`HttpClient.request.idleEventMonitor.name`**
     - implements IdleEventMonitor.IdleEventListener
-- etc/boot.conf: new config item **`jwt.verify-on-receipt`**: Determines whether the server verifies the JWT immediately upon receipt, even if it is not used in subsequent processing. Defaults to true
+- etc/boot.conf: new config item **`jwt.verify-on-receipt`**: Determines whether the server verifies the JWT immediately upon receipt, even if it is not used in subsequent
+  processing. Defaults to true
   to adhere to fail-fast and defense-in-depth principles, and should only be set to false when running a mock server. This item was hardcoded as true.
 - IdleEventMonitor:
     - Refactored for nanosecond-precision control and idempotent startup
     - added report(..) feature
-    - `AppLifecycleHandler` implements `IdleEventMonitor.IdleEventListener` on behalf of `NioServer` and `GrpcServer`; `NioServer` and `GrpcServer` automatically invoke `resetIdleTimer()` after
+    - `AppLifecycleHandler` implements `IdleEventMonitor.IdleEventListener` on behalf of `NioServer` and `GrpcServer`; `NioServer` and `GrpcServer` automatically invoke
+      `resetIdleTimer()` after
       receiving an HTTP or gRPC request.
     - `HttpRpcClient` implements `IdleEventMonitor.IdleEventListener` and automatically invokes `resetIdleTimer()` after sending a request.
     - `GrpcClient` implements `IdleEventMonitor.IdleEventListener`; and automatically invokes `resetIdleTimer()` after sending a request.
-- REF280-1: gRPC server reference number format changed to `xxxxxx-g{x}` (previously shared the same `xxxxxx-{x}` format as the NIO HTTP server) so that gRPC and HTTP requests can be easily
+- REF280-1: gRPC server reference number format changed to `xxxxxx-g{x}` (previously shared the same `xxxxxx-{x}` format as the NIO HTTP server) so that gRPC and HTTP requests can
+  be easily
   distinguished when a single server runs both gRPC and HTTP services concurrently.
 
 ## Version 2.7.5 (2026-11-01)
 
-- ServiceError.ref is now sanitized to null if it is blank or empty, preventing the inclusion of empty or whitespace-only strings in error responses. This change enhances the clarity and consistency
+- ServiceError.ref is now sanitized to null if it is blank or empty, preventing the inclusion of empty or whitespace-only strings in error responses. This change enhances the
+  clarity and consistency
   of error reporting by ensuring that only meaningful references are included in the ServiceError object.
 - REF275-1: Enforce JJWT to use Jackson 3
 - RpcDelegate and RpcResult: refactoring
@@ -299,7 +484,8 @@
   `nio.server.defaultRequiredHealthChecks` instead
 - ✨ Updated feature: cfg_grpc.properties: `gRpc.server.HealthStatus.emptyHealthCheckPolicy` has been deprecated, use `gRpc.server.defaultRequiredHealthChecks` instead
 - ✨ Updated feature: gRPC server now supports health check for each gRPC method via `@RequiresHealthCheck` annotation.
-    - for any gRPC BindableService method with **`@RequiresHealthCheck`** annotation: if the required health checks fail, the request is rejected and a 9 FAILED_PRECONDITION error is returned.
+    - for any gRPC BindableService method with **`@RequiresHealthCheck`** annotation: if the required health checks fail, the request is rejected and a 9 FAILED_PRECONDITION error
+      is returned.
     - for any gRPC BindableService method without **`@RequiresHealthCheck`** annotation: it depends on the new gRPC server configuration in cfg_grpc.properties: item
       `gRpc.server.HealthStatus.requiredHealthChecks`
 - 🔧 Migration guide: use CLI **'-format'** to format etc/boot.conf, cfg_grpc.properties and cfg_nio.properties to see the new configuration items
@@ -308,15 +494,18 @@
 > ### 📌 REF274-1: Gateway Security & Compatibility Guidelines for RSA Encryption
 >
 > * Affected configuration: `transformation.Asymmetric` inside `etc/boot.conf` (section 5.3)
-> * **STRONGLY RECOMMENDED:** Prioritize the short transformation string **`"RSA/ECB/OAEPPadding"`**. The SDK automatically reinforces this mode with the highest security specification (**Dual
+> * **STRONGLY RECOMMENDED:** Prioritize the short transformation string **`"RSA/ECB/OAEPPadding"`**. The SDK automatically reinforces this mode with the highest security
+>   specification (**Dual
 >   SHA-256**) and ensures perfect cross-platform compatibility for decryption in multi-language backends such as **Go, Python, and C#**.
-> * **NOT RECOMMENDED:** Avoid using long transformation strings that explicitly contain `WITH` (e.g., *`"RSA/None/OAEPWithSHA-256AndMGF1Padding"`*). This triggers Java's legacy underlying behavior,
+> * **NOT RECOMMENDED:** Avoid using long transformation strings that explicitly contain `WITH` (e.g., *`"RSA/None/OAEPWithSHA-256AndMGF1Padding"`*). This triggers Java's legacy
+>   underlying behavior,
 >   which silently falls back to the outdated **SHA-1** for the internal MGF1 hash.
 
 ## Version 2.7.3 (2026-09-09)
 
 - Security patch
-- REF273-1: BootHttpRequestHandler.handleRequest () remove the previously appended tenant and user ID from the thread name to avoid potential information leakage in logs or thread dumps. The thread
+- REF273-1: BootHttpRequestHandler.handleRequest () remove the previously appended tenant and user ID from the thread name to avoid potential information leakage in logs or thread
+  dumps. The thread
   name is now restored to its original state after processing the request.
 
 ## Version 2.7.2 (2026-08-15)
@@ -339,7 +528,8 @@
 - Refactoring: ApplicationUtil.runAndWaitForAllResults () renamed to ConcurrentUtil.runAndWaitForAllResults ()
 - Refactoring: predefined URI constants inside BootURI
 - Refactoring: SessionContext.forcePrettyResponse (boolean) -> SessionContext.pretty (Boolean), it will override @Log (pretty = ?)
-- Refactoring: Architecture-Oriented package names are re-organized, migration guide via IntelliJ > Editor > General > Auto Import, check the following two options, then delete the broken imports:
+- Refactoring: Architecture-Oriented package names are re-organized, migration guide via IntelliJ > Editor > General > Auto Import, check the following two options, then delete the
+  broken imports:
     - Add unambiguous imports on the fly
     - Optimize imports on the fly
 - ✨ New API: @RequiresHealthCheck for @Controller class/method
@@ -359,22 +549,22 @@
 ┌──────────────────────────────────────────────┐
 │                    boot                      │ wires everything (only)
 └───────┬──────────────────────┬───────────────┘
-        ▼                      ▼
+       ▼                      ▼
 ┌────────────────────┐  ┌──────────────────────────┐
 │ webserver | infra  │  │        security          │
 │                    │  │        boot.lifecycle    │
 └────┬────────┬──────┘  └──────────────┬───────────┘
-     ▼        ▼                        ▼
+    ▼        ▼                        ▼
 ┌──────────────────────────────────────────────┐
 │               api | annotation               │ models, errors, session
 └──────────────────────────────────────────────┘
-                    ▲
-                    │
+                   ▲
+                   │
 ┌──────────────────────────────────────────────┐
 │                integration                   │ optional adapters
 └──────────────────────────────────────────────┘
-                    ▲
-                    │
+                   ▲
+                   │
 ┌──────────────────────────────────────────────┐
 │                   util                       │ pure helpers, no fw deps
 └──────────────────────────────────────────────┘
@@ -405,7 +595,7 @@ This version contains the complete upstream fix for the vulnerability and additi
 
 #### ✔ Is jExpress Affected?
 
-jExpress relies entirely on Netty’s official HTTP decoders and Log4J, and does **not** implement any custom HTTP parsing or logging logic.  
+jExpress relies entirely on Netty’s official HTTP decoders and Log4J, and does **not** implement any custom HTTP parsing or logging logic.
 Therefore, upgrading Netty to a patched version fully mitigates the vulnerability.
 
 #### 🔧 Recommendation
@@ -423,13 +613,15 @@ All users are strongly encouraged to upgrade to **jExpress 2.6.9 or later** to e
 - New API: force pretty response for specified @Controller method via SessionContext.forcePrettyResponse (true)
 - File response and redirect response now come with SessionContext response headers
 - Ping handler response header now includes X-Reference and X-ServerTs
-- New API: ApplicationUtil.runAndWaitForAllResults (List\<Callable\<T\>\> tasks, List\<T\> results): Use multi-virtual-threaded concurrent calls and wait for all calls to complete before summarizing
+- New API: ApplicationUtil.runAndWaitForAllResults (List\<Callable\<T\>\> tasks, List\<T\> results): Use multi-virtual-threaded concurrent calls and wait for all calls to complete
+  before summarizing
   and returning and The results keep the same order as tasks
 - make SessionContext thread safe
-- New cfg_nio.properties added: #nio.default.response.Charset=UTF-8: Accept-Charset header is deprecated and no longer used by modern browsers, servers often default to a widely compatible encoding
-  (like UTF-8) or the resource's default encoding for better user experience.
+- New cfg_nio.properties added: #nio.default.response.Charset=UTF-8: Accept-Charset header is deprecated and no longer used by modern browsers, servers often default to a widely
+  compatible encoding (like UTF-8) or the resource's default encoding for better user experience.
 - Reformating config files
-- New Class: CustomizedJsonField and AdditionalFields, ServiceError and Err now both extend AdditionalFields class, so that adAdditionalField (String key, Object value) can be used to set customized
+- New Class: CustomizedJsonField and AdditionalFields, ServiceError and Err now both extend AdditionalFields class, so that adAdditionalField (String key, Object value) can be used
+  to set customized
   JSON fields
 - RFE269-1: Enhanced Security check - gRPC Client
 - REF269-2: Enhanced logging - Separate service logs from status logs by updated log4j2.xml, enabled logging with hitId.
@@ -438,7 +630,8 @@ All users are strongly encouraged to upgrade to **jExpress 2.6.9 or later** to e
 - REF269-4: Enhanced gRPC client config description (GRPCClientConfig.java)
 - REF269-5: @Config supports format and example
 - REF269-6: HTTP and gRPC request can be filtered by JWT whitelist/blacklist, JWT filter configurations are added into cfg_auth.properties and handled by BootAuthenticator
-- REF269-6: default lineSeparator is now configurable in etc/boot.ini (default.lineSeparator=system). Use case: If your Java application is running on Windows but specifically generating config files
+- REF269-6: default lineSeparator is now configurable in etc/boot.ini (default.lineSeparator=system). Use case: If your Java application is running on Windows but specifically
+  generating config files
   intended for a Linux system, you should set default.lineSeparator=Linux
 - REF269-7: Enhanced/refactoring cfg_nio.properties: added section "2.2 NIO Security - Filter", filter by caller address and request
 - REF269-8: New CLI: -format (format configuration files)
@@ -472,11 +665,13 @@ All users are strongly encouraged to upgrade to **jExpress 2.6.9 or later** to e
 
 #### 💥 Breaking Changes & API Refactoring
 
-This release introduces significant simplification and consolidation of the application lifecycle management APIs. Migration is required for projects using the deprecated interfaces.
+This release introduces significant simplification and consolidation of the application lifecycle management APIs. Migration is required for projects using the deprecated
+interfaces.
 
 - **Lifecycle API Consolidation:**
 - **Removed/Deprecated:** The interfaces **`SummerRunner`** has been removed.
-- **New Interface:** All (SummerRunner and IdleEventMonitor.IdleEventListener) combined functionality for initialization, startup, and idle event listening is now consolidated into the new \* \*
+- **New Interface:** All (SummerRunner and IdleEventMonitor.IdleEventListener) combined functionality for initialization, startup, and idle event listening is now consolidated into
+  the new \* \*
   `AppLifecycleListener`** / **`AppLifecycleHandler`\*\* interface.
 - **Startup Method Renamed:**
 - The functionality previously found in **`SummerRunner.run()`** has been moved to **`AppLifecycleListener.beforeApplicationStart()`**.
@@ -486,7 +681,8 @@ This release introduces significant simplification and consolidation of the appl
 - **Unified Idle Event Handling:**
 - The `AppLifecycleHandler` now supports unified handling of idle (inactivity) events for both the NIO HTTP server and the gRPC server.
 - **Dynamic Idle Interval:**
-- The `IdleEventMonitor` now determines its detection interval via the new API **`IdleEventMonitor.getIdleIntervalMillis()`**. This internal change prevents the monitoring application from
+- The `IdleEventMonitor` now determines its detection interval via the new API **`IdleEventMonitor.getIdleIntervalMillis()`**. This internal change prevents the monitoring
+  application from
   unnecessary restarts when only configuration values are updated, improving stability.
 - **Updated files:**
 - etc/boot.ini (added line#122 #backoffice.IdleMonotor.Config0.Reload.IntervalSec=30)
@@ -517,7 +713,8 @@ New configuration items have been added to set the server-specific idle connecti
 
 ## Version 2.6.2
 
-- In case of multiple HttpClient instances, each with different ObjectMapper configuration (e.g. different date format), a default shared ObjectMapper instance was being used to parse the response,
+- In case of multiple HttpClient instances, each with different ObjectMapper configuration (e.g. different date format), a default shared ObjectMapper instance was being used to
+  parse the response,
   this has been changed to let each HttpClient instance has its own ObjectMapper instance by passing the ObjectMapper instance from HttpClient to RPCResult.
 - gRPC client config: when trust store is not specified, user can choose default one as JDK or TrustAll
 - IdleEventMonitor only start when the param threshold > 0
@@ -536,7 +733,8 @@ New configuration items have been added to set the server-specific idle connecti
     1. TLS protocol: Use plaintext no SSL/TLS if TLS protocol is configured as blank or empty string.
     2. Keystore: Required when TLS protocol is configured, otherwise throw IllegalStateException if not specified.
 - Enhanced security: Replaced `secpr5121` with `secp256r1` for default `ECGenParameterSpec`.
-- Enhanced security: Fixed the use of a cryptographic algorithm with insufficient key size - Threw `InvalidAlgorithmParameterException` when using a cryptographic algorithm with insufficient key size
+- Enhanced security: Fixed the use of a cryptographic algorithm with insufficient key size - Threw `InvalidAlgorithmParameterException` when using a cryptographic algorithm with
+  insufficient key size
   to call `EncryptorUtil.generateKeyPair()`.
 - Enhanced security: Fixed polynomial regular expression used on uncontrolled data (`FormatterUtil`).
 - Enhanced error handling: `PathParm` with regex inside URL will return `400 Bad Request` when regex does not match.
@@ -545,8 +743,10 @@ New configuration items have been added to set the server-specific idle connecti
     1. run with `-debug`
     2. or caller address is in enabled whitelist or not in enabled blacklist
 
+
 - Config change: `Regex.Prefix` is removed in `CallerAddressFilter`, the whitelist and blacklist no longer need a prefix to mark a value as regex.
     1. `cfg_nio.properties`
+
 
 - removed: `CallerAddressFilter.Regex.Prefix`
 - default value changed: `CallerAddressFilter.option=String` (was `"HostName"`) 2. `cfg_grpc.properties`
@@ -560,7 +760,8 @@ New configuration items have been added to set the server-specific idle connecti
 
 ## Version 2.6.0
 
-- **Enhanced security 1:** This change uses enhanced encryption/decryption to protect sensitive data, like passwords in config files. The 2.5.2 cannot read the current encrypted data by 2.5.1. It
+- **Enhanced security 1:** This change uses enhanced encryption/decryption to protect sensitive data, like passwords in config files. The 2.5.2 cannot read the current encrypted
+  data by 2.5.1. It
   requires the app with 2.5.1 to decrypt to `DEC`, or deploy with `DEC`.
 - to decrypt: `java -jar your-app.jar -decrypt -auth <root password> [-domain <your domain>]`
   or: `java -jar your-app.jar -decrypt -authfile <path to root password file> [-domain <your domain>]`
@@ -568,14 +769,16 @@ New configuration items have been added to set the server-specific idle connecti
   `"-authfile <path to master.password>"` is not provided to launch the app.
 - **Enhanced security 3:** HTTP server supports caller address filter with regex precheck.
 - **Enhanced security 4:** gRPC server supports caller address filter with regex precheck.
-- **Enhanced security 5:** Added `@Log.maskDataFields` and refactoring `FormatterUtil.replaceDataField` to protect data not only in JSON format but also for sanitized JSON, XML, sanitized XML, and
+- **Enhanced security 5:** Added `@Log.maskDataFields` and refactoring `FormatterUtil.replaceDataField` to protect data not only in JSON format but also for sanitized JSON, XML,
+  sanitized XML, and
   Form data.
 - **Enhanced security 6:** Fixed `CWE-117, 331, 338, 327, 73, 90` flaws, and also verified and marked false positive CWE flaws.
 - **Enhanced security 7:** Replaced `JKS` with `PKCS12`.
 - Upgraded to Netty `4.2.x`.
 - Refactoring CLI exit code.
 - **API new:** Added `@UniqueIgnore` to mute `@Unique` check alert for expected duplicated values.
-- **API new:** Added `@Inspector.name` and `@Daemon.requiredHealthChecks` (array of `@Inspector.names`, empty/null means ignore all HealthChecks). This is to set `Controller` and/or its methods on
+- **API new:** Added `@Inspector.name` and `@Daemon.requiredHealthChecks` (array of `@Inspector.names`, empty/null means ignore all HealthChecks). This is to set `Controller`
+  and/or its methods on
   daemon mode (accessible when pause/health failed but not for specified `@Inspector.name`).
 - **API renamed:**
 - `@Controller.implTag` renamed to `@Controller.AlternativeName`.
@@ -587,74 +790,60 @@ New configuration items have been added to set the server-specific idle connecti
 - **Config removed:** `etc/boot.ini/default.interval.ConfigChangeMonitor`.
 - **Config new:** `etc/boot.ini`
 
-  ```properties
-  #######################
-  # 3. Default Settings #
-  #######################
-  #default.ConfigChangeMonitor.Throttle.Milliseconds=100
-
-  #####################################################
-  # 5.1 Security Settings: keystore type and provider #
-  #####################################################
-  ## keystore type for SSL/TLS, valid values: PKCS12 (default), PKCS11, JCEKS, JKS, BCFKS
-  #keystore.type=PKCS12
-
-  ## keystore provider for SSL/TLS, valid values: null=JDK default, BC (BouncyCastle), SunJSSE, BCFIPS, etc.
-  ## Note: BC will not verify the key password, so it is not recommended for production use.
-  ## Note: BCFIPS is a FIPS compliant provider, which is required by some government applications.
-  #keystore.provider=
-
-  #########################################
-  # 5.2 Security Settings: message digest #
-  #########################################
-  ## SHA3-224, SHA3-256 (default), SHA3-384, SHA3-512, SHA-256, SHA-384, SHA-512, etc.
-  ## Note: MD5 and SHA-1 is a broken or risky cryptographic algorithm, see https://en.wikipedia.org/wiki/SHA-3 (section Comparison of SHA functions)
-  #algorithm.Messagedigest=SHA3-256
-
-  ###################################################################
-  # 5.3 Security Settings: asymmetric key (public/private key pair) #
-  ###################################################################
-  ## Asymmetric key algorithm, valid values: RSA (default), DSA, EC, DiffieHellman, Ed25519, Ed448, etc.
-  #algorithm.Asymmetric=RSA
-
-  ## Asymmetric cipher transformation, valid values: RSA/None/OAEPWithSHA-256AndMGF1Padding (default), RSA/ECB/PKCS1Padding, RSA/ECB/OAEPWithSHA-1AndMGF1Padding, RSA/ECB/OAEPWithSHA-256AndMGF1Padding, DSA/None/PKCS1Padding, EC/None/PKCS1Padding, etc.
-  ## Note: cryptographic algorithm ECB is weak and should not be used: RSA/ECB/PKCS1Padding
-  #transformation.Asymmetric=RSA/None/OAEPWithSHA-256AndMGF1Padding
-
-  ######################################################
-  # 5.4 Security Settings: symmetric key (no password) #
-  ######################################################
-  ## Symmetric key algorithm, valid values: AES (default), DES, DESede, Blowfish, ARCFOUR, ChaCha20, HmacMD5, HmacSHA1, HmacSHA224, HmacSHA256, HmacSHA384, HmacSHA512, HmacSHA512/224, HmacSHA512/256, HmacSHA3-224, HmacSHA3-256, HmacSHA3-384, HmacSHA3-512, RC2, etc.
-  #algorithm.Symmetric=AES
-
-  ## key size in bits for symmetric key generation, algorithms may have different key size requirements.
-  #length.SymmetricKey.Bits=256
-
-  ## Symmetric cipher transformation, valid values: AES/GCM/NoPadding (default, for modern applications), AES/CBC/PKCS5Padding (more compatible with older systems), AES/CBC/NoPadding, AES/CTR/NoPadding, AES/CFB/NoPadding, DES/CBC/PKCS5Padding, DESede/CBC/PKCS5Padding, Blowfish/CBC/PKCS5Padding, etc.
-  ## Note: do not use AES/CBC, and AES/GCM/PKCS5Padding is no longer supported in Java17 - https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/Cipher.html
-  #transformation.Symmetric=AES/GCM/NoPadding
-
-  ## AuthenticationTag size in bits for symmetric key generation, algorithms may have different AuthenticationTag size requirements.
-  #length.SymmetricKey.AuthenticationTag.Bits=128
-
-  ## IV size in bits for symmetric key generation, algorithms may have different IV size requirements.
-  #length.symmetricKey.InitializationVector.Bytes=12
-
-  #####################################################
-  # 5.5 Security Settings: secret key (with password) #
-  #####################################################
-  ## Symmetric key factory generation algorithm, valid values: PBKDF2WithHmacSHA256 (default), PBKDF2WithHmacSHA512, PBKDF2WithHmacSHA1, etc.
-  #algorithm.SecretKey=PBKDF2WithHmacSHA256
-
-  ## key size in bits for symmetric key generation, algorithms may have different key size requirements.
-  #length.algorithm.SecretKey.Bits=256
-
-  ## salt size in bytes for symmetric key generation, algorithms may have different salt size requirements.
-  #length.algorithm.SecretKey.Salt.Bits=16
-
-  ## for symmetric key generation, algorithms may have different iteration requirements.
-  #count.algorithm.SecretKey.iteration=310000
-  ```
+ ```properties
+ #######################
+# 3. Default Settings #
+#######################
+#default.ConfigChangeMonitor.Throttle.Milliseconds=100
+#####################################################
+# 5.1 Security Settings: keystore type and provider #
+#####################################################
+## keystore type for SSL/TLS, valid values: PKCS12 (default), PKCS11, JCEKS, JKS, BCFKS
+#keystore.type=PKCS12
+## keystore provider for SSL/TLS, valid values: null=JDK default, BC (BouncyCastle), SunJSSE, BCFIPS, etc.
+## Note: BC will not verify the key password, so it is not recommended for production use.
+## Note: BCFIPS is a FIPS compliant provider, which is required by some government applications.
+#keystore.provider=
+#########################################
+# 5.2 Security Settings: message digest #
+#########################################
+## SHA3-224, SHA3-256 (default), SHA3-384, SHA3-512, SHA-256, SHA-384, SHA-512, etc.
+## Note: MD5 and SHA-1 is a broken or risky cryptographic algorithm, see https://en.wikipedia.org/wiki/SHA-3 (section Comparison of SHA functions)
+#algorithm.Messagedigest=SHA3-256
+###################################################################
+# 5.3 Security Settings: asymmetric key (public/private key pair) #
+###################################################################
+## Asymmetric key algorithm, valid values: RSA (default), DSA, EC, DiffieHellman, Ed25519, Ed448, etc.
+#algorithm.Asymmetric=RSA
+## Asymmetric cipher transformation, valid values: RSA/None/OAEPWithSHA-256AndMGF1Padding (default), RSA/ECB/PKCS1Padding, RSA/ECB/OAEPWithSHA-1AndMGF1Padding, RSA/ECB/OAEPWithSHA-256AndMGF1Padding, DSA/None/PKCS1Padding, EC/None/PKCS1Padding, etc.
+## Note: cryptographic algorithm ECB is weak and should not be used: RSA/ECB/PKCS1Padding
+#transformation.Asymmetric=RSA/None/OAEPWithSHA-256AndMGF1Padding
+######################################################
+# 5.4 Security Settings: symmetric key (no password) #
+######################################################
+## Symmetric key algorithm, valid values: AES (default), DES, DESede, Blowfish, ARCFOUR, ChaCha20, HmacMD5, HmacSHA1, HmacSHA224, HmacSHA256, HmacSHA384, HmacSHA512, HmacSHA512/224, HmacSHA512/256, HmacSHA3-224, HmacSHA3-256, HmacSHA3-384, HmacSHA3-512, RC2, etc.
+#algorithm.Symmetric=AES
+## key size in bits for symmetric key generation, algorithms may have different key size requirements.
+#length.SymmetricKey.Bits=256
+## Symmetric cipher transformation, valid values: AES/GCM/NoPadding (default, for modern applications), AES/CBC/PKCS5Padding (more compatible with older systems), AES/CBC/NoPadding, AES/CTR/NoPadding, AES/CFB/NoPadding, DES/CBC/PKCS5Padding, DESede/CBC/PKCS5Padding, Blowfish/CBC/PKCS5Padding, etc.
+## Note: do not use AES/CBC, and AES/GCM/PKCS5Padding is no longer supported in Java17 - https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/Cipher.html
+#transformation.Symmetric=AES/GCM/NoPadding
+## AuthenticationTag size in bits for symmetric key generation, algorithms may have different AuthenticationTag size requirements.
+#length.SymmetricKey.AuthenticationTag.Bits=128
+## IV size in bits for symmetric key generation, algorithms may have different IV size requirements.
+#length.symmetricKey.InitializationVector.Bytes=12
+#####################################################
+# 5.5 Security Settings: secret key (with password) #
+#####################################################
+## Symmetric key factory generation algorithm, valid values: PBKDF2WithHmacSHA256 (default), PBKDF2WithHmacSHA512, PBKDF2WithHmacSHA1, etc.
+#algorithm.SecretKey=PBKDF2WithHmacSHA256
+## key size in bits for symmetric key generation, algorithms may have different key size requirements.
+#length.algorithm.SecretKey.Bits=256
+## salt size in bytes for symmetric key generation, algorithms may have different salt size requirements.
+#length.algorithm.SecretKey.Salt.Bits=16
+## for symmetric key generation, algorithms may have different iteration requirements.
+#count.algorithm.SecretKey.iteration=310000
+ ```
 
 - **Config new:** `cfg_nio.properties`
 - `ping.sync.HealthStatus.requiredHealthChecks`
@@ -675,6 +864,7 @@ New configuration items have been added to set the server-specific idle connecti
 - **Enhancement:** Refactoring `RPCResult`:
     1. Supporting multiple error response types.
     2. Enabled Bean Validation by default.
+
 
 - **Enhancement:** Enabled Bean Validation by default for `@Controller` methods, no need to add `@Valid`.
 - **Enhancement:** `Err` with args.
@@ -788,7 +978,8 @@ New configuration items have been added to set the server-specific idle connecti
 
 - Enabled `@jakarta.validation.constraints.Pattern` for RESTFul api parameters: `PathParam`, `MatrixParam`, `QueryParam`, `FormParam`, `HeaderParam`, and `CookieParam`.
 - Fixed: cli `-decrypt` generates `cfg_grpc.properties` even if there is no gRPC impl.
-- Log trace enable on `org.summerboot.jexpress.api.rest.BootHttpRequestHandler` will override `@org.summerboot.jexpress.annotation.rest.Log` settings to log all requests and responses.
+- Log trace enable on `org.summerboot.jexpress.api.rest.BootHttpRequestHandler` will override `@org.summerboot.jexpress.annotation.rest.Log` settings to log all requests and
+  responses.
 - Reformatted Java source code via IDEA default formatter.
 
 ## Version 2.3.13
@@ -879,3 +1070,4 @@ TODO: JSR356
 - Fixed web server cannot handle invalid file name issue.
 - Fixed `multi-binding-binding` duplicated key issue.
 - Fixed password contains `()` issue.
+

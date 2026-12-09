@@ -150,6 +150,10 @@ public class GrpcServerConfig extends BootConfig {
     // REF283-3.P1
     @Config(key = ID + ".ssl.Groups", defaultValue = SslUtil.DEFAULT_TLS_GROUPS, desc = SslUtil.DEFAULT_TLS_GROUPS_DESC)
     protected String[] tlsGroups = SslUtil.DEFAULT_TLS_GROUPS.split(",\\s*");
+
+    // REF283-11
+    @Config(key = ID + ".ssl.CipherSuites", desc = SslUtil.CIPHER_SUITES_DESC)
+    protected String[] tlsCipherSuites;
     // REF283-3.P1
     @Config(key = ID + ".ssl.Provider", defaultValue = "JDK", desc = "ssl provider: JDK (default), OPENSSL, OPENSSL_REFCNT")
     protected SslProvider sslProvider = SslProvider.JDK;
@@ -188,7 +192,7 @@ public class GrpcServerConfig extends BootConfig {
 
     @ConfigHeader(title = "5. " + ID + " health check policy")
     @Config(key = ID + ".defaultRequiredHealthChecks", format = "Leave blank or comment out | REQUIRE_ALL | @HealthCheck.name1, @HealthCheck.name2, ..., @HealthCheck.nameN",
-            desc = "This configuration can be overridden at code level by gRPC BindableService methods with @RequiresHealthCheck annotation: \nLeave blank or comment out (default, and accept request even if any @HealthCheck fails), \nor REQUIRE_ALL (if any class annotated with @HealthCheck fails the check, the request is rejected and a 9 FAILED_PRECONDITION error is returned), \nor a list of @HealthCheck.name in CSV format (if any listed @HealthCheck fails the check, the request is rejected and a 9 FAILED_PRECONDITION error is returned)")
+            desc = "This configuration can be overridden at code level by gRPC BindableService methods with @RequiresHealthCheck annotation:\nLeave blank or comment out (default, and accept request even if any @HealthCheck fails),\nor REQUIRE_ALL (if any class annotated with @HealthCheck fails the check, the request is rejected and a 9 FAILED_PRECONDITION error is returned),\nor a list of @HealthCheck.name in CSV format (if any listed @HealthCheck fails the check, the request is rejected and a 9 FAILED_PRECONDITION error is returned)")
     protected volatile String[] defaultRequiredHealthChecks;
 
     protected volatile HealthMonitor.EmptyHealthCheckPolicy emptyHealthCheckPolicy = HealthMonitor.EmptyHealthCheckPolicy.REQUIRE_NONE;
@@ -352,6 +356,10 @@ public class GrpcServerConfig extends BootConfig {
 
     public String[] getTlsGroups() {
         return tlsGroups;
+    }
+
+    public String[] getTlsCipherSuites() { // REF283-11
+        return tlsCipherSuites;
     }
 
     public SslProvider getSslProvider() {

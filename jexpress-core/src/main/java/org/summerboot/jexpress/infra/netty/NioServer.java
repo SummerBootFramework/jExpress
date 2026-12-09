@@ -32,7 +32,6 @@ import io.netty.channel.kqueue.KQueue;
 import io.netty.channel.kqueue.KQueueServerSocketChannel;
 import io.netty.channel.nio.NioIoHandler;
 import io.netty.channel.socket.nio.NioServerSocketChannel;
-import io.netty.handler.codec.http2.Http2SecurityUtil;
 import io.netty.handler.ssl.ClientAuth;
 import io.netty.handler.ssl.OpenSslContextOption;
 import io.netty.handler.ssl.SslContext;
@@ -49,6 +48,7 @@ import org.summerboot.jexpress.boot.lifecycle.app.IdleEventMonitor;
 import org.summerboot.jexpress.infra.metrics.NioStatusListener;
 import org.summerboot.jexpress.infra.netty.config.NioConfig;
 import org.summerboot.jexpress.infra.netty.util.IoMultiplexer;
+import org.summerboot.jexpress.security.SecurityUtil;
 import org.summerboot.jexpress.security.ssl.SslUtil;
 import org.summerboot.jexpress.util.concurrent.NamedDefaultThreadFactory;
 
@@ -135,7 +135,7 @@ public class NioServer {
             if (cipherSuites != null && cipherSuites.length > 0) {
                 ciphers = Arrays.asList(cipherSuites);
             } else {
-                ciphers = Http2SecurityUtil.CIPHERS;
+                ciphers = Arrays.asList(SecurityUtil.CIPHER_SUITES); // REF283-11, REF283-3.P0: forward-secret AEAD only, instead of Netty's Http2SecurityUtil.CIPHERS
             }
             SslProvider sp = SslUtil.checkProvider(nioCfg.getSslProvider()); // REF283-5
 //            if (sp == null) {

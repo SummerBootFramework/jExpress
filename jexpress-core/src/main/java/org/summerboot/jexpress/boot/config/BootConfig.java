@@ -116,6 +116,9 @@ public abstract class BootConfig implements JExpressConfig {
     @JsonIgnore
     protected Logger logger;
 
+    @JsonIgnore
+    private DeferredLog deferredLog; // REF283-17
+
     protected boolean generateTemplate = false;
 
     protected final Properties props = new Properties();
@@ -290,6 +293,17 @@ public abstract class BootConfig implements JExpressConfig {
         if (isReal && logger == null) {
             logger = LogManager.getLogger(getClass());
         }
+    }
+
+    /**
+     * REF283-17: the logging is initialized by SummerSingularity.initLogger, any log call before it breaks the logging,
+     * so use this (not logger) from loadCustomizedConfigs: the message is logged once the logging is initialized.
+     */
+    protected void warnAfterLoad(String message, Object... params) {
+        if (deferredLog == null) {
+            deferredLog = DeferredLog.of(getClass());
+        }
+        deferredLog.warn(message, params);
     }
 
     protected abstract void loadCustomizedConfigs(File cfgFile, boolean isReal, ConfigUtil helper, Properties props) throws Exception;

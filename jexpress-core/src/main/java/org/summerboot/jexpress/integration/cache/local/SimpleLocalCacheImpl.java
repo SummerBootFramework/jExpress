@@ -94,6 +94,23 @@ public class SimpleLocalCacheImpl<K, V> implements SimpleLocalCache<K, V> {
      * @param key
      * @return
      */
+    /**
+     * REF283-16.10: atomically removes the entry, so only one concurrent caller gets the value
+     *
+     * @param key
+     * @return the live value, or null if absent or expired
+     */
+    public V getAndDelete(K key) {
+        if (key == null) {
+            return null;
+        }
+        CacheEntity<V> ce = debouncingData.remove(key);
+        if (ce == null || ce.isExpiredWhen(System.currentTimeMillis())) {
+            return null;
+        }
+        return ce.getValue();
+    }
+
     @Override
     public V delete(K key) {
         V ret = get(key);

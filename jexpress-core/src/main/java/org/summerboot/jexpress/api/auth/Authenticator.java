@@ -17,11 +17,11 @@
 package org.summerboot.jexpress.api.auth;
 
 import io.grpc.Context;
-import io.jsonwebtoken.JwtBuilder;
 import io.netty.handler.codec.http.HttpHeaders;
 import org.summerboot.jexpress.api.cache.AuthTokenCache;
 import org.summerboot.jexpress.api.common.RequestProcessor;
 import org.summerboot.jexpress.api.common.SessionContext;
+import org.summerboot.jexpress.security.token.jwt.JwtClaimsBuilder;
 
 import javax.naming.NamingException;
 import java.net.SocketAddress;
@@ -78,7 +78,7 @@ public interface Authenticator {
      * @param txId
      * @return formatted auth token builder
      */
-    JwtBuilder toJwt(Caller caller, String txId);
+    JwtClaimsBuilder toJwt(Caller caller, String txId); // REF283-9
 
     /**
      * Success HTTP Status: 200 OK

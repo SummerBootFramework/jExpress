@@ -17,9 +17,6 @@
 package org.summerboot.jexpress.security.auth.config;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
-import io.jsonwebtoken.Claims;
-import io.jsonwebtoken.JwtParser;
-import io.jsonwebtoken.Jwts;
 import org.apache.tika.utils.StringUtils;
 import org.bouncycastle.operator.OperatorCreationException;
 import org.summerboot.jexpress.annotation.config.Config;
@@ -29,13 +26,15 @@ import org.summerboot.jexpress.boot.config.BootConfig;
 import org.summerboot.jexpress.boot.config.ConfigUtil;
 import org.summerboot.jexpress.integration.ldap.LdapAgent;
 import org.summerboot.jexpress.integration.ldap.ssl.LdapSslConnectionFactory1;
-import org.summerboot.jexpress.security.EncryptorUtil;
 import org.summerboot.jexpress.security.SecurityUtil;
 import org.summerboot.jexpress.security.auth.RoleMapping;
 import org.summerboot.jexpress.security.ssl.SslUtil;
-import org.summerboot.jexpress.security.token.jwt.JwtUtil;
+import org.summerboot.jexpress.security.token.jwt.JwtAgent;
+import org.summerboot.jexpress.security.token.jwt.JwtAgentFactory;
+import org.summerboot.jexpress.security.token.jwt.JwtClaims;
+import org.summerboot.jexpress.security.token.jwt.issuer.JwtIssuerConfigLoader;
+import org.summerboot.jexpress.security.token.jwt.issuer.MultiIssuerJwtAgent;
 
-import javax.crypto.SecretKey;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.TrustManagerFactory;
 import java.io.File;
@@ -43,8 +42,7 @@ import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.security.GeneralSecurityException;
-import java.security.Key;
-import java.security.PublicKey;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Properties;
@@ -143,6 +141,10 @@ public class AuthConfig extends BootConfig {
     @Config(key = "ldap.ssl.Groups", defaultValue = SslUtil.DEFAULT_TLS_GROUPS, desc = SslUtil.DEFAULT_TLS_GROUPS_DESC)
     protected volatile String[] ldapTLSGroups = SslUtil.DEFAULT_TLS_GROUPS.split(",\\s*"); // REF283-5
 
+    // REF283-11
+    @Config(key = "ldap.ssl.CipherSuites", desc = SslUtil.CIPHER_SUITES_DESC)
+    protected volatile String[] ldapTLSCipherSuites;
+
     @Config(key = "ldap.SSLConnectionFactoryClass")
     protected volatile String ldapSSLConnectionFactoryClassName;
 
@@ -167,8 +169,6 @@ public class AuthConfig extends BootConfig {
     protected static final String KEY_privateKeyFile = "jwt.asymmetric.SigningKeyFile";
     protected static final String KEY_privateKeyPwd = "jwt.asymmetric.SigningKeyPwd";
     protected static final String KEY_publicKeyFile = "jwt.asymmetric.ParsingKeyFile";
-    protected static final String KEY_publicKeyPwd = "jwt.asymmetric.ParsingKeyPwd";
-    protected static final String KEY_publicKeyAlias = "jwt.asymmetric.ParsingKeyAlias";
 
     protected static final String JWT_PRIVATE_KEY_FILE = "jwt_private.key";
     protected static final String JWT_PUBLIC_KEY_FILE = "jwt_public.key";
@@ -194,7 +194,7 @@ public class AuthConfig extends BootConfig {
 
     @JsonIgnore
     @Config(key = KEY_privateKeyPwd, validate = Config.Validate.Encrypted,
-            desc = "The password of this private key",
+            desc = "The password for the private key above",
             callbackMethodName4Dump = "generateTemplate_privateKeyPwd")
     protected volatile String privateKeyPwd;
 
@@ -203,45 +203,29 @@ public class AuthConfig extends BootConfig {
     }
 
     @Config(key = KEY_publicKeyFile,
-            desc = "Path to the public key file corresponding to this private key: a PEM/DER public key, or a PKCS12 (.p12/.pfx) / JKS (.jks) keystore whose first certificate holds the public key (opened with " + KEY_publicKeyPwd + ", falling back to " + KEY_privateKeyPwd + "). The algorithm is detected automatically.",
+            desc = "Path to the public key file corresponding to this private key: a \"-----BEGIN PUBLIC KEY-----\" PEM, or an X.509 certificate (PEM or DER). The algorithm is detected automatically.",
             callbackMethodName4Dump = "generateTemplate_publicKeyFile")
     protected volatile File publicKeyFile;
-
-    @JsonIgnore
-    @Config(key = KEY_publicKeyPwd, validate = Config.Validate.Encrypted, required = false,
-            desc = "Optional keystore password for a PKCS12/JKS " + KEY_publicKeyFile + "; if blank, " + KEY_privateKeyPwd + " is used",
-            callbackMethodName4Dump = "generateTemplate_publicKeyPwd")
-    protected volatile String publicKeyPwd;
-
-    protected void generateTemplate_publicKeyPwd(StringBuilder sb, Properties currentValues) {
-        appendCurrentValue(KEY_publicKeyPwd, currentValues, DEFAULT_DEC_VALUE, sb);
-    }
-
-    @Config(key = KEY_publicKeyAlias, required = false,
-            desc = "Optional keystore alias of the certificate holding the public key; if blank, the first certificate is used")
-    protected volatile String publicKeyAlias;
-
-    /**
-     * Loads the JWT parsing (verification) public key: PEM/DER, or a PKCS12/JKS keystore
-     * opened with publicKeyPwd, falling back to privateKeyPwd when blank.
-     */
-    public static PublicKey loadParsingKey(File file, String publicKeyPwd, String privateKeyPwd, String alias) throws IOException, GeneralSecurityException {
-        String name = file.getName().toLowerCase();
-        boolean p12 = name.endsWith(".p12") || name.endsWith(".pfx");
-        if (!p12 && !name.endsWith(".jks")) {
-            return EncryptorUtil.loadPublicKey(EncryptorUtil.KeyFileType.X509, file);
-        }
-        String pwd = publicKeyPwd != null && !publicKeyPwd.isBlank() ? publicKeyPwd : privateKeyPwd;
-        if (pwd == null || pwd.isBlank()) {
-            throw new IllegalArgumentException("Keystore " + file + " needs a password: configure " + KEY_publicKeyPwd + " (or " + KEY_privateKeyPwd + ")");
-        }
-        String a = alias == null || alias.isBlank() ? null : alias.trim();
-        return EncryptorUtil.loadPublicKey(p12 ? EncryptorUtil.KeyFileType.PKCS12 : EncryptorUtil.KeyFileType.JKS, file, pwd.toCharArray(), a);
-    }
 
     protected void generateTemplate_publicKeyFile(StringBuilder sb, Properties currentValues) {
         appendCurrentValue(KEY_publicKeyFile, currentValues, JWT_PUBLIC_KEY_FILE, sb);
     }
+
+    // REF283-9
+    @Config(key = "jwt.impl", defaultValue = "jjwt",
+            desc = "JWT library, selected at startup: jjwt, nimbus (HMAC/RSA/EC/ML-DSA), or the fully qualified class name of a org.summerboot.jexpress.security.token.jwt.JwtAgent implementation with a public no-arg constructor")
+    protected volatile String jwtImpl;
+    // REF283-9
+    @Config(key = "jwt.issuers.file",
+            desc = "Optional JSON file listing other trusted token issuers (channels). A token with an iss is accepted only if the iss is listed, and then verified with the "
+                    + "public keys (PEM public key or X.509 certificate files) or JWKS endpoint of that issuer, selected by the kid, restricted to the listed algorithms and allowedKids. "
+                    + "Tokens without iss, or with iss equal to jwt.issuer, are verified with the keys above. Relative key file paths are resolved against the directory of this file. "
+                    + "REF283-14 per issuer: audience (REF283-16.2: required, aud of the token must contain one of them; audienceRequired=false opts out), groupsClaim (default groups, never aud), allowedGroups and groupMapping "
+                    + "(only the listed or mapped groups are granted, otherwise the caller has no group).",
+            example = "{\"issuers\":[{\"name\":\"partnerA\",\"iss\":\"https://idp.a.com\",\"algorithms\":[\"RS256\"],\"allowedKids\":[\"a-1\"],\"keys\":[{\"kid\":\"a-1\",\"file\":\"a1.pem\"}],"
+                    + "\"audience\":[\"my-api\"],\"groupsClaim\":\"groups\",\"allowedGroups\":[\"Reader\"],\"groupMapping\":{\"idp-admins\":\"Admin\"}},"
+                    + "{\"name\":\"partnerB\",\"iss\":\"https://idp.b.com\",\"algorithms\":[\"ES256\"],\"audience\":[\"my-api\"],\"jwks\":{\"url\":\"https://idp.b.com/.well-known/jwks.json\"}}]}")
+    protected volatile File jwtIssuersFile;
 
     @JsonIgnore
     @Config(key = "jwt.symmetric.key", validate = Config.Validate.Encrypted,
@@ -249,20 +233,21 @@ public class AuthConfig extends BootConfig {
                     + "Use this command to generate this key: java -jar <app>.jar -jwt <HS256, HS384, HS512>")
     protected volatile String symmetricKey;
 
-    @JsonIgnore
-    protected volatile Key jwtSigningKey;
-
-    @JsonIgnore
-    protected volatile JwtParser jwtParser;
-
     @Config(key = "jwt.ttl.minutes", defaultValue = "1440")
     protected volatile int jwtTTLMinutes;
 
+    // REF283-9
     @Config(key = "jwt.issuer")
     protected volatile String jwtIssuer;
 
+    @Config(key = JwtClaims.CONFIG_KEY, defaultValue = "21600",
+            desc = "Maximum lifetime (exp - iat) in minutes of every JWT that is accepted, including tokens of other issuers. A token without exp, or living longer than this, is rejected with an "
+                    + "invalid token error. Default 21600 = 15 days. 0 disables the check (not recommended).")
+    protected volatile int jwtAcceptedMaxTtlMinutes;
+
     @Config(key = "jwt.filter.by", desc = "filter JWT by attribute key name: " +
-            Claims.ID + ", " + Claims.ISSUER + ", " + Claims.SUBJECT + ", " + Claims.AUDIENCE + ", " + Claims.ISSUED_AT + ", " + Claims.EXPIRATION + ", " + Claims.NOT_BEFORE +
+            // REF283-9
+            JwtClaims.ID + ", " + JwtClaims.ISSUER + ", " + JwtClaims.SUBJECT + ", " + JwtClaims.AUDIENCE + ", " + JwtClaims.ISSUED_AT + ", " + JwtClaims.EXPIRATION + ", " + JwtClaims.NOT_BEFORE +
             ", and customized fields")
     protected volatile String jwtFilterKey;
     @Config(key = "jwt.filter.Whitelist", desc = "Whitelist in CSV format", format = "fixedvalue1, fixedvalue2, regex1, regex2", example = "abcd.1234.efg, .*1234.*")
@@ -314,48 +299,52 @@ public class AuthConfig extends BootConfig {
                 SslUtil.logEffectiveGroups("LDAP client", "JDK", ldapTLSGroups);
                 try {
                     Class<?> sslFactoryClass = Class.forName(ldapSSLConnectionFactoryClassName);
-                    try {
-                        Method method = sslFactoryClass.getMethod("init", KeyManagerFactory.class, TrustManagerFactory.class, String.class, String[].class);
-                        method.invoke(null, kmf, tmf, ldapTLSProtocol, ldapTLSGroups);
-                    } catch (NoSuchMethodException legacy) { // custom factory without ssl.Groups support
-                        Method method = sslFactoryClass.getMethod("init", KeyManagerFactory.class, TrustManagerFactory.class, String.class);
-                        method.invoke(null, kmf, tmf, ldapTLSProtocol);
+                    try { // REF283-11: init(kmf, tmf, protocol, cipherSuites, groups), then the older signatures of custom factories
+                        Method method = sslFactoryClass.getMethod("init", KeyManagerFactory.class, TrustManagerFactory.class, String.class, String[].class, String[].class);
+                        method.invoke(null, kmf, tmf, ldapTLSProtocol, ldapTLSCipherSuites, ldapTLSGroups);
+                    } catch (NoSuchMethodException noCipherSuites) {
+                        try {
+                            Method method = sslFactoryClass.getMethod("init", KeyManagerFactory.class, TrustManagerFactory.class, String.class, String[].class);
+                            method.invoke(null, kmf, tmf, ldapTLSProtocol, ldapTLSGroups);
+                        } catch (NoSuchMethodException legacy) { // custom factory without ssl.Groups support
+                            Method method = sslFactoryClass.getMethod("init", KeyManagerFactory.class, TrustManagerFactory.class, String.class);
+                            method.invoke(null, kmf, tmf, ldapTLSProtocol);
+                        }
                     }
                 } catch (ClassNotFoundException ex) {
                     helper.addError("invalid \"" + key + ", error=" + ex, ex);
                 } catch (NoSuchMethodException ex) {
-                    helper.addError("invalid \"" + key + "missing method: public static void init(KeyManagerFactory kmf, TrustManagerFactory tmf, String protocol), error=" + ex, ex);
+                    helper.addError("invalid \"" + key + "missing method: public static void init(KeyManagerFactory kmf, TrustManagerFactory tmf, String protocol[, String[] cipherSuites], String[] groups), error=" + ex, ex);
                 } catch (IllegalAccessException | IllegalArgumentException | InvocationTargetException ex) {
-                    helper.addError("invalid \"" + key + "failed to invoke method: public static void init(KeyManagerFactory kmf, TrustManagerFactory tmf, String protocol), error=" + ex, ex);
+                    helper.addError("invalid \"" + key + "failed to invoke method: public static void init(KeyManagerFactory kmf, TrustManagerFactory tmf, String protocol[, String[] cipherSuites], String[] groups), error=" + ex, ex);
                 }
             }
             //1.2 LDAP info
             ldapConfig = LdapAgent.buildCfg(ldapHost, ldapPort, isSSLEnabled, ldapSSLConnectionFactoryClassName, ldapTLSProtocol, bindingUserDN, bindingPassword);
         }
-        // 2. JWT
-        if (symmetricKey != null) {
-            //jwtSigningKey = EncryptorUtil.keyFromString(jwtSigningKeyString, jwtSignatureAlgorithm.getJcaName());
-            jwtSigningKey = JwtUtil.parseSigningKey(symmetricKey);
-            jwtParser = Jwts.parser() // (1)
-                    .verifyWith((SecretKey) jwtSigningKey) // (2)
-                    .build(); // (3)
-        }
-        //File rootFolder = cfgFile.getParentFile().getParentFile();
+
+        // 2. --- JWT ---
         if (privateKeyFile != null) {
             createIfNotExist(JWT_PRIVATE_KEY_FILE, JWT_PRIVATE_KEY_FILE);
-            jwtSigningKey = EncryptorUtil.loadPrivateKey(privateKeyFile, privateKeyPwd == null ? null : privateKeyPwd.toCharArray()); // null or empty: unencrypted key
         }
         if (publicKeyFile != null) {
             createIfNotExist(JWT_PUBLIC_KEY_FILE, JWT_PUBLIC_KEY_FILE);
-            // REF283-6: PEM/DER public key or real keystore, algorithm auto-detected
-            PublicKey publicKey = loadParsingKey(publicKeyFile, publicKeyPwd, privateKeyPwd, publicKeyAlias);
-            /* REF283-5
-            jwtParser = Jwts.parser() // (1)
-                    .verifyWith(publicKey) // (2)
-                    .build(); // (3)
-            */
-            jwtParser = JwtUtil.buildParser(publicKey); // REF283-5: RSA, EC or ML-DSA (post-quantum)
         }
+        // REF283-9: JWT: added Nimbus JOSE + JWT support (HMAC/RSA/EC/ML-DSA) via `jwt.impl=nimbus` and `com.nimbusds:nimbus-jose-jwt` on the classpath. The default is still `jjwt`.
+        JwtAgent jwtAgent = JwtAgentFactory.create(jwtImpl);
+        jwtAgent.init(symmetricKey, privateKeyFile, privateKeyPwd, publicKeyFile);
+        if (jwtIssuersFile != null) {
+            // tokens of other issuers: whitelisted by iss, kid and algorithm; tokens without iss or with this service's jwt.issuer keep using the keys above
+            jwtAgent = MultiIssuerJwtAgent.create(jwtAgent, getJwtIssuer(), JwtIssuerConfigLoader.load(jwtIssuersFile));
+        }
+        JwtAgent.use(jwtAgent);
+        if (jwtAcceptedMaxTtlMinutes < 0) {
+            helper.addError(JwtClaims.CONFIG_KEY + " must not be negative: " + jwtAcceptedMaxTtlMinutes, null);
+        } else if (jwtAcceptedMaxTtlMinutes == 0) {
+            warnAfterLoad("SECURITY WARNING: {}=0 disables the JWT lifetime check, tokens without exp or with a very distant exp are accepted", JwtClaims.CONFIG_KEY); // REF283-17
+        }
+        JwtAgent.setAcceptedMaxTtl(Duration.ofMinutes(jwtAcceptedMaxTtlMinutes));
+
         // pre-compile regexes for whitelist and blacklist
         if (jwtFilterWhitelist != null) {
             for (String regex : jwtFilterWhitelist) {
@@ -378,11 +367,21 @@ public class AuthConfig extends BootConfig {
             String name = key.toString();
             if (name.startsWith("roles.")) {
                 String[] names = name.split("\\.");
+                if (names.length != 3) { // REF283-16.12c
+                    helper.addError("Invalid role mapping key (expect roles.<role>.<" + java.util.Arrays.toString(RoleMapping.Type.values()) + ">): " + key, null);
+                    return;
+                }
                 String roleName = names[1];
                 if (!declareRoles.contains(roleName)) {
                     helper.addError("Undefined role: (\"" + roleName + "\") is not defined in any @Controller @RolesAllowed(" + declareRoles + ") - line: " + key + "=" + props.getProperty(key.toString()), null);
                 }
-                RoleMapping.Type type = RoleMapping.Type.valueOf(names[2]);
+                RoleMapping.Type type;
+                try {
+                    type = RoleMapping.Type.valueOf(names[2]);
+                } catch (IllegalArgumentException ex) {
+                    helper.addError("Invalid role mapping type \"" + names[2] + "\" in " + key + ", expect " + java.util.Arrays.toString(RoleMapping.Type.values()), null);
+                    return;
+                }
                 RoleMapping rm = rolesTemp.get(roleName);
                 if (rm == null) {
                     rm = new RoleMapping(roleName);
@@ -439,6 +438,10 @@ public class AuthConfig extends BootConfig {
         return ldapTLSGroups;
     }
 
+    public String[] getLdapTLSCipherSuites() { // REF283-11
+        return ldapTLSCipherSuites;
+    }
+
     public boolean isTypeAD() {
         return typeAD;
     }
@@ -448,18 +451,8 @@ public class AuthConfig extends BootConfig {
         return ldapConfig;
     }
 
-    @JsonIgnore
-    public Key getJwtSigningKey() {
-        return jwtSigningKey;
-    }
-
-    @JsonIgnore
-    public JwtParser getJwtParser() {
-        return jwtParser;
-    }
-
     public String getJwtIssuer() {
-        return jwtIssuer;
+        return jwtIssuer == null || jwtIssuer.isBlank() ? null : jwtIssuer.trim();
     }
 
     public int getJwtTTLMinutes() {

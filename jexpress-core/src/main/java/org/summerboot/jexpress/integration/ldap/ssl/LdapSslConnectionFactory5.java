@@ -45,12 +45,19 @@ public class LdapSslConnectionFactory5 extends SocketFactory {
     protected static KeyManager[] KMS;
     protected static TrustManager[] TMS;
     protected static String[] TLS_GROUPS = SslUtil.DEFAULT_TLS_GROUPS.split(",\\s*"); // REF283-5
+    protected static String[] TLS_CIPHER_SUITES; // REF283-11
 
     public static void init(KeyManagerFactory kmf, TrustManagerFactory tmf, String protocol) {
         init(kmf, tmf, protocol, TLS_GROUPS); // REF283-5
     }
 
     public static void init(KeyManagerFactory kmf, TrustManagerFactory tmf, String protocol, String[] groups) {
+        init(kmf, tmf, protocol, null, groups); // REF283-11
+    }
+
+    // REF283-11
+    public static void init(KeyManagerFactory kmf, TrustManagerFactory tmf, String protocol, String[] cipherSuites, String[] groups) {
+        TLS_CIPHER_SUITES = cipherSuites;
         TLS_GROUPS = groups;
         KMS = kmf == null ? null : kmf.getKeyManagers();
         TMS = tmf == null ? null : tmf.getTrustManagers();
@@ -62,7 +69,7 @@ public class LdapSslConnectionFactory5 extends SocketFactory {
     public LdapSslConnectionFactory5() {
         try {
             SSLContext sslCtx = SslUtil.buildSSLContext(KMS, TMS, TLS_PROTOCOL);
-            sf = new SslConnectionFactory(sslCtx.getSocketFactory(), TLS_GROUPS); // REF283-5
+            sf = new SslConnectionFactory(sslCtx.getSocketFactory(), TLS_CIPHER_SUITES, TLS_GROUPS); // REF283-5, REF283-11
         } catch (IOException | GeneralSecurityException ex) {
             throw new RuntimeException(ex);
         }

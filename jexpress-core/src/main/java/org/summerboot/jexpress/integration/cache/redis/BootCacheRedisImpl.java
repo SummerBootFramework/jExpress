@@ -21,6 +21,7 @@ import com.google.inject.Singleton;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.summerboot.jexpress.api.auth.Caller;
+import org.summerboot.jexpress.api.auth.User;
 import org.summerboot.jexpress.api.cache.AuthTokenCache;
 import org.summerboot.jexpress.api.cache.BootCache;
 import org.summerboot.jexpress.api.cache.JedisCall;
@@ -28,6 +29,7 @@ import org.summerboot.jexpress.api.mail.PostOffice;
 import org.summerboot.jexpress.boot.config.BootConfig;
 import org.summerboot.jexpress.integration.cache.domain.FlashSale;
 import org.summerboot.jexpress.integration.mail.config.SmtpClientConfig;
+import org.summerboot.jexpress.util.lang.BeanUtil;
 import redis.clients.jedis.Jedis;
 import redis.clients.jedis.Pipeline;
 import redis.clients.jedis.Response;
@@ -261,16 +263,22 @@ public class BootCacheRedisImpl implements AuthTokenCache, BootCache {
         return holder.value();
     }
 
+    protected static final long DEFAULT_BLACKLIST_TTL_MS = TimeUnit.DAYS.toMillis(1);
+    protected static final String OTT_KEY_PREFIX = "ws:token:";
+
     @Override
     public void blacklist(String key, String value, long ttlMilliseconds) {
         if (key == null) {
             return;
         }
-        execute(true, jedis -> {
-            if (ttlMilliseconds > 0) {
-                jedis.psetex(key, ttlMilliseconds, value == null ? "?" : value);
-            }
-        });
+        final long ttl;
+        if (ttlMilliseconds > 0) {
+            ttl = ttlMilliseconds;
+        } else { // REF283-16.12g: silently skipping would leave a revoked token valid
+            ttl = DEFAULT_BLACKLIST_TTL_MS;
+            log.error("blacklist ttl {} ms is not positive, the default {} ms is used", ttlMilliseconds, DEFAULT_BLACKLIST_TTL_MS);
+        }
+        execute(true, jedis -> jedis.psetex(key, ttl, value == null ? "?" : value));
     }
 
     @Override
@@ -287,25 +295,37 @@ public class BootCacheRedisImpl implements AuthTokenCache, BootCache {
     }
 
     /**
-     * store it in redis with key "ws:token:" + oneTimeToken, value = caller (or JSON string)
+     * REF283-16.10: stores the caller as JSON with key "ws:token:" + oneTimeToken and a TTL (SET PX), the token expires by itself
      *
      * @param key
      * @param caller
-     * @param ttlMilliseconds
+     * @param ttlMilliseconds must be positive, otherwise nothing is stored (the token can never be redeemed)
      */
     @Override
     public void oneTimeTokenPut(String key, Caller caller, long ttlMilliseconds) {
+        if (key == null || caller == null || ttlMilliseconds <= 0) {
+            return;
+        }
+        final String json = BeanUtil.toJson(caller, false, true);
+        execute(true, jedis -> jedis.psetex(OTT_KEY_PREFIX + key, ttlMilliseconds, json));
     }
 
     /**
-     * call redis.getdel("ws:token:" + oneTimeToken)
+     * REF283-16.10: atomic GETDEL of "ws:token:" + oneTimeToken, so a token can be redeemed once even by concurrent requests or nodes.
+     * Returns null (fail closed) if the token is unknown, expired, already used, or Redis is unavailable.
      *
      * @param key
-     * @return
+     * @return the caller, or null
      */
     @Override
     public Caller oneTimeTokenVerifyAndDestroy(String key) {
-        return null;
+        if (key == null) {
+            return null;
+        }
+        final Holder<String> holder = new Holder<>(null);
+        execute(true, jedis -> holder.value(jedis.getDel(OTT_KEY_PREFIX + key)));
+        String json = holder.value();
+        return json == null ? null : BeanUtil.fromJson(json, User.class);
     }
 
     @Override

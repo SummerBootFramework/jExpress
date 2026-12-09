@@ -15,14 +15,14 @@
  *
  */
 
-package org.summerboot.jexpress.security.token.jwt;
+package org.summerboot.jexpress.security.token.jwt.jjwt;
 
 
-import io.jsonwebtoken.io.DeserializationException;
-import io.jsonwebtoken.io.Deserializer;
+import io.jsonwebtoken.io.SerializationException;
+import io.jsonwebtoken.io.Serializer;
 import tools.jackson.databind.ObjectMapper;
 
-import java.io.Reader;
+import java.io.OutputStream;
 import java.util.Map;
 
 /**
@@ -30,24 +30,24 @@ import java.util.Map;
  *
  * @author Changski Tie Zheng Zhang 张铁铮, 魏泽北, 杜旺财, 杜富贵
  */
-public class Jackson3Deserializer implements Deserializer<Map<String, ?>> {
+public class Jackson3Serializer implements Serializer<Map<String, ?>> {
 
-    // Use Jackson 3 ObjectMapper for deserialization
+    // Use Jackson 3 ObjectMapper for serialization
     private final ObjectMapper objectMapper;
 
-    public Jackson3Deserializer(ObjectMapper objectMapper) {
+    public Jackson3Serializer(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
     }
 
 
     @Override
     @Deprecated
-    public Map<String, ?> deserialize(byte[] bytes) throws DeserializationException {
-        return objectMapper.readValue(bytes, Map.class);
+    public byte[] serialize(Map<String, ?> t) throws SerializationException {
+        return objectMapper.writeValueAsBytes(t);
     }
 
     @Override
-    public Map<String, ?> deserialize(Reader reader) throws DeserializationException {
-        return objectMapper.readValue(reader, Map.class);
+    public void serialize(Map<String, ?> stringMap, OutputStream out) throws SerializationException {
+        objectMapper.writeValue(out, stringMap);
     }
 }

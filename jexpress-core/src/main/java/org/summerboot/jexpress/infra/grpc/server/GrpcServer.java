@@ -101,6 +101,15 @@ public class GrpcServer {
      * @param sslProvider  OPENSSL, OPENSSL_REFCNT or JDK, null for the gRPC default
      */
     public GrpcServer(String bindingAddr, int port, KeyManagerFactory kmf, TrustManagerFactory tmf, String[] tlsProtocols, String[] tlsGroups, SslProvider sslProvider, ThreadPoolExecutor tpe, boolean useVirtualThread, boolean generateReport, NioStatusListener nioListener, ServerInterceptor... serverInterceptors) {
+        this(bindingAddr, port, kmf, tmf, tlsProtocols, tlsGroups, null, sslProvider, tpe, useVirtualThread, generateReport, nioListener, serverInterceptors);
+    }
+
+    /**
+     * REF283-11
+     *
+     * @param tlsCipherSuites TLS cipher suites, null or empty for SecurityUtil.CIPHER_SUITES
+     */
+    public GrpcServer(String bindingAddr, int port, KeyManagerFactory kmf, TrustManagerFactory tmf, String[] tlsProtocols, String[] tlsGroups, String[] tlsCipherSuites, SslProvider sslProvider, ThreadPoolExecutor tpe, boolean useVirtualThread, boolean generateReport, NioStatusListener nioListener, ServerInterceptor... serverInterceptors) {
         this.bindingAddr = bindingAddr;
         this.port = port;
         boolean customTls = tlsProtocols != null || tlsGroups != null || sslProvider != null;
@@ -108,7 +117,7 @@ public class GrpcServer {
             serverCredentials = null;
             try {
                 serverBuilder = NettyServerBuilder.forAddress(new InetSocketAddress(bindingAddr, port))
-                        .sslContext(SslUtil.buildGrpcSslContext(kmf, tmf, tlsProtocols, tlsGroups, sslProvider));
+                        .sslContext(SslUtil.buildGrpcSslContext(kmf, tmf, tlsProtocols, tlsGroups, tlsCipherSuites, sslProvider)); // REF283-11
             } catch (SSLException ex) {
                 throw new IllegalStateException("Failed to initialize gRPC server TLS: " + ex, ex);
             }

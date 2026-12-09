@@ -49,11 +49,7 @@ public class AuthTokenCacheLocalImpl extends SimpleLocalCacheImpl<String, String
 
     @Override
     public Caller oneTimeTokenVerifyAndDestroy(String key) {
-        String json = get(OTT_KEY_PREFIX + key);
-        if (json != null) {
-            delete(OTT_KEY_PREFIX + key);
-            return BeanUtil.fromJson(json, User.class);
-        }
-        return null;
+        String json = getAndDelete(OTT_KEY_PREFIX + key);
+        return json == null ? null : BeanUtil.fromJson(json, User.class);
     }
 }

@@ -294,7 +294,7 @@ public class EncryptorUtil {
 
     public static SecretKey generateSymmetricKey() throws NoSuchAlgorithmException {
         KeyGenerator keyGen = KeyGenerator.getInstance(ALGORITHM_SYMMETRIC_KEY);
-        keyGen.init(ALGORITHM_SYMMETRIC_KEY_BITS, SecureRandom.getInstanceStrong());
+        keyGen.init(ALGORITHM_SYMMETRIC_KEY_BITS, RANDOM); // REF283-10: not getInstanceStrong(), it may block on low-entropy hosts
         return keyGen.generateKey();
     }
 
@@ -618,6 +618,33 @@ public class EncryptorUtil {
 //        return newKeyPair;
 //    }
 
+    /**
+     * REF283-9: Validates the public key file format and returns how to load it:
+     * X509 for a "-----BEGIN PUBLIC KEY-----" PEM, Certificate for an X.509 certificate (PEM "-----BEGIN CERTIFICATE-----" or binary DER).
+     *
+     * @throws IllegalArgumentException for any other format, e.g. a private key
+     */
+    public static KeyFileType detectPublicKeyFileType(File file) throws IOException {
+        byte[] bytes = Files.readAllBytes(file.toPath());
+        String text = new String(bytes, StandardCharsets.ISO_8859_1);
+        if (text.contains("-----BEGIN PUBLIC KEY-----")) {
+            return KeyFileType.X509;
+        }
+        if (text.contains("-----BEGIN CERTIFICATE-----") || text.contains("-----BEGIN TRUSTED CERTIFICATE-----")) {
+            return KeyFileType.Certificate;
+        }
+        if (text.contains("-----BEGIN")) {
+            throw new IllegalArgumentException("Invalid public key file " + file + ": only \"-----BEGIN PUBLIC KEY-----\" or X.509 certificate is supported");
+        }
+        // no PEM header: must be a DER encoded certificate
+        try {
+            CertificateFactory.getInstance("X.509").generateCertificate(new ByteArrayInputStream(bytes));
+            return KeyFileType.Certificate;
+        } catch (CertificateException ex) {
+            throw new IllegalArgumentException("Invalid public key file " + file + ": only \"-----BEGIN PUBLIC KEY-----\" or X.509 certificate is supported", ex);
+        }
+    }
+
     public static PublicKey loadPublicKey(KeyFileType fileType, File publicKeyFile) throws IOException, NoSuchAlgorithmException, InvalidKeySpecException, CertificateException {
         return loadPublicKey(fileType, publicKeyFile, (String) null); // REF283-6: algorithm is detected from the key itself
     }
@@ -733,6 +760,7 @@ public class EncryptorUtil {
                 try (FileInputStream fin = new FileInputStream(publicKeyFile);) {
                     CertificateFactory f = CertificateFactory.getInstance("X.509");
                     X509Certificate certificate = (X509Certificate) f.generateCertificate(fin);
+                    certificate.checkValidity(); // throws CertificateExpiredException / CertificateNotYetValidException
                     publicKey = certificate.getPublicKey();
                 }
                 break;
@@ -740,6 +768,21 @@ public class EncryptorUtil {
                 throw new NoSuchAlgorithmException(fileType.name());
         }
         return publicKey;
+    }
+
+    /**
+     * Describes why a certificate is not valid at the given time (loading a certificate file rejects such a certificate, see {@link X509Certificate#checkValidity()}).
+     *
+     * @return null if the certificate is valid at the given time, otherwise "expired on ..." or "not valid before ..."
+     */
+    public static String certificateValidityProblem(X509Certificate certificate, java.util.Date at) {
+        if (at.after(certificate.getNotAfter())) {
+            return "expired on " + certificate.getNotAfter().toInstant();
+        }
+        if (at.before(certificate.getNotBefore())) {
+            return "not valid before " + certificate.getNotBefore().toInstant();
+        }
+        return null;
     }
 
     public static PublicKey loadX509EncodedPublicKey(byte[] permData) throws NoSuchAlgorithmException, InvalidKeySpecException {
@@ -873,10 +916,13 @@ public class EncryptorUtil {
     // REF283-5
     private static final java.util.concurrent.atomic.AtomicBoolean PQC_WARNED = new java.util.concurrent.atomic.AtomicBoolean();
 
+    // REF283-17: reached while the configs are decrypted, so it is logged after the logging is initialized (see DeferredLog)
+    private static final org.summerboot.jexpress.boot.config.DeferredLog PQC_LOG = org.summerboot.jexpress.boot.config.DeferredLog.of(EncryptorUtil.class);
+
     // REF283-5
     private static void warnQuantumVulnerableOnce(Key key) {
         if (PQC_WARNED.compareAndSet(false, true)) {
-            org.apache.logging.log4j.LogManager.getLogger(EncryptorUtil.class).warn(
+            PQC_LOG.warn(
                     "Asymmetric encryption with {} is vulnerable to 'harvest now, decrypt later' quantum attacks, "
                             + "migrate to post-quantum ML-KEM-1024: set algorithm.Asymmetric=ML-KEM-1024 and re-generate keys",
                     key.getAlgorithm());

@@ -72,6 +72,10 @@ abstract public class MqttClientConfig extends BootConfig {
     @Config(key = ID + ".ssl.Groups", defaultValue = SslUtil.DEFAULT_TLS_GROUPS, desc = SslUtil.DEFAULT_TLS_GROUPS_DESC)
     protected String[] tlsGroups = SslUtil.DEFAULT_TLS_GROUPS.split(",\\s*");
 
+    // REF283-11
+    @Config(key = ID + ".ssl.CipherSuites", desc = SslUtil.CIPHER_SUITES_DESC)
+    protected String[] tlsCipherSuites;
+
     // 2. keystore
     protected static final String KEY_kmf_key = ID + ".ssl.KeyStore";
     protected static final String KEY_kmf_StorePwdKey = ID + ".ssl.KeyStorePwd";
@@ -144,7 +148,7 @@ abstract public class MqttClientConfig extends BootConfig {
             KeyManager[] keyManagers = kmf == null ? null : kmf.getKeyManagers();
             final TrustManager[] trustManagers = tmf == null ? null : tmf.getTrustManagers();
             SslUtil.logEffectiveGroups("MQTT client", "JDK", tlsGroups); // REF283-6
-            socketFactory = new SslConnectionFactory(keyManagers, trustManagers, tlsProtocol, tlsGroups); // REF283-3.P1
+            socketFactory = new SslConnectionFactory(keyManagers, trustManagers, tlsProtocol, tlsCipherSuites, tlsGroups); // REF283-3.P1, REF283-11
         }
     }
 
@@ -200,6 +204,10 @@ abstract public class MqttClientConfig extends BootConfig {
 
     public String[] getTlsGroups() {
         return tlsGroups;
+    }
+
+    public String[] getTlsCipherSuites() {
+        return tlsCipherSuites;
     }
 
     public KeyManagerFactory getKmf() {

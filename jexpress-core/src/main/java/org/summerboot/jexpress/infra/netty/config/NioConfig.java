@@ -110,7 +110,7 @@ public class NioConfig extends BootConfig {
     protected volatile int idleThresholdSecond;
 
     @Config(key = ID + ".defaultRequiredHealthChecks", format = "Leave blank or comment out | REQUIRE_ALL | @HealthCheck.name1, @HealthCheck.name2, ..., @HealthCheck.nameN",
-            desc = "(restart required on change) This configuration can be overridden at code level by @Controller service methods or class with @RequiresHealthCheck annotation: \nLeave blank or comment out (default, ping response 200 OK even if any @HealthCheck fails), \nor REQUIRE_ALL (If any class annotated with @HealthCheck fails the check, ping response 502 Bad Gateway), \nor a list of @HealthCheck.name in CSV format (If any listed @HealthCheck fails the check, ping response 502 Bad Gateway)")
+            desc = "(restart required on change) This configuration can be overridden at code level by @Controller service methods or class with @RequiresHealthCheck annotation:\nLeave blank or comment out (default, ping response 200 OK even if any @HealthCheck fails),\nor REQUIRE_ALL (If any class annotated with @HealthCheck fails the check, ping response 502 Bad Gateway),\nor a list of @HealthCheck.name in CSV format (If any listed @HealthCheck fails the check, ping response 502 Bad Gateway)")
     protected volatile Set<String> defaultRequiredHealthChecks;
 
     protected volatile HealthMonitor.EmptyHealthCheckPolicy emptyHealthCheckPolicy = HealthMonitor.EmptyHealthCheckPolicy.REQUIRE_NONE;
@@ -163,8 +163,8 @@ public class NioConfig extends BootConfig {
     @Config(key = ID + ".ssl.Protocols", defaultValue = SslUtil.DEFAULT_PROTOCOLS, desc = DESC_TLS_PROTOCOL)
     protected String[] tlsProtocols = SslUtil.DEFAULT_PROTOCOLS.split(",\\s*");
 
-    @Config(key = ID + ".ssl.CipherSuites",
-            desc = "use system default cipher suites when not specified")
+    @Config(key = ID + ".ssl.CipherSuites", // REF283-11
+            desc = SslUtil.CIPHER_SUITES_DESC)
     protected String[] tlsCipherSuites;
 
     // REF283-3.P1

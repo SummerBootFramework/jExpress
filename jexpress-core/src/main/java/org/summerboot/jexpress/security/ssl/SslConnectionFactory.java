@@ -37,6 +37,7 @@ import java.security.GeneralSecurityException;
 public class SslConnectionFactory extends SSLSocketFactory {
     protected final SSLSocketFactory sf;
     protected final SSLParameters namedGroupsParameters; // REF283-3.P1
+    protected final String[] cipherSuites; // REF283-11: null means the JDK default
 
     /**
      * Creates an SslConnectionFactory with the specified KeyManagerFactory and TrustManagerFactory.
@@ -68,9 +69,25 @@ public class SslConnectionFactory extends SSLSocketFactory {
      * @param groups TLS key exchange groups in preference order, JDK default if null or empty
      */
     public SslConnectionFactory(KeyManager[] kms, TrustManager[] tms, String protocol, String... groups) throws GeneralSecurityException, IOException {
+        this(kms, tms, protocol, null, true, groups); // REF283-16.12h: hardened cipher suites by default, like the 5-arg one
+    }
+
+    /**
+     * REF283-11
+     *
+     * @param cipherSuites ssl.CipherSuites, null or empty means SecurityUtil.CIPHER_SUITES
+     * @param groups       TLS key exchange groups in preference order, JDK default if null or empty
+     */
+    public SslConnectionFactory(KeyManager[] kms, TrustManager[] tms, String protocol, String[] cipherSuites, String[] groups) throws GeneralSecurityException, IOException {
+        this(kms, tms, protocol, cipherSuites, true, groups); // REF283-11
+    }
+
+    // REF283-11
+    private SslConnectionFactory(KeyManager[] kms, TrustManager[] tms, String protocol, String[] cipherSuites, boolean applyCipherSuites, String[] groups) throws GeneralSecurityException, IOException {
         SSLContext sslCtx = SslUtil.buildSSLContext(kms, tms, protocol == null ? SslUtil.DEFAULT_PROTOCOL : protocol);
         sf = sslCtx.getSocketFactory();
         namedGroupsParameters = SslUtil.buildNamedGroupsParameters(groups); // REF283-3.P1
+        this.cipherSuites = applyCipherSuites ? SslUtil.supportedCipherSuites(cipherSuites, sf.getSupportedCipherSuites()) : null; // REF283-11
     }
 
 
@@ -91,17 +108,35 @@ public class SslConnectionFactory extends SSLSocketFactory {
     public SslConnectionFactory(SSLSocketFactory sf, String... groups) {
         this.sf = sf;
         this.namedGroupsParameters = SslUtil.buildNamedGroupsParameters(groups);
+        this.cipherSuites = null; // REF283-11
+    }
+
+    /**
+     * REF283-11: Creates an SslConnectionFactory with the specified SSLSocketFactory, TLS cipher suites and key exchange groups.
+     *
+     * @param cipherSuites ssl.CipherSuites, null or empty means SecurityUtil.CIPHER_SUITES
+     * @param groups       TLS key exchange groups in preference order, JDK default if null or empty
+     */
+    public SslConnectionFactory(SSLSocketFactory sf, String[] cipherSuites, String[] groups) {
+        this.sf = sf;
+        this.namedGroupsParameters = SslUtil.buildNamedGroupsParameters(groups);
+        this.cipherSuites = SslUtil.supportedCipherSuites(cipherSuites, sf.getSupportedCipherSuites()); // REF283-11
     }
 
     public SSLSocketFactory getSSLSocketFactory() {
         return sf;
     }
 
-    // REF283-3.P1
+    // REF283-3.P1, REF283-11
     protected Socket applyNamedGroups(Socket socket) {
-        if (namedGroupsParameters != null && socket instanceof SSLSocket sslSocket) {
+        if ((namedGroupsParameters != null || cipherSuites != null) && socket instanceof SSLSocket sslSocket) {
             SSLParameters params = sslSocket.getSSLParameters();
-            params.setNamedGroups(namedGroupsParameters.getNamedGroups());
+            if (namedGroupsParameters != null) {
+                params.setNamedGroups(namedGroupsParameters.getNamedGroups());
+            }
+            if (cipherSuites != null) { // REF283-11
+                params.setCipherSuites(cipherSuites);
+            }
             sslSocket.setSSLParameters(params);
         }
         return socket;

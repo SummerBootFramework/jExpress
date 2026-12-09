@@ -170,7 +170,7 @@ public abstract class NioServerHttpRequestHandler extends SimpleChannelInboundHa
                     context.error(err).status(HttpResponseStatus.BAD_REQUEST);
                 } else if (!isDecoderSuccess) {
                     Throwable cause = req.decoderResult().cause();
-                    Err err = new Err(BootErrorCode.NIO_REQUEST_BAD_ENCODING, null, cause == null ? "" : cause.getMessage(), null, cause.toString());
+                    Err err = new Err(BootErrorCode.NIO_REQUEST_BAD_ENCODING, null, cause == null ? "" : cause.getMessage(), null, cause == null ? null : cause.toString()); // REF283-16.12e
                     context.error(err).status(HttpResponseStatus.BAD_REQUEST);
                 } else {
                     String error = GeoIpUtil.callerAddressFilter(context.remoteIP(), nioCfg.getCallerAddressFilterWhitelist(), nioCfg.getCallerAddressFilterBlacklist(), nioCfg.getCallerAddressFilterOption());

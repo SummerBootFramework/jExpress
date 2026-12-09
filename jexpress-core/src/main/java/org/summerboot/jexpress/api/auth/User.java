@@ -48,6 +48,19 @@ public class User implements Serializable, Caller, Comparable<User> {
 
     protected Set<String> groups;
     protected Map<String, Object> customizedFields;
+    protected transient boolean usersRoleMappingEnabled = true;
+
+    /**
+     * REF283-16.1: roles.*.users is matched by uid only for tokens of this service, external-channel callers get roles via groups only.
+     * Serialized with the caller, so a caller restored from a cache (one-time token) keeps the restriction.
+     */
+    public boolean isUsersRoleMappingEnabled() {
+        return usersRoleMappingEnabled;
+    }
+
+    public void setUsersRoleMappingEnabled(boolean usersRoleMappingEnabled) {
+        this.usersRoleMappingEnabled = usersRoleMappingEnabled;
+    }
 
 
     public User(Long id, String uid) {
@@ -245,7 +258,7 @@ public class User implements Serializable, Caller, Comparable<User> {
             return false;
         }
 
-        if (rm.getUsers().contains(uid)) {
+        if (usersRoleMappingEnabled && rm.getUsers().contains(uid)) { // REF283-16.1
             return true;
         }
         return rm.getGroups().stream().anyMatch((group) -> (isInGroup(group)));
