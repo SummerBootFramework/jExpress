@@ -86,7 +86,7 @@ For this service's own tokens, `toJwt` writes the groups to the `groups` claim a
 is on, the groups are also written to and read from `aud`, so tokens issued before this change keep working. Turn it on only until those tokens have expired.
 
 File format and field reference: [0002-jwt-issuers-sample.md](0002-jwt-issuers-sample.md). Usage and benefits: [0002-jwt-multi-issuer.md](0002-jwt-multi-issuer.md)
-([ä¸­æ–‡](0002-jwt-multi-issuer_zh-CN.md)).
+(中文](0002-jwt-multi-issuer_zh-CN.md)).
 
 ## Comparison with Spring Security
 
