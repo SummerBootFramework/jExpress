@@ -39,9 +39,9 @@ public interface JwtAgent {
 
     final class Holder {
         private static volatile JwtAgent current = JwtAgentFactory.create(JwtAgentFactory.DEFAULT);
-                private static volatile Duration acceptedMaxTtl;
+        private static volatile Duration acceptedMaxTtl;
 
-                private Holder() {
+        private Holder() {
         }
     }
 

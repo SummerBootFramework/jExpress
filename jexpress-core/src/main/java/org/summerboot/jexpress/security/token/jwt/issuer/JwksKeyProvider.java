@@ -1,7 +1,6 @@
 package org.summerboot.jexpress.security.token.jwt.issuer;
 
 import org.summerboot.jexpress.boot.config.DeferredLog;
-
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 

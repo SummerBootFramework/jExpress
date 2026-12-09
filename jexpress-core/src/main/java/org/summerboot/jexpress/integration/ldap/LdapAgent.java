@@ -17,9 +17,9 @@
 package org.summerboot.jexpress.integration.ldap;
 
 import org.apache.commons.lang3.StringUtils;
-import org.summerboot.jexpress.boot.config.DeferredLog;
 import org.summerboot.jexpress.api.auth.Authenticator;
 import org.summerboot.jexpress.api.auth.User;
+import org.summerboot.jexpress.boot.config.DeferredLog;
 import org.summerboot.jexpress.boot.lifecycle.auth.AuthenticatorListener;
 import org.summerboot.jexpress.security.SecurityUtil;
 import org.summerboot.jexpress.security.auth.BootAuthenticator;

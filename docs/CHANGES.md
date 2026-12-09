@@ -16,6 +16,7 @@
   `0` to disable (not recommended, logs a warning). Custom `JwtAgent` implementations must implement
   `parseEx(...)` instead of `parse(...)`, see [ADR-0002](adr/0002-jwt-agent-multi-issuer.md).
 
+
 - **Expired / not yet valid X.509 certificate files are rejected at load time** (`EncryptorUtil.loadPublicKey`, used for JWT public keys and `jwt.issuers.file` channels):
   startup fails with `CertificateExpiredException` / `CertificateNotYetValidException`. Renew the certificate, or use a `-----BEGIN PUBLIC KEY-----` file instead.
 - **JWKS / JWT hardening**: JWKS keys that are RSA < 2048 or > 8192 bits, have an even / < 3 / > 32-bit exponent, or EC points not on the curve are skipped; the Nimbus ML-DSA
@@ -25,6 +26,7 @@
   static-RSA suites must be upgraded, or set `ssl.CipherSuites` explicitly (the gRPC client keeps its `ssl.ciphers` key).
 - **Token blacklist keys changed** to `iss|jti` (or `iss|sha256:<token hash>` when `jti` is missing): old blacklist entries (plain `jti`) no longer match, and `tenantId/userId`
   are parsed from `jti` only for own tokens.
+
 
 - **`count.algorithm.SecretKey.iteration` default `310000` → `600000`** (PBKDF2-HMAC-SHA256, OWASP). The value feeds the AES key derivation of
   `EncryptorUtil.encrypt/decrypt(password, ...)` and of
@@ -100,6 +102,7 @@
   back to
   `SigningKeyPwd` when blank, and a missing password now fails with a clear message.
 
+
 - 🔒 **`PqcKemUtil.encrypt`**: the ML-KEM secret now goes through HKDF-SHA256 (salt = header) before it becomes the AES key (envelope VERSION 2); VERSION 1 envelopes are still
   decryptable.
 - 🔒 **Encrypt-then-sign identity binding**: `encryptAndSign(recipientPub, senderPriv, senderPub, data)` / `decryptAndVerify(recipientPriv, recipientPub, senderVerifyKey, signed)`
@@ -107,11 +110,13 @@
   the SHA-256 fingerprints of both public keys as AES-GCM AAD, so signature stripping and re-signing, or redirecting an envelope to another recipient, fails.
   ⚠️ The old 3-argument `encryptAndSign` / `decryptAndVerify` were replaced; envelopes made with them cannot be verified by the new methods.
 
+
 - 🔧 **Native ML-KEM / ML-DSA**: `PqcKemUtil` (KEM, key generation, sender signature) and `MlDsaJwsAlgorithm` now use the JDK 24+ provider when available and keep BouncyCastle as
   the fallback for older
   JDKs; envelopes and signatures stay interoperable between both. The ML-KEM / ML-DSA parameter set is read from the key OID.
 - 🔧 **Two-level key check**: weak keys (RSA < 3072, EC < 384) log a WARN; every other classical keystore key (RSA/EC/EdDSA) logs an INFO that it is quantum-vulnerable regardless of
   size.
+
 
 - 🔧 **Default `algorithm.Asymmetric` changed from `RSA` to `ML-KEM-1024`** (fallback when a key's algorithm cannot be detected). ⚠️ To keep RSA key pairs for encryption set
   `algorithm.Asymmetric=RSA`;
@@ -119,6 +124,7 @@
 - ✨ **Key algorithm auto-detection**: `EncryptorUtil.loadPublicKey/loadPrivateKey` without an explicit algorithm now detect RSA/EC/Ed25519/ML-KEM/ML-DSA from the key's own OID (`detectKeyAlgorithm`);
   `algorithm.Asymmetric` is only the fallback, so ML-DSA JWT keys no longer need it. New `loadPublicKey(PKCS12|JKS, file, password, alias)` reads the certificate public key from a
   real keystore.
+
 
 - 🐛 **ML-KEM / ML-DSA keys loaded from files**: on JDK 24+ the JDK provider returns keys named just `ML-KEM`/`ML-DSA`, which caused `InvalidKeyException` (e.g.
   `algorithm.Asymmetric=ML-KEM-1024`). `PqcKemUtil` and `MlDsaJwsAlgorithm` now re-import such keys into BouncyCastle and detect the parameter set from the key.
@@ -218,7 +224,8 @@ Security audit fixes (findings #1 to #12).
   the channel (logs a `WARN`).
 - REF283-16.3 `HttpClientConfig`: proxy credentials are supplied by a `java.net.Authenticator` that answers proxy challenges only, `Proxy-Authorization` is never added to the default request headers
   (it leaked to the origin through the CONNECT tunnel). BREAKING: `authStrategy=HEADER` now logs a `WARN` and behaves as `AUTHENTICATOR`. `jdk.http.auth.tunneling.disabledSchemes` is set only when the
-  operator has not set it.
+  operator has not set it. It must be set before the first use of `HttpClient.Builder` (e.g. `sslParameters()`): the JDK reads it only once, in the static init of its `HttpClient` `Utils` class, and a
+  later value is ignored, so the proxy answers HTTPS (CONNECT) with `407` and the `Authenticator` is never called (REF283-16.6 exposed this by always calling `sslParameters()`).
 - REF283-16.4 `LdapAgent`: a blank username or an empty password is rejected centrally (no anonymous/unauthenticated bind); `AuthenticatorListener.onLoginRejected/onLoginUserNotFound` now receive
   `LdapAgent.MASKED_PASSWORD` instead of the plaintext password (signature unchanged); a `WARN` is logged when LDAP SSL is not configured (clear-text simple bind); `tenantGroupName` is escaped in all
   LDAP filters.
@@ -258,15 +265,15 @@ logging of the whole framework. Code added by REF283-9 to REF283-16 was doing th
 
 - 💡 **Overview of Directory Structure**
 
-  ```text
-  jexpress-build/                   <-- Root build aggregator POM (packaging: pom)
-  ├── jexpress-dependencies/        <-- Module 1: Bill of Materials (BOM) for dependency management (packaging: pom)
-  ├── jexpress-starter-parent/      <-- Module 2: Parent POM for downstream applications (packaging: pom)
-  ├── jexpress-core/                <-- Module 3: Pure core implementation with clean dependencies (packaging: jar)
-  ├── jexpress-pdf/                 <-- Module 4: Optional PDF & FreeMarker support (iText, openhtmltopdf, PDFBox, Batik overrides)
-  ├── jexpress-starter/             <-- Module 5: Standard OOTB starter (core + enforced security overrides, no PDF)
-  └── jexpress/                     <-- Module 6: [Backward-Compatible Facade] jexpress-starter + jexpress-pdf
-  ```
+ ```text
+ jexpress-build/                   <-- Root build aggregator POM (packaging: pom)
+ ├── jexpress-dependencies/        <-- Module 1: Bill of Materials (BOM) for dependency management (packaging: pom)
+ ├── jexpress-starter-parent/      <-- Module 2: Parent POM for downstream applications (packaging: pom)
+ ├── jexpress-core/                <-- Module 3: Pure core implementation with clean dependencies (packaging: jar)
+ ├── jexpress-pdf/                 <-- Module 4: Optional PDF & FreeMarker support (iText, openhtmltopdf, PDFBox, Batik overrides)
+ ├── jexpress-starter/             <-- Module 5: Standard OOTB starter (core + enforced security overrides, no PDF)
+ └── jexpress/                     <-- Module 6: [Backward-Compatible Facade] jexpress-starter + jexpress-pdf
+ ```
 
 - 📦 **PDF & FreeMarker moved to the new optional module `jexpress-pdf`**
     - Moved from `jexpress-core`: `org.summerboot.jexpress.integration.pdf.*`, `org.summerboot.jexpress.integration.template.freemarker.FreeMarker`, and
@@ -274,12 +281,14 @@ logging of the whole framework. Code added by REF283-9 to REF283-16 was doing th
     - Moved dependencies: `freemarker`, `jsoup`, `iText` (`provided`), `html2pdf` (`provided`), `openhtmltopdf`, `PDFBox`, `xmpbox`, and the Batik/xmlgraphics overrides.
     - `jexpress-core` and `jexpress-starter` no longer bring any PDF/FreeMarker dependencies, so no `<exclusions>` are needed. Applications that use them add:
 
-      ```xml
-      <dependency>
+
+       ```xml
+       <dependency>
           <groupId>org.summerboot</groupId>
           <artifactId>jexpress-pdf</artifactId>
-      </dependency>
-      ```
+       </dependency>
+       ```
+
 
     - The legacy `jexpress` artifact keeps them out of the box (depends on `jexpress-starter` + `jexpress-pdf`). To drop PDF, switch to `jexpress-starter`.
 
@@ -288,33 +297,38 @@ logging of the whole framework. Code added by REF283-9 to REF283-16 was doing th
 - 🔧 **Migration Guide**
     - **Option 1 (Recommended)**: Inherit directly from `jexpress-starter-parent` for out-of-the-box compiler baselines and dependency management:
 
-      ```xml
-      <parent>
+
+       ```xml
+       <parent>
           <groupId>org.summerboot</groupId>
           <artifactId>jexpress-starter-parent</artifactId>
           <version>2.8.3</version>
           <relativePath/>
-      </parent>
+       </parent>
   
-      <dependencies>
+  
+       <dependencies>
           <dependency>
               <groupId>org.summerboot</groupId>
               <artifactId>jexpress-starter</artifactId>
           </dependency>
+  
   
           <!-- Optional: add PDF/FreeMarker support -->
           <dependency>
               <groupId>org.summerboot</groupId>
               <artifactId>jexpress-pdf</artifactId>
           </dependency>
-      </dependencies>
-      ```
+       </dependencies>
+       ```
+
 
     - **Option 2 (Custom Corporate Parent POM)**: If your business application must inherit from a unified internal parent project and cannot modify `<parent>`, import the
       `jexpress-dependencies` BOM:
 
-      ```xml
-      <dependencyManagement>
+
+       ```xml
+       <dependencyManagement>
           <dependencies>
               <dependency>
                   <groupId>org.summerboot</groupId>
@@ -324,25 +338,29 @@ logging of the whole framework. Code added by REF283-9 to REF283-16 was doing th
                   <scope>import</scope>
               </dependency>
           </dependencies>
-      </dependencyManagement>
+       </dependencyManagement>
   
-      <dependencies>
+  
+       <dependencies>
           <dependency>
               <groupId>org.summerboot</groupId>
               <artifactId>jexpress-starter</artifactId>
           </dependency>
-      </dependencies>
-      ```
+       </dependencies>
+       ```
+
 
     - **Option 3 (Seamless `<= 2.8.2` Backward Compatibility)**: Existing applications can upgrade to `2.8.3` without changing coordinates:
 
-      ```xml
-      <dependency>
+
+       ```xml
+       <dependency>
           <groupId>org.summerboot</groupId>
           <artifactId>jexpress</artifactId>
           <version>2.8.3</version>
-      </dependency>
-      ```
+       </dependency>
+       ```
+
 
     - **Option 4 (Shared Library / SDK Development)**: When developing a shared library or SDK (`library-a`) that compiles against jExpress APIs without leaking transitive
       dependencies to downstream
@@ -350,8 +368,9 @@ logging of the whole framework. Code added by REF283-9 to REF283-16 was doing th
       should supply the runtime
       via **Option 1** or **Option 2**):
 
-      ```xml
-      <dependencyManagement>
+
+       ```xml
+       <dependencyManagement>
           <dependencies>
               <dependency>
                   <groupId>org.summerboot</groupId>
@@ -361,16 +380,17 @@ logging of the whole framework. Code added by REF283-9 to REF283-16 was doing th
                   <scope>import</scope>
               </dependency>
           </dependencies>
-      </dependencyManagement>
+       </dependencyManagement>
   
-      <dependencies>
+  
+       <dependencies>
           <dependency>
               <groupId>org.summerboot</groupId>
               <artifactId>jexpress-core</artifactId>
               <scope>provided</scope>
           </dependency>
-      </dependencies>
-      ```
+       </dependencies>
+       ```
 
 ---
 
@@ -379,6 +399,7 @@ logging of the whole framework. Code added by REF283-9 to REF283-16 was doing th
 - ♻️ Dependency Management
 - 🔒 Fixed vulnerabilities from dependencies:
     - [CVE-2022-34169](https://mvnrepository.com/vulnerabilities/CVE-2022-34169)
+
 
 - REF282-1: Properly handle null inputs in HealthMonitor.inspect(null) and BootAuthenticator.getBearerToken(HttpHeaders)
 
@@ -528,22 +549,22 @@ logging of the whole framework. Code added by REF283-9 to REF283-16 was doing th
 ┌──────────────────────────────────────────────┐
 │                    boot                      │ wires everything (only)
 └───────┬──────────────────────┬───────────────┘
-        ▼                      ▼
+       ▼                      ▼
 ┌────────────────────┐  ┌──────────────────────────┐
 │ webserver | infra  │  │        security          │
 │                    │  │        boot.lifecycle    │
 └────┬────────┬──────┘  └──────────────┬───────────┘
-     ▼        ▼                        ▼
+    ▼        ▼                        ▼
 ┌──────────────────────────────────────────────┐
 │               api | annotation               │ models, errors, session
 └──────────────────────────────────────────────┘
-                    ▲
-                    │
+                   ▲
+                   │
 ┌──────────────────────────────────────────────┐
 │                integration                   │ optional adapters
 └──────────────────────────────────────────────┘
-                    ▲
-                    │
+                   ▲
+                   │
 ┌──────────────────────────────────────────────┐
 │                   util                       │ pure helpers, no fw deps
 └──────────────────────────────────────────────┘
@@ -574,7 +595,7 @@ This version contains the complete upstream fix for the vulnerability and additi
 
 #### ✔ Is jExpress Affected?
 
-jExpress relies entirely on Netty’s official HTTP decoders and Log4J, and does **not** implement any custom HTTP parsing or logging logic.  
+jExpress relies entirely on Netty’s official HTTP decoders and Log4J, and does **not** implement any custom HTTP parsing or logging logic.
 Therefore, upgrading Netty to a patched version fully mitigates the vulnerability.
 
 #### 🔧 Recommendation
@@ -722,8 +743,10 @@ New configuration items have been added to set the server-specific idle connecti
     1. run with `-debug`
     2. or caller address is in enabled whitelist or not in enabled blacklist
 
+
 - Config change: `Regex.Prefix` is removed in `CallerAddressFilter`, the whitelist and blacklist no longer need a prefix to mark a value as regex.
     1. `cfg_nio.properties`
+
 
 - removed: `CallerAddressFilter.Regex.Prefix`
 - default value changed: `CallerAddressFilter.option=String` (was `"HostName"`) 2. `cfg_grpc.properties`
@@ -767,74 +790,60 @@ New configuration items have been added to set the server-specific idle connecti
 - **Config removed:** `etc/boot.ini/default.interval.ConfigChangeMonitor`.
 - **Config new:** `etc/boot.ini`
 
-  ```properties
-  #######################
-  # 3. Default Settings #
-  #######################
-  #default.ConfigChangeMonitor.Throttle.Milliseconds=100
-
-  #####################################################
-  # 5.1 Security Settings: keystore type and provider #
-  #####################################################
-  ## keystore type for SSL/TLS, valid values: PKCS12 (default), PKCS11, JCEKS, JKS, BCFKS
-  #keystore.type=PKCS12
-
-  ## keystore provider for SSL/TLS, valid values: null=JDK default, BC (BouncyCastle), SunJSSE, BCFIPS, etc.
-  ## Note: BC will not verify the key password, so it is not recommended for production use.
-  ## Note: BCFIPS is a FIPS compliant provider, which is required by some government applications.
-  #keystore.provider=
-
-  #########################################
-  # 5.2 Security Settings: message digest #
-  #########################################
-  ## SHA3-224, SHA3-256 (default), SHA3-384, SHA3-512, SHA-256, SHA-384, SHA-512, etc.
-  ## Note: MD5 and SHA-1 is a broken or risky cryptographic algorithm, see https://en.wikipedia.org/wiki/SHA-3 (section Comparison of SHA functions)
-  #algorithm.Messagedigest=SHA3-256
-
-  ###################################################################
-  # 5.3 Security Settings: asymmetric key (public/private key pair) #
-  ###################################################################
-  ## Asymmetric key algorithm, valid values: RSA (default), DSA, EC, DiffieHellman, Ed25519, Ed448, etc.
-  #algorithm.Asymmetric=RSA
-
-  ## Asymmetric cipher transformation, valid values: RSA/None/OAEPWithSHA-256AndMGF1Padding (default), RSA/ECB/PKCS1Padding, RSA/ECB/OAEPWithSHA-1AndMGF1Padding, RSA/ECB/OAEPWithSHA-256AndMGF1Padding, DSA/None/PKCS1Padding, EC/None/PKCS1Padding, etc.
-  ## Note: cryptographic algorithm ECB is weak and should not be used: RSA/ECB/PKCS1Padding
-  #transformation.Asymmetric=RSA/None/OAEPWithSHA-256AndMGF1Padding
-
-  ######################################################
-  # 5.4 Security Settings: symmetric key (no password) #
-  ######################################################
-  ## Symmetric key algorithm, valid values: AES (default), DES, DESede, Blowfish, ARCFOUR, ChaCha20, HmacMD5, HmacSHA1, HmacSHA224, HmacSHA256, HmacSHA384, HmacSHA512, HmacSHA512/224, HmacSHA512/256, HmacSHA3-224, HmacSHA3-256, HmacSHA3-384, HmacSHA3-512, RC2, etc.
-  #algorithm.Symmetric=AES
-
-  ## key size in bits for symmetric key generation, algorithms may have different key size requirements.
-  #length.SymmetricKey.Bits=256
-
-  ## Symmetric cipher transformation, valid values: AES/GCM/NoPadding (default, for modern applications), AES/CBC/PKCS5Padding (more compatible with older systems), AES/CBC/NoPadding, AES/CTR/NoPadding, AES/CFB/NoPadding, DES/CBC/PKCS5Padding, DESede/CBC/PKCS5Padding, Blowfish/CBC/PKCS5Padding, etc.
-  ## Note: do not use AES/CBC, and AES/GCM/PKCS5Padding is no longer supported in Java17 - https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/Cipher.html
-  #transformation.Symmetric=AES/GCM/NoPadding
-
-  ## AuthenticationTag size in bits for symmetric key generation, algorithms may have different AuthenticationTag size requirements.
-  #length.SymmetricKey.AuthenticationTag.Bits=128
-
-  ## IV size in bits for symmetric key generation, algorithms may have different IV size requirements.
-  #length.symmetricKey.InitializationVector.Bytes=12
-
-  #####################################################
-  # 5.5 Security Settings: secret key (with password) #
-  #####################################################
-  ## Symmetric key factory generation algorithm, valid values: PBKDF2WithHmacSHA256 (default), PBKDF2WithHmacSHA512, PBKDF2WithHmacSHA1, etc.
-  #algorithm.SecretKey=PBKDF2WithHmacSHA256
-
-  ## key size in bits for symmetric key generation, algorithms may have different key size requirements.
-  #length.algorithm.SecretKey.Bits=256
-
-  ## salt size in bytes for symmetric key generation, algorithms may have different salt size requirements.
-  #length.algorithm.SecretKey.Salt.Bits=16
-
-  ## for symmetric key generation, algorithms may have different iteration requirements.
-  #count.algorithm.SecretKey.iteration=310000
-  ```
+ ```properties
+ #######################
+# 3. Default Settings #
+#######################
+#default.ConfigChangeMonitor.Throttle.Milliseconds=100
+#####################################################
+# 5.1 Security Settings: keystore type and provider #
+#####################################################
+## keystore type for SSL/TLS, valid values: PKCS12 (default), PKCS11, JCEKS, JKS, BCFKS
+#keystore.type=PKCS12
+## keystore provider for SSL/TLS, valid values: null=JDK default, BC (BouncyCastle), SunJSSE, BCFIPS, etc.
+## Note: BC will not verify the key password, so it is not recommended for production use.
+## Note: BCFIPS is a FIPS compliant provider, which is required by some government applications.
+#keystore.provider=
+#########################################
+# 5.2 Security Settings: message digest #
+#########################################
+## SHA3-224, SHA3-256 (default), SHA3-384, SHA3-512, SHA-256, SHA-384, SHA-512, etc.
+## Note: MD5 and SHA-1 is a broken or risky cryptographic algorithm, see https://en.wikipedia.org/wiki/SHA-3 (section Comparison of SHA functions)
+#algorithm.Messagedigest=SHA3-256
+###################################################################
+# 5.3 Security Settings: asymmetric key (public/private key pair) #
+###################################################################
+## Asymmetric key algorithm, valid values: RSA (default), DSA, EC, DiffieHellman, Ed25519, Ed448, etc.
+#algorithm.Asymmetric=RSA
+## Asymmetric cipher transformation, valid values: RSA/None/OAEPWithSHA-256AndMGF1Padding (default), RSA/ECB/PKCS1Padding, RSA/ECB/OAEPWithSHA-1AndMGF1Padding, RSA/ECB/OAEPWithSHA-256AndMGF1Padding, DSA/None/PKCS1Padding, EC/None/PKCS1Padding, etc.
+## Note: cryptographic algorithm ECB is weak and should not be used: RSA/ECB/PKCS1Padding
+#transformation.Asymmetric=RSA/None/OAEPWithSHA-256AndMGF1Padding
+######################################################
+# 5.4 Security Settings: symmetric key (no password) #
+######################################################
+## Symmetric key algorithm, valid values: AES (default), DES, DESede, Blowfish, ARCFOUR, ChaCha20, HmacMD5, HmacSHA1, HmacSHA224, HmacSHA256, HmacSHA384, HmacSHA512, HmacSHA512/224, HmacSHA512/256, HmacSHA3-224, HmacSHA3-256, HmacSHA3-384, HmacSHA3-512, RC2, etc.
+#algorithm.Symmetric=AES
+## key size in bits for symmetric key generation, algorithms may have different key size requirements.
+#length.SymmetricKey.Bits=256
+## Symmetric cipher transformation, valid values: AES/GCM/NoPadding (default, for modern applications), AES/CBC/PKCS5Padding (more compatible with older systems), AES/CBC/NoPadding, AES/CTR/NoPadding, AES/CFB/NoPadding, DES/CBC/PKCS5Padding, DESede/CBC/PKCS5Padding, Blowfish/CBC/PKCS5Padding, etc.
+## Note: do not use AES/CBC, and AES/GCM/PKCS5Padding is no longer supported in Java17 - https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/crypto/Cipher.html
+#transformation.Symmetric=AES/GCM/NoPadding
+## AuthenticationTag size in bits for symmetric key generation, algorithms may have different AuthenticationTag size requirements.
+#length.SymmetricKey.AuthenticationTag.Bits=128
+## IV size in bits for symmetric key generation, algorithms may have different IV size requirements.
+#length.symmetricKey.InitializationVector.Bytes=12
+#####################################################
+# 5.5 Security Settings: secret key (with password) #
+#####################################################
+## Symmetric key factory generation algorithm, valid values: PBKDF2WithHmacSHA256 (default), PBKDF2WithHmacSHA512, PBKDF2WithHmacSHA1, etc.
+#algorithm.SecretKey=PBKDF2WithHmacSHA256
+## key size in bits for symmetric key generation, algorithms may have different key size requirements.
+#length.algorithm.SecretKey.Bits=256
+## salt size in bytes for symmetric key generation, algorithms may have different salt size requirements.
+#length.algorithm.SecretKey.Salt.Bits=16
+## for symmetric key generation, algorithms may have different iteration requirements.
+#count.algorithm.SecretKey.iteration=310000
+ ```
 
 - **Config new:** `cfg_nio.properties`
 - `ping.sync.HealthStatus.requiredHealthChecks`
@@ -855,6 +864,7 @@ New configuration items have been added to set the server-specific idle connecti
 - **Enhancement:** Refactoring `RPCResult`:
     1. Supporting multiple error response types.
     2. Enabled Bean Validation by default.
+
 
 - **Enhancement:** Enabled Bean Validation by default for `@Controller` methods, no need to add `@Valid`.
 - **Enhancement:** `Err` with args.
@@ -1060,3 +1070,4 @@ TODO: JSR356
 - Fixed web server cannot handle invalid file name issue.
 - Fixed `multi-binding-binding` duplicated key issue.
 - Fixed password contains `()` issue.
+

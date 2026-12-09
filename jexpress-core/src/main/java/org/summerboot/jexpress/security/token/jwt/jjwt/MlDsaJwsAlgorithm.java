@@ -167,7 +167,7 @@ public final class MlDsaJwsAlgorithm implements SecureDigestAlgorithm<PrivateKey
     /**
      * Independent of any JWT library, so other implementations (e.g. Nimbus) can use it.
      *
-     * @param privateKey an ML-DSA private key
+     * @param privateKey   an ML-DSA private key
      * @param signingInput the JWS signing input (header.payload)
      * @return the raw signature
      */

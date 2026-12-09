@@ -1,13 +1,20 @@
-
 /*
- * Generates the ML-KEM-1024 sample files used with algorithm.Asymmetric=ML-KEM-1024 (all passwords: changeit):
- * keystore_ml-kem-1024.p12, truststore_ml-kem-1024.p12, jwt_public_ml-kem-1024.key, jwt_private_ml-kem-1024.key
+ * Copyright 2005-2026 Du Law Office - jExpress, The Summer Boot Framework Project
  *
- * Needs BouncyCastle 1.87 (bcprov, bcpkix, bcutil) and JDK 21+, no compilation required (OpenSSL < 3.5 has no ML-KEM):
- *   java -cp "bcprov-jdk18on-1.87.jar;bcpkix-jdk18on-1.87.jar;bcutil-jdk18on-1.87.jar" docs/GenMlKem.java <output dir>
- * Use ':' instead of ';' as the classpath separator on Linux/macOS.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     https://apache.org
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  *
  */
+
 
 import org.bouncycastle.asn1.x500.X500Name;
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
@@ -32,6 +39,15 @@ import java.security.cert.Certificate;
 import java.security.cert.X509Certificate;
 import java.util.Date;
 
+/**
+ * Generates the ML-KEM-1024 sample files used with algorithm.Asymmetric=ML-KEM-1024 (all passwords: changeit):
+ * keystore_ml-kem-1024.p12, truststore_ml-kem-1024.p12, jwt_public_ml-kem-1024.key, jwt_private_ml-kem-1024.key
+ * <p>
+ * Needs BouncyCastle 1.87 (bcprov, bcpkix, bcutil) and JDK 21+, no compilation required (OpenSSL < 3.5 has no ML-KEM):
+ * java -cp "bcprov-jdk18on-1.87.jar;bcpkix-jdk18on-1.87.jar;bcutil-jdk18on-1.87.jar" docs/GenMlKem.java <output dir>
+ * Use ':' instead of ';' as the classpath separator on Linux/macOS.
+ *
+ */
 public class GenMlKem {
 
     /*
