@@ -1,17 +1,19 @@
 /*
- * Copyright 2005-2026 Du Law Office - jExpress, The Summer Boot Framework Project
  *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     https://apache.org
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ *  * Copyright 2005-2026 Du Law Office - jExpress, The Summer Boot Framework Project
+ *  *
+ *  * Licensed under the Apache License, Version 2.0 (the "License");
+ *  * you may not use this file except in compliance with the License.
+ *  * You may obtain a copy of the License at
+ *  *
+ *  *     https://apache.org
+ *  *
+ *  * Unless required by applicable law or agreed to in writing, software
+ *  * distributed under the License is distributed on an "AS IS" BASIS,
+ *  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  * See the License for the specific language governing permissions and
+ *  * limitations under the License.
+ *  *
  *
  */
 package org.summerboot.jexpress.security.token.jwt;
@@ -48,21 +50,20 @@ public class JwtAgentFactory {
             default -> name;
         };
         final String hint = " (valid values: " + ALIAS_JJWT + ", " + ALIAS_NIMBUS + ", or the fully qualified class name of a " + JwtAgent.class.getName() + " implementation)";
-        Class<?> clazz;
+        Class<? extends JwtAgent> clazz;
         try {
             // not initialized yet: the static initializer of a class that is not a JwtAgent must never run because of a configuration value
-            clazz = Class.forName(className, false, JwtAgentFactory.class.getClassLoader());
+            clazz = Class.forName(className, false, JwtAgentFactory.class.getClassLoader()).asSubclass(JwtAgent.class);
         } catch (ClassNotFoundException | LinkageError ex) {
             throw new IllegalArgumentException("JWT implementation not found: " + name + hint + ", error=" + ex, ex);
-        }
-        if (!JwtAgent.class.isAssignableFrom(clazz)) {
-            throw new IllegalArgumentException("JWT implementation " + clazz.getName() + " does not implement " + JwtAgent.class.getName());
+        } catch (ClassCastException ex) {
+            throw new IllegalArgumentException("JWT implementation " + className + " does not implement " + JwtAgent.class.getName() + hint, ex);
         }
         if (clazz.isInterface() || Modifier.isAbstract(clazz.getModifiers())) {
             throw new IllegalArgumentException("JWT implementation " + clazz.getName() + " must be a concrete class");
         }
         try {
-            return (JwtAgent) clazz.getDeclaredConstructor().newInstance();
+            return clazz.getDeclaredConstructor().newInstance();
         } catch (NoSuchMethodException ex) {
             throw new IllegalArgumentException("JWT implementation " + clazz.getName() + " needs a public no-arg constructor", ex);
         } catch (InvocationTargetException ex) {

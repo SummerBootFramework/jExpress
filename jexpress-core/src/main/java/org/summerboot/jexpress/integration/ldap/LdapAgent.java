@@ -1,17 +1,19 @@
 /*
- * Copyright 2005-2026 Du Law Office - jExpress, The Summer Boot Framework Project
  *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     https://apache.org
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ *  * Copyright 2005-2026 Du Law Office - jExpress, The Summer Boot Framework Project
+ *  *
+ *  * Licensed under the Apache License, Version 2.0 (the "License");
+ *  * you may not use this file except in compliance with the License.
+ *  * You may obtain a copy of the License at
+ *  *
+ *  *     https://apache.org
+ *  *
+ *  * Unless required by applicable law or agreed to in writing, software
+ *  * distributed under the License is distributed on an "AS IS" BASIS,
+ *  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  * See the License for the specific language governing permissions and
+ *  * limitations under the License.
+ *  *
  *
  */
 package org.summerboot.jexpress.integration.ldap;
@@ -53,6 +55,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.regex.Matcher;
 
 /**
  * @author Changski Tie Zheng Zhang 张铁铮, 魏泽北, 杜旺财, 杜富贵
@@ -69,14 +72,29 @@ public class LdapAgent implements Closeable {
         //return value;
     }
 
+    /**
+     * REF283-18.1: for a search filter value that is a DN (RFC 4515 escaping loses nothing, a DN with an escaped comma still matches)
+     */
+    protected static String escapeFilterValue(String value) {
+        return SecurityUtil.escapeLDAPFilterValue(value);
+    }
+
+    /**
+     * REF283-18.1: a name that is looked up in a search filter and then used in a DN must be the same string in both,
+     * otherwise the existence check looks for another name than the one that is created
+     */
+    protected static String escapeDNAndQuery(String value) {
+        return escapeQuery(escapeDN(value));
+    }
+
     protected static final DeferredLog log = DeferredLog.of(LdapAgent.class); // REF283-17: used while the configs are loading
 
     public static String replaceO(String dn, String newO) {
-        return dn.replaceFirst("(o=)([^,]*)", "$1" + escapeQuery(newO));
+        return dn.replaceFirst("(o=)([^,]*)", "$1" + Matcher.quoteReplacement(escapeDN(newO)));// REF283-18.1
     }
 
     public static String replaceOU(String dn, String newOU) {
-        return dn.replaceFirst("(ou=)([^,]*)", "$1" + escapeQuery(newOU));
+        return dn.replaceFirst("(ou=)([^,]*)", "$1" + Matcher.quoteReplacement(escapeDN(newOU)));// REF283-18.1
     }
 
     public static LdapAgent build() throws NamingException {
@@ -221,7 +239,7 @@ public class LdapAgent implements Closeable {
     }
 
     public List<Attributes> getUserRoleGroups(String userDN) throws NamingException {
-        userDN = escapeQuery(userDN);// CWE-90 False Positive prove
+        userDN = escapeFilterValue(userDN);// CWE-90 False Positive prove, REF283-18.1: RFC 4515 escaping keeps a DN with an escaped comma intact
         String sFilter = isAD
                 ? "(&(objectClass=group)(member=" + userDN + "))"
                 : "(&(objectClass=groupOfUniqueNames)(uniqueMember=" + userDN + "))";
@@ -431,14 +449,17 @@ public class LdapAgent implements Closeable {
     }
 
     public String createUser(String uid, String pwd, String algorithm, String company, String org, Map<String, String> profile) throws NamingException, NoSuchAlgorithmException {
+        uid = escapeDNAndQuery(uid);// REF283-18.1: the existence check, the DN and the uid attribute must use the same name
+        if (uid == null || uid.isEmpty()) {
+            throw new NamingException("invalid uid");
+        }
         String userDN = this.getDN(uid);
         if (userDN != null) {
             throw new NamingException(uid + " exists");
         }
 
-        uid = escapeQuery(uid);// CWE-90 False Positive prove
-        org = escapeQuery(org);// CWE-90 False Positive prove
-        company = escapeQuery(company);// CWE-90 False Positive prove
+        org = escapeDN(org);// REF283-18.1: these values build a DN, not a search filter
+        company = escapeDN(company);
         userDN =
                 new StringBuilder().append("uid=").append(uid)
                         .append(",ou=").append(org)
@@ -470,11 +491,8 @@ public class LdapAgent implements Closeable {
             });
         }
 
-        try {
-            m_ctx.createSubcontext(userDN, entry);
-        } catch (NameAlreadyBoundException ex) {
-            // ignore
-        }
+        // REF283-18.1: NameAlreadyBoundException is not ignored, the entry that exists now was not created with the given password
+        m_ctx.createSubcontext(userDN, entry);
         return userDN;
     }
 

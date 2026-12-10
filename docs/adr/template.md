@@ -1,4 +1,4 @@
-**English** | [简体中文](template_zh-CN.md)
+**English** | [中文](template_zh-CN.md)
 
 # ADR-NNNN: [Short Title of Solved Problem and Solution]
 

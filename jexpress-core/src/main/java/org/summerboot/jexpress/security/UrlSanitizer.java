@@ -1,17 +1,19 @@
 /*
- * Copyright 2005-2026 Du Law Office - jExpress, The Summer Boot Framework Project
  *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     https://apache.org
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ *  * Copyright 2005-2026 Du Law Office - jExpress, The Summer Boot Framework Project
+ *  *
+ *  * Licensed under the Apache License, Version 2.0 (the "License");
+ *  * you may not use this file except in compliance with the License.
+ *  * You may obtain a copy of the License at
+ *  *
+ *  *     https://apache.org
+ *  *
+ *  * Unless required by applicable law or agreed to in writing, software
+ *  * distributed under the License is distributed on an "AS IS" BASIS,
+ *  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  * See the License for the specific language governing permissions and
+ *  * limitations under the License.
+ *  *
  *
  */
 package org.summerboot.jexpress.security;
@@ -19,6 +21,7 @@ package org.summerboot.jexpress.security;
 import org.apache.commons.io.FilenameUtils;
 import org.apache.tika.utils.StringUtils;
 import org.owasp.encoder.Encode;
+import org.summerboot.jexpress.boot.BootConstants;
 
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
@@ -39,6 +42,10 @@ public class UrlSanitizer {
      * Result: windows/win.ini?q=&lt;script&gt;alert(1)&lt;/script&gt;
      */
     public static UrlSanitized cleanUrl(String url) {
+        return cleanUrl(url, BootConstants.ALLOW_ENCODED_PERCENT_IN_PATH);
+    }
+
+    public static UrlSanitized cleanUrl(String url, boolean allowEncodedPercentInPath) {
         if (url == null || url.isEmpty()) {
             return EMPTY_URL;
         }
@@ -49,7 +56,7 @@ public class UrlSanitizer {
         String queryString = queryStart >= 0 ? url.substring(queryStart + 1) : "";
 
         // 2. Clean path: Remove path traversal using Apache Commons IO
-        String cleanPath = cleanPathTraversal(path);
+        String cleanPath = cleanPathTraversal(path, allowEncodedPercentInPath);
 
         // 3. Clean query string: Sanitize XSS using OWASP Encoder
         String cleanQuery = cleanQueryString(queryString);
@@ -63,21 +70,26 @@ public class UrlSanitizer {
     /**
      * Remove path traversal using Apache Commons IO FilenameUtils
      */
-    private static String cleanPathTraversal(String path) {
+    private static String cleanPathTraversal(String path, boolean allowEncodedPercentInPath) {
         if (path == null || path.isEmpty()) {
             return "";
         }
 
-        // URL decode multiple times (handle %2e%2e, %2f, etc.)
-        String decoded = path;
-        for (int i = 0; i < 5; i++) {
-            try {
-                String next = URLDecoder.decode(decoded, StandardCharsets.UTF_8);
-                if (next.equals(decoded)) break;
-                decoded = next;
-            } catch (Exception e) {
-                break;
-            }
+        // REF283-18.4: decode exactly once and the result is the path that is used, nothing decodes it again.
+        // A '%' left after the decoding is a second encoding layer (%252e) or an invalid escape: rejected, so no
+        // later decoder (proxy, QueryStringDecoder, ...) can turn the checked path into a different one.
+        // allowEncodedPercentInPath=true keeps a literal '%' (sent as %25): only safe while nothing decodes the returned path again.
+        String decoded;
+        try {
+            decoded = URLDecoder.decode(path, StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException e) {
+            return "";
+        }
+        if (!allowEncodedPercentInPath && decoded.indexOf('%') >= 0) {// REF283-18.4
+            return "";
+        }
+        if (hasControlCharacter(decoded)) {// REF283-19.4
+            return "";
         }
 
         // Remove Windows drive letters (C:, D:, etc.)
@@ -94,6 +106,20 @@ public class UrlSanitizer {
         return normalized;
         // Remove leading slashes
         //return normalized.replaceAll("^/+", "");
+    }
+
+    /**
+     * REF283-19.4: a decoded %0d%0a (CR LF) or another control character is never part of a valid path, it would forge lines in the access log (CWE-117)
+     * wherever the decoded path is logged. U+2028 and U+2029 are line breaks for many log viewers and parsers.
+     */
+    private static boolean hasControlCharacter(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (Character.isISOControl(c) || c == '\u2028' || c == '\u2029') {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -144,7 +170,7 @@ public class UrlSanitizer {
         String queryString = queryStart >= 0 ? url.substring(queryStart + 1) : "";
 
         // Clean path
-        String cleanPath = cleanPathTraversal(path);
+        String cleanPath = cleanPathTraversal(path, BootConstants.ALLOW_ENCODED_PERCENT_IN_PATH);
 
         // Aggressively remove XSS patterns from query string
         String cleanQuery = removeXssPatterns(queryString);

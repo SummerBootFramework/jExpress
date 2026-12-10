@@ -1,3 +1,22 @@
+/*
+ *
+ *  * Copyright 2005-2026 Du Law Office - jExpress, The Summer Boot Framework Project
+ *  *
+ *  * Licensed under the Apache License, Version 2.0 (the "License");
+ *  * you may not use this file except in compliance with the License.
+ *  * You may obtain a copy of the License at
+ *  *
+ *  *     https://apache.org
+ *  *
+ *  * Unless required by applicable law or agreed to in writing, software
+ *  * distributed under the License is distributed on an "AS IS" BASIS,
+ *  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  * See the License for the specific language governing permissions and
+ *  * limitations under the License.
+ *  *
+ *
+ */
+
 package org.summerboot.jexpress.security.token.jwt;
 
 import org.bouncycastle.operator.OperatorCreationException;
@@ -17,41 +36,22 @@ import java.time.Duration;
  * <ul>
  * <li>sign/parse without a Key use the keys loaded by {@link #init}, and throw {@link UnsupportedOperationException} if none is configured</li>
  * <li>parse fails with {@link JwtExpiredException} for an expired token, and {@link JwtAuthException} for anything else invalid
- * (bad signature, malformed, alg none, algorithm not matching the key type, no exp or a lifetime above {@link #getAcceptedMaxTtl()})</li>
- * <li>an implementation implements parseEx (verify and convert only), the default parse adds the lifetime check</li>
+ * (bad signature, malformed, alg none, algorithm not matching the key type, no exp or a lifetime above the maxTtl given to init)</li>
+ * <li>an implementation applies {@link JwtClaims#check(Duration)} with the maxTtl given to init before parse returns the claims</li>
+ * <li>every agent holds its own settings, so one application can use several agents for several AuthConfig</li>
  * </ul>
  */
 public interface JwtAgent {
 
     /**
-     * @return the agent selected at startup by {@link #use}, a jjwt one if none was selected
-     */
-    static JwtAgent current() {
-        return Holder.current;
-    }
-
-    /**
-     * @param agent the implementation the framework uses from now on, null restores the default jjwt one
-     */
-    static void use(JwtAgent agent) {
-        Holder.current = agent != null ? agent : JwtAgentFactory.create(JwtAgentFactory.DEFAULT);
-    }
-
-    final class Holder {
-        private static volatile JwtAgent current = JwtAgentFactory.create(JwtAgentFactory.DEFAULT);
-        private static volatile Duration acceptedMaxTtl;
-
-        private Holder() {
-        }
-    }
-
-    /**
      * 1. symmetric key first, 2. asymmetric private key overrides the symmetric signing key,
      * 3. asymmetric public key (PUBLIC KEY PEM or X.509 certificate) overrides the symmetric parser key and sets the kid.
      *
-     * @param symmetricKey base64 encoded HMAC key, nullable
+     * @param symmetricKey   base64 encoded HMAC key, nullable
+     * @param acceptedMaxTtl the longest lifetime (exp - iat) parse accepts, null, zero or negative means no limit
+     * @return this agent
      */
-    void init(String symmetricKey, File privateKeyFile, String privateKeyPwd, File publicKeyFile) throws GeneralSecurityException, IOException, OperatorCreationException;
+    JwtAgent init(String symmetricKey, File privateKeyFile, String privateKeyPwd, File publicKeyFile, Duration acceptedMaxTtl) throws GeneralSecurityException, IOException, OperatorCreationException;
 
     String getKid();
 
@@ -85,42 +85,12 @@ public interface JwtAgent {
     String sign(Key signingKey, JwtClaimsBuilder claims, Duration ttl);
 
     /**
-     * Verifies with the key loaded by init, then applies {@link #getAcceptedMaxTtl()}.
+     * Verifies with the key loaded by init, then applies the maxTtl given to init.
      */
-    default JwtClaims parse(String token) {
-        return parseEx(token).check(getAcceptedMaxTtl());
-    }
+    JwtClaims parse(String token);
 
     /**
      * @param verifyKey SecretKey (HMAC) or PublicKey
      */
-    default JwtClaims parse(Key verifyKey, String token) {
-        return parseEx(verifyKey, token).check(getAcceptedMaxTtl());
-    }
-
-    /**
-     * What an implementation provides: verify the token with the key loaded by init and convert it, without the lifetime check.
-     * Callers use {@link #parse(String)}, which adds the check; an implementation should not override parse.
-     */
-    JwtClaims parseEx(String token);
-
-    /**
-     * @param verifyKey SecretKey (HMAC) or PublicKey
-     * @see #parseEx(String)
-     */
-    JwtClaims parseEx(Key verifyKey, String token);
-
-    /**
-     * @return the longest lifetime (exp - iat) parse accepts, null if not limited; an implementation may override it
-     */
-    default Duration getAcceptedMaxTtl() {
-        return Holder.acceptedMaxTtl;
-    }
-
-    /**
-     * @param maxTtl null, zero or negative means no limit, which is the default until AuthConfig sets jwt.parse.maxTtl.minutes
-     */
-    static void setAcceptedMaxTtl(Duration maxTtl) {
-        Holder.acceptedMaxTtl = maxTtl == null || maxTtl.isZero() || maxTtl.isNegative() ? null : maxTtl;
-    }
+    JwtClaims parse(Key verifyKey, String token);
 }

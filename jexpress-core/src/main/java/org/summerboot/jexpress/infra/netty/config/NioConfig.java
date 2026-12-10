@@ -1,17 +1,19 @@
 /*
- * Copyright 2005-2026 Du Law Office - jExpress, The Summer Boot Framework Project
  *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     https://apache.org
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ *  * Copyright 2005-2026 Du Law Office - jExpress, The Summer Boot Framework Project
+ *  *
+ *  * Licensed under the Apache License, Version 2.0 (the "License");
+ *  * you may not use this file except in compliance with the License.
+ *  * You may obtain a copy of the License at
+ *  *
+ *  *     https://apache.org
+ *  *
+ *  * Unless required by applicable law or agreed to in writing, software
+ *  * distributed under the License is distributed on an "AS IS" BASIS,
+ *  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  * See the License for the specific language governing permissions and
+ *  * limitations under the License.
+ *  *
  *
  */
 package org.summerboot.jexpress.infra.netty.config;
@@ -39,7 +41,6 @@ import java.io.File;
 import java.net.InetSocketAddress;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
@@ -47,7 +48,6 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.TimeZone;
 import java.util.concurrent.ThreadPoolExecutor;
-import java.util.stream.Collectors;
 
 /**
  * @author Changski Tie Zheng Zhang 张铁铮, 魏泽北, 杜旺财, 杜富贵
@@ -178,17 +178,18 @@ public class NioConfig extends BootConfig {
     protected long tlsSessionTimeoutSeconds = 0;
 
     @ConfigHeader(title = "2.2 NIO Security - Filter")
-    @Config(key = ID + ".filter.CallerAddress.option", defaultValue = "String", desc = "Filters the caller's network address by type.\n" +
-            "Valid values (select only one) = String, HostString, HostName, AddressString, HostAddress, AddrHostName, CanonicalHostName")
-    protected volatile GeoIpUtil.CallerAddressFilterOption CallerAddressFilterOption = GeoIpUtil.CallerAddressFilterOption.String;
-    @Config(key = ID + ".filter.CallerAddress.Whitelist", desc = "Caller network addr whitelist in CSV format, example: 127.0.0.1, 192\\\\.168\\\\.1\\\\.")
+    @Config(key = ID + ".filter.CallerAddress.option", defaultValue = "HostAddress", desc = "Filters the caller's network address by type.\n" +
+            "Valid values (select only one) = String, HostString, HostName, AddressString, HostAddress, AddrHostName, CanonicalHostName\n" +
+            "HostAddress (default) is the plain IP address, e.g. 10.0.0.5. String is InetSocketAddress.toString(), e.g. /10.0.0.5:54321, then a whitelist entry must match all of it (REF283-19.3).")
+    protected volatile GeoIpUtil.CallerAddressFilterOption CallerAddressFilterOption = GeoIpUtil.CallerAddressFilterOption.HostAddress;
+    @Config(key = ID + ".filter.CallerAddress.Whitelist", desc = "Caller network addr whitelist in CSV format of fixed values or regex patterns that must match the whole address (REF283-19.3), example: 127.0.0.1, 192\\\\.168\\\\.1\\\\..*")
     protected volatile Set<String> callerAddressFilterWhitelist;
-    @Config(key = ID + ".filter.CallerAddress.Blacklist", desc = "Caller network addr blacklist in CSV format, example: 10.1.1.40, 192\\\\.168\\\\.2\\\\.")
+    @Config(key = ID + ".filter.CallerAddress.Blacklist", desc = "Caller network addr blacklist in CSV format of fixed values or regex patterns that are found anywhere in the address, example: 10.1.1.40, 192\\\\.168\\\\.2\\\\.")
     protected volatile Set<String> callerAddressFilterBlacklist;
 
-    @Config(key = ID + ".filter.Request.Whitelist", desc = "Http Request whitelist in CSV format", format = "CSV of regex patterns targeting Method/Path", example = "^POST/myservice1/.* , /service1/action1/ , /service1/action2")
+    @Config(key = ID + ".filter.Request.Whitelist", desc = "Http Request whitelist in CSV format", format = "CSV of regex patterns that must match the whole Method+Path (REF283-19.3)", example = "POST/myservice1/.* , GET/service1/action1/ , (GET|POST)/service1/action2")
     protected volatile Set<String> requestFilterWhitelist;
-    @Config(key = ID + ".filter.Request.Blacklist", desc = "Http Request blacklist in CSV format", format = "CSV of regex patterns targeting Method/Path", example = "^POST/myservice2/.* , ^DELETE/service2/action1/ , /service2/action2")
+    @Config(key = ID + ".filter.Request.Blacklist", desc = "Http Request blacklist in CSV format", format = "CSV of regex patterns that are found anywhere in Method+Path", example = "^POST/myservice2/.* , ^DELETE/service2/action1/ , /service2/action2")
     protected volatile Set<String> requestFilterBlacklist;
 
     //3.1 Socket api
@@ -464,6 +465,27 @@ public class NioConfig extends BootConfig {
         return serverDefaultResponseHeaders;
     }
 
+    /**
+     * REF283-19.1: the header name is everything after the prefix. It used to be the third dot-separated part of the key, which is always
+     * "DefaultResponseHttpHeaders" (the prefix has two dots), so no configured header (CSP, HSTS, X-Frame-Options, CORS, ...) was sent under its own name.
+     * A blank name or value is skipped.
+     */
+    protected static HttpHeaders parseDefaultResponseHeaders(Properties props) {
+        HttpHeaders headers = new DefaultHttpHeaders();
+        for (String key : props.stringPropertyNames()) {
+            if (!key.startsWith(HEADER_SERVER_RESPONSE)) {
+                continue;
+            }
+            String headerName = key.substring(HEADER_SERVER_RESPONSE.length()).trim();
+            String headerValue = props.getProperty(key);
+            if (headerName.isEmpty() || StringUtils.isBlank(headerValue)) {
+                continue;
+            }
+            headers.set(headerName, headerValue.trim());
+        }
+        return headers;
+    }
+
     protected String docrootDir;
     protected String tempUploadDir;
 
@@ -526,23 +548,7 @@ public class NioConfig extends BootConfig {
         tempUploadDir = rootFolder.getCanonicalPath() + File.separator + tempUpload;
 
         //8. Default NIO Response HTTP Headers
-        serverDefaultResponseHeaders = new DefaultHttpHeaders();
-        Set<String> _keys = props.keySet().stream().map(o -> o.toString()).collect(Collectors.toSet());
-        List<String> keys = new ArrayList<>(_keys);
-        keys.forEach((name) -> {
-            if (name.startsWith(HEADER_SERVER_RESPONSE)) {
-                String[] names = name.split("\\.");
-                String headerName = names[2];
-                if (headerName != null) {
-                    headerName = headerName.trim();
-                }
-                String headerValue = props.getProperty(name);
-                if (headerValue != null) {
-                    headerValue = headerValue.trim();
-                }
-                serverDefaultResponseHeaders.set(headerName, headerValue);
-            }
-        });
+        serverDefaultResponseHeaders = parseDefaultResponseHeaders(props);
 
         //4.2 Netty Performance
         if (nioEventLoopGroupAcceptorSize < 1) {

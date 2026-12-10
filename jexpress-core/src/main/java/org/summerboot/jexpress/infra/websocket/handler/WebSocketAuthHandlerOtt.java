@@ -1,17 +1,19 @@
 /*
- * Copyright 2005-2026 Du Law Office - jExpress, The Summer Boot Framework Project
  *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     https://apache.org
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ *  * Copyright 2005-2026 Du Law Office - jExpress, The Summer Boot Framework Project
+ *  *
+ *  * Licensed under the Apache License, Version 2.0 (the "License");
+ *  * you may not use this file except in compliance with the License.
+ *  * You may obtain a copy of the License at
+ *  *
+ *  *     https://apache.org
+ *  *
+ *  * Unless required by applicable law or agreed to in writing, software
+ *  * distributed under the License is distributed on an "AS IS" BASIS,
+ *  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  * See the License for the specific language governing permissions and
+ *  * limitations under the License.
+ *  *
  *
  */
 package org.summerboot.jexpress.infra.websocket.handler;
@@ -91,7 +93,7 @@ public class WebSocketAuthHandlerOtt extends ChannelInboundHandlerAdapter {
             }
 
 
-            Caller caller = verifyAndDestroyOneTimeToken(oneTimeToken); // verify and consume one-time token
+            Caller caller = verifyAndDestroyOneTimeToken(uriRequested, oneTimeToken); // verify and consume one-time token, REF283-18.7: bound to this WebSocket URI
             if (caller == null) {
                 sendHttpResponse(ctx, request, new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.UNAUTHORIZED));
                 ctx.close();
@@ -171,11 +173,11 @@ public class WebSocketAuthHandlerOtt extends ChannelInboundHandlerAdapter {
     public void initCustomizedPipelines(ChannelHandlerContext ctx, String basename, Class<?> type, String uriRequested, Caller caller) {
     }
 
-    protected Caller verifyAndDestroyOneTimeToken(String oneTimeToken) {
+    protected Caller verifyAndDestroyOneTimeToken(String wsURI, String oneTimeToken) {
         if (authenticator == null) {
             return null;
         }
-        return authenticator.oneTimeTokenVerifyAndDestroy(oneTimeToken);
+        return authenticator.oneTimeTokenVerifyAndDestroy(wsURI, oneTimeToken);
     }
 
     protected void sendHttpResponse(ChannelHandlerContext ctx, FullHttpRequest req, FullHttpResponse res) {

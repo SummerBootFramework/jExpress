@@ -1,17 +1,19 @@
 /*
- * Copyright 2005-2026 Du Law Office - jExpress, The Summer Boot Framework Project
  *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     https://apache.org
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ *  * Copyright 2005-2026 Du Law Office - jExpress, The Summer Boot Framework Project
+ *  *
+ *  * Licensed under the Apache License, Version 2.0 (the "License");
+ *  * you may not use this file except in compliance with the License.
+ *  * You may obtain a copy of the License at
+ *  *
+ *  *     https://apache.org
+ *  *
+ *  * Unless required by applicable law or agreed to in writing, software
+ *  * distributed under the License is distributed on an "AS IS" BASIS,
+ *  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  * See the License for the specific language governing permissions and
+ *  * limitations under the License.
+ *  *
  *
  */
 package org.summerboot.jexpress.security.auth.config;
@@ -21,6 +23,7 @@ import org.apache.tika.utils.StringUtils;
 import org.bouncycastle.operator.OperatorCreationException;
 import org.summerboot.jexpress.annotation.config.Config;
 import org.summerboot.jexpress.annotation.config.ConfigHeader;
+import org.summerboot.jexpress.boot.BackOffice;
 import org.summerboot.jexpress.boot.BootConstants;
 import org.summerboot.jexpress.boot.config.BootConfig;
 import org.summerboot.jexpress.boot.config.ConfigUtil;
@@ -32,7 +35,7 @@ import org.summerboot.jexpress.security.ssl.SslUtil;
 import org.summerboot.jexpress.security.token.jwt.JwtAgent;
 import org.summerboot.jexpress.security.token.jwt.JwtAgentFactory;
 import org.summerboot.jexpress.security.token.jwt.JwtClaims;
-import org.summerboot.jexpress.security.token.jwt.issuer.JwtIssuerConfigLoader;
+import org.summerboot.jexpress.security.token.jwt.issuer.JwtIssuerConfig;
 import org.summerboot.jexpress.security.token.jwt.issuer.MultiIssuerJwtAgent;
 
 import javax.net.ssl.KeyManagerFactory;
@@ -61,6 +64,8 @@ public class AuthConfig extends BootConfig {
     }
 
     public static final AuthConfig cfg = new AuthConfig();
+
+    private volatile JwtAgent jwtAgent = JwtAgentFactory.create(JwtAgentFactory.DEFAULT);
 
     protected AuthConfig() {
         reset();
@@ -237,8 +242,25 @@ public class AuthConfig extends BootConfig {
     protected volatile int jwtTTLMinutes;
 
     // REF283-9
-    @Config(key = "jwt.issuer")
+    @Config(key = "jwt.issuer", desc = "the iss written into every token issued by this service, and required in every token with iss (a token without it is rejected). Default is the value of @Version of the Main class.")
     protected volatile String jwtIssuer;
+
+    // REF283-18.6
+    @Config(key = "jwt.audience",
+            desc = "REF283-18.6: the aud written into every token issued by this service, and required in every token without iss or with iss equal to jwt.issuer (a token without it is rejected). "
+                    + "Default is the value of jwt.issuer. An override of Authenticator.toJwt must keep the aud.")
+    protected volatile String jwtAudience;
+    // REF283-14
+    @Config(key = "jwt.groupsClaim", defaultValue = "groups",
+            desc = "REF283-14: the JWT claim that carries the groups of the caller: written into the tokens issued by this service, and the default groupsClaim of every issuer channel in jwt.issuers.file. "
+                    + "It must not be blank or aud (aud identifies the recipient), otherwise the default groups is used. The aud of another issuer is never used as groups.")
+    protected volatile String jwtGroupsClaim = JwtIssuerConfig.DEFAULT_GROUPS_CLAIM;
+
+    // REF283-14
+    @Config(key = "jwt.copyAudToGroupsClaim", defaultValue = "false",
+            desc = "REF283-14: temporary switch for the groups of this service's own tokens. true: fromJwt also reads the groups from aud "
+                    + "(tokens issued before REF283-14 have the groups only in aud). New tokens never carry the groups in aud. Set it to true only until those old tokens have expired, false (default): aud is never used as groups.")
+    protected volatile boolean jwtCopyAudToGroupsClaim = false;
 
     @Config(key = JwtClaims.CONFIG_KEY, defaultValue = "21600",
             desc = "Maximum lifetime (exp - iat) in minutes of every JWT that is accepted, including tokens of other issuers. A token without exp, or living longer than this, is rejected with an "
@@ -250,9 +272,9 @@ public class AuthConfig extends BootConfig {
             JwtClaims.ID + ", " + JwtClaims.ISSUER + ", " + JwtClaims.SUBJECT + ", " + JwtClaims.AUDIENCE + ", " + JwtClaims.ISSUED_AT + ", " + JwtClaims.EXPIRATION + ", " + JwtClaims.NOT_BEFORE +
             ", and customized fields")
     protected volatile String jwtFilterKey;
-    @Config(key = "jwt.filter.Whitelist", desc = "Whitelist in CSV format", format = "fixedvalue1, fixedvalue2, regex1, regex2", example = "abcd.1234.efg, .*1234.*")
+    @Config(key = "jwt.filter.Whitelist", desc = "Whitelist in CSV format, a regex must match the whole attribute value (REF283-19.3)", format = "fixedvalue1, fixedvalue2, regex1, regex2", example = "abcd.1234.efg, .*1234.*")
     protected volatile Set<String> jwtFilterWhitelist;
-    @Config(key = "jwt.filter.Blacklist", desc = "Whitelist in CSV format", format = "fixedvalue1, fixedvalue2, regex1, regex2", example = "abcd.1234.efg, .*1234.*")
+    @Config(key = "jwt.filter.Blacklist", desc = "Blacklist in CSV format, a regex is found anywhere in the attribute value", format = "fixedvalue1, fixedvalue2, regex1, regex2", example = "abcd.1234.efg, .*1234.*")
     protected volatile Set<String> jwtFilterBlacklist;
 
     @Config(key = "OneTimeToken.ttl.seconds", defaultValue = "10", desc = "WebSocket One-Time Token TTL in seconds")
@@ -330,21 +352,23 @@ public class AuthConfig extends BootConfig {
         if (publicKeyFile != null) {
             createIfNotExist(JWT_PUBLIC_KEY_FILE, JWT_PUBLIC_KEY_FILE);
         }
-        // REF283-9: JWT: added Nimbus JOSE + JWT support (HMAC/RSA/EC/ML-DSA) via `jwt.impl=nimbus` and `com.nimbusds:nimbus-jose-jwt` on the classpath. The default is still `jjwt`.
-        JwtAgent jwtAgent = JwtAgentFactory.create(jwtImpl);
-        jwtAgent.init(symmetricKey, privateKeyFile, privateKeyPwd, publicKeyFile);
-        if (jwtIssuersFile != null) {
-            // tokens of other issuers: whitelisted by iss, kid and algorithm; tokens without iss or with this service's jwt.issuer keep using the keys above
-            jwtAgent = MultiIssuerJwtAgent.create(jwtAgent, getJwtIssuer(), JwtIssuerConfigLoader.load(jwtIssuersFile));
+
+        if (jwtIssuer == null || jwtIssuer.isBlank()) {
+            jwtIssuer = BackOffice.agent.getVersion();
         }
-        JwtAgent.use(jwtAgent);
+
+        // REF283-9: JWT: added Nimbus JOSE + JWT support (HMAC/RSA/EC/ML-DSA) via `jwt.impl=nimbus` and `com.nimbusds:nimbus-jose-jwt` on the classpath. The default is still `jjwt`.
         if (jwtAcceptedMaxTtlMinutes < 0) {
             helper.addError(JwtClaims.CONFIG_KEY + " must not be negative: " + jwtAcceptedMaxTtlMinutes, null);
         } else if (jwtAcceptedMaxTtlMinutes == 0) {
             warnAfterLoad("SECURITY WARNING: {}=0 disables the JWT lifetime check, tokens without exp or with a very distant exp are accepted", JwtClaims.CONFIG_KEY); // REF283-17
         }
-        JwtAgent.setAcceptedMaxTtl(Duration.ofMinutes(jwtAcceptedMaxTtlMinutes));
-
+        JwtAgent agent = JwtAgentFactory.create(jwtImpl)
+                .init(symmetricKey, privateKeyFile, privateKeyPwd, publicKeyFile, Duration.ofMinutes(jwtAcceptedMaxTtlMinutes));
+        if (getJwtAudience() == null) {
+            helper.addError("REF283-18.6: jwt.audience or jwt.issuer is required, the tokens issued by this service must carry an aud", null);
+        }
+        jwtAgent = MultiIssuerJwtAgent.create(agent, jwtIssuer, getJwtAudience(), jwtIssuersFile, getJwtGroupsClaim());
         // pre-compile regexes for whitelist and blacklist
         if (jwtFilterWhitelist != null) {
             for (String regex : jwtFilterWhitelist) {
@@ -452,7 +476,54 @@ public class AuthConfig extends BootConfig {
     }
 
     public String getJwtIssuer() {
+        return jwtIssuer;
+    }
+
+    /**
+     * REF283-18.6
+     *
+     * @return jwt.audience, or jwt.issuer if it is blank, null if both are blank
+     */
+    public String getJwtAudience() {
+        if (jwtAudience != null && !jwtAudience.isBlank()) {
+            return jwtAudience.trim();
+        }
         return jwtIssuer == null || jwtIssuer.isBlank() ? null : jwtIssuer.trim();
+    }
+
+    public File getJwtIssuersFile() {
+        return jwtIssuersFile;
+    }
+
+    public int getJwtAcceptedMaxTtlMinutes() {
+        return jwtAcceptedMaxTtlMinutes;
+    }
+
+    public String getJwtImpl() {
+        return jwtImpl;
+    }
+
+    /**
+     * REF283-14
+     */
+    public String getJwtGroupsClaim() {
+        String claim = jwtGroupsClaim == null ? "" : jwtGroupsClaim.trim();
+        return claim.isEmpty() || JwtClaims.AUDIENCE.equals(claim) ? JwtIssuerConfig.DEFAULT_GROUPS_CLAIM : claim;
+    }
+
+    /**
+     * REF283-14
+     */
+    public boolean isJwtCopyAudToGroupsClaim() {
+        return jwtCopyAudToGroupsClaim;
+    }
+
+    /**
+     * @return the agent built from this config, an unconfigured jjwt one until the config is loaded
+     */
+    @JsonIgnore
+    public JwtAgent getJwtAgent() {
+        return jwtAgent;
     }
 
     public int getJwtTTLMinutes() {

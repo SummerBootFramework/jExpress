@@ -1,17 +1,19 @@
 /*
- * Copyright 2005-2026 Du Law Office - jExpress, The Summer Boot Framework Project
  *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     https://apache.org
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ *  * Copyright 2005-2026 Du Law Office - jExpress, The Summer Boot Framework Project
+ *  *
+ *  * Licensed under the Apache License, Version 2.0 (the "License");
+ *  * you may not use this file except in compliance with the License.
+ *  * You may obtain a copy of the License at
+ *  *
+ *  *     https://apache.org
+ *  *
+ *  * Unless required by applicable law or agreed to in writing, software
+ *  * distributed under the License is distributed on an "AS IS" BASIS,
+ *  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  * See the License for the specific language governing permissions and
+ *  * limitations under the License.
+ *  *
  *
  */
 package org.summerboot.jexpress.infra.grpc.server.config;
@@ -78,11 +80,12 @@ public class GrpcServerConfig extends BootConfig {
     @Config(key = ID + ".idleEventMonitor.threshold.second", defaultValue = "59", desc = "Idle timeout threshold in seconds before triggering an idle event (AppLifecycleHandler.onIdle(IdleEventMonitor idleEventMonitor)) when no incoming gRPC requests are received.")
     protected volatile int idleThresholdSecond;
 
-    @Config(key = ID + ".CallerAddressFilter.option", defaultValue = "String", desc = "Valid values (select only one) = String, HostString, HostName, AddressString, HostAddress, AddrHostName, CanonicalHostName")
-    protected volatile GeoIpUtil.CallerAddressFilterOption CallerAddressFilterOption = GeoIpUtil.CallerAddressFilterOption.String;
-    @Config(key = ID + ".CallerAddressFilter.Whitelist", desc = "Whitelist in CSV format, example: 127.0.0.1, 192\\\\.168\\\\.1\\\\.")
+    @Config(key = ID + ".CallerAddressFilter.option", defaultValue = "HostAddress", desc = "Valid values (select only one) = String, HostString, HostName, AddressString, HostAddress, AddrHostName, CanonicalHostName\n"
+            + "HostAddress (default) is the plain IP address, e.g. 10.0.0.5. String is InetSocketAddress.toString(), e.g. /10.0.0.5:54321, then a whitelist entry must match all of it (REF283-19.3).")
+    protected volatile GeoIpUtil.CallerAddressFilterOption CallerAddressFilterOption = GeoIpUtil.CallerAddressFilterOption.HostAddress;
+    @Config(key = ID + ".CallerAddressFilter.Whitelist", desc = "Whitelist in CSV format of fixed values or regex patterns that must match the whole address (REF283-19.3), example: 127.0.0.1, 192\\\\.168\\\\.1\\\\..*")
     protected volatile Set<String> callerAddressFilterWhitelist;
-    @Config(key = ID + ".CallerAddressFilter.Blacklist", desc = "Blacklist in CSV format, example: 10.1.1.40, 192\\\\.168\\\\.2\\\\.")
+    @Config(key = ID + ".CallerAddressFilter.Blacklist", desc = "Blacklist in CSV format of fixed values or regex patterns that are found anywhere in the address, example: 10.1.1.40, 192\\\\.168\\\\.2\\\\.")
     protected volatile Set<String> callerAddressFilterBlacklist;
 
     @Config(key = ID + ".pool.BizExecutor.mode", defaultValue = "VirtualThread",
@@ -205,7 +208,7 @@ public class GrpcServerConfig extends BootConfig {
 
     @Override
     protected void preLoad(File cfgFile, boolean isReal, ConfigUtil helper, Properties props) {
-        createIfNotExist(FILENAME_SRC_TRUSTSTORE, FILENAME_KEYSTORE);
+        createIfNotExist(FILENAME_KEYSTORE, FILENAME_KEYSTORE);
         createIfNotExist(FILENAME_SRC_TRUSTSTORE, FILENAME_TRUSTSTORE_4SERVER);
     }
 

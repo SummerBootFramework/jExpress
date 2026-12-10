@@ -1,17 +1,19 @@
 /*
- * Copyright 2005-2026 Du Law Office - jExpress, The Summer Boot Framework Project
  *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     https://apache.org
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ *  * Copyright 2005-2026 Du Law Office - jExpress, The Summer Boot Framework Project
+ *  *
+ *  * Licensed under the Apache License, Version 2.0 (the "License");
+ *  * you may not use this file except in compliance with the License.
+ *  * You may obtain a copy of the License at
+ *  *
+ *  *     https://apache.org
+ *  *
+ *  * Unless required by applicable law or agreed to in writing, software
+ *  * distributed under the License is distributed on an "AS IS" BASIS,
+ *  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  * See the License for the specific language governing permissions and
+ *  * limitations under the License.
+ *  *
  *
  */
 package org.summerboot.jexpress.boot;
@@ -44,7 +46,7 @@ import org.summerboot.jexpress.integration.HealthMonitor;
 import org.summerboot.jexpress.integration.scheduling.quartz.QuartzUtil;
 import org.summerboot.jexpress.security.EncryptorUtil;
 import org.summerboot.jexpress.security.SecurityUtil;
-import org.summerboot.jexpress.security.token.jwt.JwtAgent;
+import org.summerboot.jexpress.security.auth.config.AuthConfig;
 import org.summerboot.jexpress.util.format.FormatterUtil;
 import org.summerboot.jexpress.util.i18n.I18n;
 import org.summerboot.jexpress.util.io.PropertiesFile;
@@ -334,7 +336,7 @@ abstract public class SummerBigBang extends SummerSingularity {
             String algorithm = cli.getOptionValue(BootConstants.CLI_JWT);// <HS256, HS384, HS512>
             String jwt;
             try {
-                jwt = JwtAgent.current().generateHmacKey(algorithm); // REF283-9
+                jwt = AuthConfig.cfg.getJwtAgent().generateHmacKey(algorithm); // REF283-9
             } catch (IllegalArgumentException ex) {
                 System.out.println("invalid -" + BootConstants.CLI_JWT + " value: " + algorithm + ", valid -" + BootConstants.CLI_JWT + " values: <HS256, HS384, HS512>");
                 return false;

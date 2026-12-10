@@ -1,17 +1,19 @@
 /*
- * Copyright 2005-2026 Du Law Office - jExpress, The Summer Boot Framework Project
  *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     https://apache.org
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ *  * Copyright 2005-2026 Du Law Office - jExpress, The Summer Boot Framework Project
+ *  *
+ *  * Licensed under the Apache License, Version 2.0 (the "License");
+ *  * you may not use this file except in compliance with the License.
+ *  * You may obtain a copy of the License at
+ *  *
+ *  *     https://apache.org
+ *  *
+ *  * Unless required by applicable law or agreed to in writing, software
+ *  * distributed under the License is distributed on an "AS IS" BASIS,
+ *  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  * See the License for the specific language governing permissions and
+ *  * limitations under the License.
+ *  *
  *
  */
 package org.summerboot.jexpress.api.web;
@@ -125,6 +127,7 @@ public abstract class BootHttpFileUploadHandler<T> extends SimpleChannelInboundH
     protected void channelRead0(final ChannelHandlerContext ctx, final HttpObject httpObject) throws IOException {
         if (httpObject instanceof HttpRequest) {
             request = (HttpRequest) httpObject;
+            reset();// REF283-18.3: nothing of the previous request on this keep-alive connection survives
             isMultipart = MultipartUtil.isMultipart(request);
             if (isMultipart) {
                 //NioCounter.COUNTER_HIT.incrementAndGet();
@@ -180,6 +183,9 @@ public abstract class BootHttpFileUploadHandler<T> extends SimpleChannelInboundH
         }
         httpDecoder = null;
         partialContent = null;
+        params = null;// REF283-18.3
+        caller = null;
+        originalFileName = null;
     }
 
     protected boolean onPartialChunk(ChannelHandlerContext ctx, long maxAllowedSize) {

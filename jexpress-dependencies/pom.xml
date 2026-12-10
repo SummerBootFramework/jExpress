@@ -51,7 +51,7 @@
         <bouncycastle.version>1.87</bouncycastle.version>
         <!-- JWT -->
         <jjwt.version>0.13.0</jjwt.version>
-        <nimbus-jose-jwt.version>10.11</nimbus-jose-jwt.version>
+        <nimbus-jose-jwt.version>10.11.1</nimbus-jose-jwt.version>
         <!-- NIO Netty -->
         <netty.version>4.2.22.Final</netty.version>
 
@@ -62,7 +62,7 @@
         <!-- gRPC and protobuf -->
         <grpc.version>1.86.0</grpc.version>
 
-        <protobuf.version>4.36.2</protobuf.version>
+        <protobuf.version>4.37.0</protobuf.version>
         <!-- Web JAX-RS -->
         <swagger.core.version>3.0.0</swagger.core.version>
         <!-- MIME-Type -->

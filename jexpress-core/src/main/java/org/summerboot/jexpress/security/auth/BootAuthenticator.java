@@ -1,17 +1,19 @@
 /*
- * Copyright 2005-2026 Du Law Office - jExpress, The Summer Boot Framework Project
  *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     https://apache.org
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ *  * Copyright 2005-2026 Du Law Office - jExpress, The Summer Boot Framework Project
+ *  *
+ *  * Licensed under the Apache License, Version 2.0 (the "License");
+ *  * you may not use this file except in compliance with the License.
+ *  * You may obtain a copy of the License at
+ *  *
+ *  *     https://apache.org
+ *  *
+ *  * Unless required by applicable law or agreed to in writing, software
+ *  * distributed under the License is distributed on an "AS IS" BASIS,
+ *  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  * See the License for the specific language governing permissions and
+ *  * limitations under the License.
+ *  *
  *
  */
 package org.summerboot.jexpress.security.auth;
@@ -31,7 +33,6 @@ import org.summerboot.jexpress.api.common.BootPoi;
 import org.summerboot.jexpress.api.common.Err;
 import org.summerboot.jexpress.api.common.RequestProcessor;
 import org.summerboot.jexpress.api.common.SessionContext;
-import org.summerboot.jexpress.boot.BackOffice;
 import org.summerboot.jexpress.boot.BootConstants;
 import org.summerboot.jexpress.boot.lifecycle.auth.AuthenticatorListener;
 import org.summerboot.jexpress.infra.netty.util.NioHttpUtil;
@@ -106,7 +107,7 @@ public abstract class BootAuthenticator implements Authenticator {
         //5. create JWT
         // override caller TTL if validForMinutes is greater than 0
         Duration tokenTTL = Duration.ofMinutes(validForMinutes);
-        String token = JwtAgent.current().sign(builder, tokenTTL); // REF283-9
+        String token = AuthConfig.cfg.getJwtAgent().sign(builder, tokenTTL); // REF283-9
         if (authenticatorListener != null) {
             authenticatorListener.onLoginSuccess(caller.getUid(), token);
         }
@@ -123,14 +124,6 @@ public abstract class BootAuthenticator implements Authenticator {
      * @throws NamingException
      */
     abstract protected Caller authenticate(String username, String password, Object metaData, AuthenticatorListener listener, final SessionContext context) throws NamingException;
-
-    /**
-     * REF283-14: temporary switch for the groups of this service's own tokens, set by jwt.copyAudToGroupsClaim in BackOffice (5.7).
-     * true: toJwt also writes the groups to aud and fromJwt also reads the groups from aud (tokens issued before REF283-14 have the groups only in aud).
-     * false (default): aud is not used for groups. Turn it on only until all such tokens have expired.
-     */
-    static final boolean COPY_AUD_TO_GROUPS_CLAIM = BackOffice.agent.isJwtCopyAudToGroupsClaim();
-    private static final String OWN_GROUPS_CLAIM = JwtIssuerConfig.DEFAULT_GROUPS_CLAIM;
 
     /**
      * REF283-9: Convert Caller to auth token, override this method to implement
@@ -155,11 +148,15 @@ public abstract class BootAuthenticator implements Authenticator {
         builder.id(jti)
                 .issuer(issuer)
                 .subject(userName);
-        if (COPY_AUD_TO_GROUPS_CLAIM) { // REF283-14
-            builder.audience(groups); // REF283-9
+        String audience = AuthConfig.cfg.getJwtAudience(); // REF283-18.6
+        if (audience != null) {
+            builder.audience(Set.of(audience));
         }
+        /*if (AuthConfig.cfg.isJwtCopyAudToGroupsClaim()) { // REF283-14
+            builder.audience(groups); // REF283-9
+        }*/
         if (groups != null && !groups.isEmpty()) {
-            builder.claim(OWN_GROUPS_CLAIM, new ArrayList<>(groups)); // REF283-14
+            builder.claim(AuthConfig.cfg.getJwtGroupsClaim(), new ArrayList<>(groups)); // REF283-14
         }
 //        if (caller.getId() != null) {
 //            builder.claim(KEY_CALLERID, caller.getId());
@@ -188,7 +185,7 @@ public abstract class BootAuthenticator implements Authenticator {
     }
 
     public static JwtClaims parseJWT(String jwt) {
-        return JwtAgent.current().parse(jwt); // REF283-9
+        return AuthConfig.cfg.getJwtAgent().parse(jwt); // REF283-9
     }
 
     //    private static final String KEY_CALLERID = "callerId";
@@ -203,7 +200,7 @@ public abstract class BootAuthenticator implements Authenticator {
      * @return Caller
      */
     public static Caller fromJwt(JwtClaims claims) {
-        JwtAgent agent = JwtAgent.current();
+        JwtAgent agent = AuthConfig.cfg.getJwtAgent();
         JwtIssuerConfig channel = agent instanceof MultiIssuerJwtAgent m ? m.channelConfig(claims.getIssuer()) : null; // REF283-14
         return fromJwt(claims, AuthConfig.cfg.getJwtIssuer(), channel);
     }
@@ -274,13 +271,14 @@ public abstract class BootAuthenticator implements Authenticator {
         caller.setUsersRoleMappingEnabled(own); // REF283-16.1
 
         // REF283-14: groups come from the groups claim, never from aud of another issuer
-        String groupsClaim = own ? OWN_GROUPS_CLAIM : channel == null ? null : channel.groupsClaim();
+        String groupsClaim = own ? AuthConfig.cfg.getJwtGroupsClaim() : channel == null ? null : channel.groupsClaim();
         if (own) {
-            claims.getStringSet(OWN_GROUPS_CLAIM).forEach(caller::addGroup);
+            claims.getStringSet(groupsClaim).forEach(caller::addGroup);
         } else if (channel != null) {
             channel.resolveGroups(claims).forEach(caller::addGroup);
         }
-        if (own && COPY_AUD_TO_GROUPS_CLAIM) {
+        // REF283-14: jwt.copyAudToGroupsClaim (AuthConfig) is read-only: tokens issued before REF283-14 have the groups only in aud, toJwt never writes aud
+        if (own && AuthConfig.cfg.isJwtCopyAudToGroupsClaim()) {
             for (String group : audience) {
                 caller.addGroup(group);
                 if (BootConstants.CFG_JWT_AUD_AS_CSV && audience.size() == 1) {
@@ -506,6 +504,10 @@ public abstract class BootAuthenticator implements Authenticator {
             return null;
         }
 
+        if (StringUtils.isBlank(wsURI)) { // REF283-18.7
+            context.status(HttpResponseStatus.BAD_REQUEST).error(new Err(BootErrorCode.BAD_REQUEST_DATA, null, "wsURI is required", null));
+            return null;
+        }
         String errorMsg = oneTimeTokenAuthorize(wsURI, caller, context);
         if (errorMsg != null) {
             context.status(HttpResponseStatus.FORBIDDEN)
@@ -513,8 +515,20 @@ public abstract class BootAuthenticator implements Authenticator {
             return null; // REF283-16.5
         }
         String ott = SecurityUtil.generateOneTimeToken();
-        authTokenCache.oneTimeTokenPut(ott, caller, Duration.ofSeconds(AuthConfig.cfg.getOttTtlSeconds()).toMillis());
+        authTokenCache.oneTimeTokenPut(ottCacheKey(wsURI, ott), caller, Duration.ofSeconds(AuthConfig.cfg.getOttTtlSeconds()).toMillis());
         return ott;
+    }
+
+    /**
+     * REF283-18.7: the one-time token is bound to the wsURI it was authorized for, so it cannot be redeemed at another WebSocket endpoint.
+     * The wsURI is hashed to keep the key unambiguous, a trailing / is ignored.
+     */
+    protected static String ottCacheKey(String wsURI, String oneTimeToken) {
+        String uri = wsURI == null ? "" : wsURI.trim();
+        while (uri.endsWith("/")) {
+            uri = uri.substring(0, uri.length() - 1);
+        }
+        return HexFormat.of().formatHex(sha256(uri)) + ":" + oneTimeToken;
     }
 
     /**
@@ -530,8 +544,8 @@ public abstract class BootAuthenticator implements Authenticator {
     }
 
     @Override
-    public Caller oneTimeTokenVerifyAndDestroy(String oneTimeToken) {
-        return authTokenCache.oneTimeTokenVerifyAndDestroy(oneTimeToken);
+    public Caller oneTimeTokenVerifyAndDestroy(String wsURI, String oneTimeToken) {
+        return authTokenCache.oneTimeTokenVerifyAndDestroy(ottCacheKey(wsURI, oneTimeToken)); // REF283-18.7
     }
 
 }

@@ -1,17 +1,19 @@
 /*
- * Copyright 2005-2026 Du Law Office - jExpress, The Summer Boot Framework Project
  *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     https://apache.org
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ *  * Copyright 2005-2026 Du Law Office - jExpress, The Summer Boot Framework Project
+ *  *
+ *  * Licensed under the Apache License, Version 2.0 (the "License");
+ *  * you may not use this file except in compliance with the License.
+ *  * You may obtain a copy of the License at
+ *  *
+ *  *     https://apache.org
+ *  *
+ *  * Unless required by applicable law or agreed to in writing, software
+ *  * distributed under the License is distributed on an "AS IS" BASIS,
+ *  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  * See the License for the specific language governing permissions and
+ *  * limitations under the License.
+ *  *
  *
  */
 package org.summerboot.jexpress.boot.config;
@@ -557,11 +559,11 @@ public class ConfigUtil {
         String alias = props.getProperty(keyAlias);
         KeyManagerFactory kmf = null;
         try {
-            String pwd = getAsPassword(props, storePwd);
-            char[] pwdStore = pwd == null ? null : pwd.toCharArray();
+            String storePwdText = getAsPassword(props, storePwd);
+            char[] pwdStore = storePwdText == null ? null : storePwdText.toCharArray();
 
-            pwd = getAsPassword(props, keyPwd);
-            char[] pwdKey = StringUtils.isBlank(alias) || pwd == null ? null : pwd.toCharArray();
+            String keyPwdText = getAsPassword(props, keyPwd);
+            char[] pwdKey = StringUtils.isBlank(alias) || keyPwdText == null ? null : keyPwdText.toCharArray();
 
             kmf = SslUtil.buildKeyManagerFactory(sslKeyStorePath, pwdStore, alias, pwdKey);
         } catch (Exception ex) {
@@ -587,6 +589,8 @@ public class ConfigUtil {
         }
         return tmf;
     }
+
+    private static final DeferredLog LOG = DeferredLog.of(ConfigUtil.class);
 
     public File getFile(String configFolder, String filepath) {
         File file = new File(filepath);

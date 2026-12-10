@@ -1,4 +1,4 @@
-[English](../CONTRIBUTING.md) | **简体中文**
+[English](../CONTRIBUTING.md) | **中文**
 
 > 💡 **架构设计背景：** 如需了解 七模块拓扑架构的设计初衷、构建顺序与优缺点权衡，请参阅 [ADR-0001：多模块拓扑架构](adr/0001-multi-module-maven-topology_zh-CN.md)
 > 或浏览完整的 [架构决策记录（ADR）索引](adr/README_zh-CN.md)。
@@ -9,23 +9,27 @@
 
 ### 1. 引入核心直接依赖（`jexpress-core`）
 
-* **BOM 版本锁定（`../jexpress-dependencies/pom.xml`）**：在 `<properties>` 中定义版本号属性（例如 `<caffeine.version>3.2.0</caffeine.version>`），并在 `<dependencyManagement>` 的第 1 部分（Direct
+* **BOM 版本锁定（`../jexpress-dependencies/pom.xml`）**：在 `<properties>` 中定义版本号属性（例如 `<caffeine.version>3.2.0</caffeine.version>`），并在 `<dependencyManagement>` 的第 1
+  部分（Direct
   Dependencies）声明该构件。
 * **核心模块引用（`../jexpress-core/pom.xml`）**：在 `<dependencies>` 中添加该依赖（**不写 `<version>` 标签**），使其直接继承 BOM 中锁定的版本。
 
 ### 2. 覆盖传递依赖与安全漏洞补丁
 
-* **BOM 安全锁定（`../jexpress-dependencies/pom.xml`）**：在 `<dependencyManagement>` 的第 2 部分（Transitive Security & Conflict Overrides）中，为高风险或易冲突组件（如 `guava`、`woodstox-core`、
+* **BOM 安全锁定（`../jexpress-dependencies/pom.xml`）**：在 `<dependencyManagement>` 的第 2 部分（Transitive Security & Conflict Overrides）中，为高风险或易冲突组件（如 `guava`、
+  `woodstox-core`、
   `protobuf-java`
   ）锁定安全版本。
 * **标准启动器强制传播（`../jexpress-starter/pom.xml`）**：在 `<dependencies>` 中声明无版本号的该依赖，确保未显式导入 BOM 的下游应用也能自动获得安全版本覆盖。
-* **向后兼容门面兜底（`../jexpress/pom.xml`）**：对于在深层依赖树中极易被业务依赖抢占的高冲突库，需同步在 `../jexpress/pom.xml` 的 `<dependencies>` 中声明，以提升依赖路径优先级，保障 ` 2.8.2 及更早版本` 老用户无缝兼容。
+* **向后兼容门面兜底（`../jexpress/pom.xml`）**：对于在深层依赖树中极易被业务依赖抢占的高冲突库，需同步在 `../jexpress/pom.xml` 的 `<dependencies>` 中声明，以提升依赖路径优先级，保障
+  ` 2.8.2 及更早版本` 老用户无缝兼容。
 
 ### 3. 新增扩展启动器模块（如 `jexpress-starter-*`）
 
 * **根工程注册（`../pom.xml`）**：在项目根目录新建子模块文件夹，并在根聚合父工程 `jexpress-build` 的 `<modules>` 节点下注册该模块。
 * **BOM 坐标注册（`../jexpress-dependencies/pom.xml`）**：在 `<dependencyManagement>` 的第 0 部分（Internal Framework Modules）中声明新模块的坐标与版本。
-* **子模块配置（`jexpress-starter-*/pom.xml`）**：将 `<parent>` 指向 `jexpress-build`，通过 `<scope>import</scope>` 导入 `jexpress-dependencies`，并在 `<dependencies>` 中引入 `jexpress-core`
+* **子模块配置（`jexpress-starter-*/pom.xml`）**：将 `<parent>` 指向 `jexpress-build`，通过 `<scope>import</scope>` 导入 `jexpress-dependencies`，并在 `<dependencies>` 中引入
+  `jexpress-core`
   及该扩展模块专属的第三方依赖。
 
 ### 4. 提交前自动化自检清单

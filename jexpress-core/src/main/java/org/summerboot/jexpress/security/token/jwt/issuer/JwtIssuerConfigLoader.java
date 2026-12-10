@@ -1,3 +1,22 @@
+/*
+ *
+ *  * Copyright 2005-2026 Du Law Office - jExpress, The Summer Boot Framework Project
+ *  *
+ *  * Licensed under the Apache License, Version 2.0 (the "License");
+ *  * you may not use this file except in compliance with the License.
+ *  * You may obtain a copy of the License at
+ *  *
+ *  *     https://apache.org
+ *  *
+ *  * Unless required by applicable law or agreed to in writing, software
+ *  * distributed under the License is distributed on an "AS IS" BASIS,
+ *  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  * See the License for the specific language governing permissions and
+ *  * limitations under the License.
+ *  *
+ *
+ */
+
 package org.summerboot.jexpress.security.token.jwt.issuer;
 
 import org.summerboot.jexpress.boot.config.DeferredLog;
@@ -30,14 +49,23 @@ public final class JwtIssuerConfigLoader {
     }
 
     public static List<JwtIssuerConfig> load(File file) throws IOException {
+        return load(file, JwtIssuerConfig.DEFAULT_GROUPS_CLAIM);
+    }
+
+    public static List<JwtIssuerConfig> load(File file, String defaultGroupsClaim) throws IOException {
         File base = file.getAbsoluteFile().getParentFile();
-        return parse(Files.readString(file.toPath(), StandardCharsets.UTF_8), base);
+        return parse(Files.readString(file.toPath(), StandardCharsets.UTF_8), base, defaultGroupsClaim);
+    }
+
+    public static List<JwtIssuerConfig> parse(String json, File baseDir) {
+        return parse(json, baseDir, JwtIssuerConfig.DEFAULT_GROUPS_CLAIM);
     }
 
     /**
+     * @param defaultGroupsClaim the groupsClaim of the channels that do not set one
      * @throws IllegalArgumentException if the document is invalid, the message tells what and where
      */
-    public static List<JwtIssuerConfig> parse(String json, File baseDir) {
+    public static List<JwtIssuerConfig> parse(String json, File baseDir, String defaultGroupsClaim) {
         Object root;
         try {
             root = MAPPER.readValue(json, Object.class);
@@ -56,7 +84,7 @@ public final class JwtIssuerConfigLoader {
             if (!(o instanceof Map<?, ?> m)) {
                 throw new IllegalArgumentException(where + " must be an object");
             }
-            JwtIssuerConfig cfg = parseIssuer(m, where, baseDir);
+            JwtIssuerConfig cfg = parseIssuer(m, where, baseDir, defaultGroupsClaim);
             if (!names.add(cfg.name())) {
                 throw new IllegalArgumentException(where + ": duplicated name " + cfg.name());
             }
@@ -68,7 +96,7 @@ public final class JwtIssuerConfigLoader {
         return result;
     }
 
-    private static JwtIssuerConfig parseIssuer(Map<?, ?> m, String where, File baseDir) {
+    private static JwtIssuerConfig parseIssuer(Map<?, ?> m, String where, File baseDir, String defaultGroupsClaim) {
         String name = requiredString(m, "name", where);
         String iss = requiredString(m, "iss", where);
         where = where + "(" + name + ")";
@@ -120,15 +148,13 @@ public final class JwtIssuerConfigLoader {
         if (audienceRequiredNode != null && !(audienceRequiredNode instanceof Boolean)) {
             throw new IllegalArgumentException(where + ": audienceRequired must be true or false");
         }
-        if (audience.isEmpty()) { // REF283-16.2
-            if (!Boolean.FALSE.equals(audienceRequiredNode)) {
-                throw new IllegalArgumentException(where + ": audience is required (the aud of this service at the issuer), or set audienceRequired to false to accept any aud");
-            }
-            log.warn("SECURITY WARNING: JWT issuer channel {} sets audienceRequired=false, tokens issued by {} for other services are accepted too", name, iss);
+        boolean audienceRequired = !Boolean.FALSE.equals(audienceRequiredNode);
+        if (audience.isEmpty() && audienceRequired) { // REF283-16.2, REF283-18.5
+            throw new IllegalArgumentException(where + ": audience is required (the aud of this service at the issuer), or set audienceRequired to false to accept any aud");
         }
         String groupsClaim = optionalString(m, "groupsClaim", where);
         if (groupsClaim == null) {
-            groupsClaim = JwtIssuerConfig.DEFAULT_GROUPS_CLAIM;
+            groupsClaim = defaultGroupsClaim;
         } else if (groupsClaim.isBlank() || JwtClaims.AUDIENCE.equals(groupsClaim)) {
             throw new IllegalArgumentException(where + ": groupsClaim must not be blank or aud (aud identifies the recipient, not the groups of the caller)");
         }
@@ -149,7 +175,7 @@ public final class JwtIssuerConfigLoader {
         if (allowedGroups.isEmpty() && groupMapping.isEmpty()) {
             log.warn("JWT issuer channel {} has no allowedGroups and no groupMapping: its tokens are authenticated but granted no group", name);
         }
-        return new JwtIssuerConfig(name, iss, algorithms, allowedKids, keys, jwks, audience, groupsClaim, allowedGroups, groupMapping);
+        return new JwtIssuerConfig(name, iss, algorithms, allowedKids, keys, jwks, audience, audienceRequired, groupsClaim, allowedGroups, groupMapping);
     }
 
     private static JwksConfig parseJwks(Map<?, ?> jm, String where, String iss) {

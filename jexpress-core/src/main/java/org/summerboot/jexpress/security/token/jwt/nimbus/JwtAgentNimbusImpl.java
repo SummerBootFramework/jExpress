@@ -1,3 +1,22 @@
+/*
+ *
+ *  * Copyright 2005-2026 Du Law Office - jExpress, The Summer Boot Framework Project
+ *  *
+ *  * Licensed under the Apache License, Version 2.0 (the "License");
+ *  * you may not use this file except in compliance with the License.
+ *  * You may obtain a copy of the License at
+ *  *
+ *  *     https://apache.org
+ *  *
+ *  * Unless required by applicable law or agreed to in writing, software
+ *  * distributed under the License is distributed on an "AS IS" BASIS,
+ *  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  * See the License for the specific language governing permissions and
+ *  * limitations under the License.
+ *  *
+ *
+ */
+
 package org.summerboot.jexpress.security.token.jwt.nimbus;
 
 import com.nimbusds.jose.JOSEException;
@@ -69,6 +88,7 @@ public class JwtAgentNimbusImpl implements JwtAgent {
     private volatile Key signingKey;
     private volatile Key verifyKey;
     private volatile String kid = "jExpress";
+    private volatile Duration acceptedMaxTtl;
     private static final tools.jackson.databind.ObjectMapper JSON = new tools.jackson.databind.ObjectMapper();
 
     private static String errorNoCfg() {
@@ -80,7 +100,8 @@ public class JwtAgentNimbusImpl implements JwtAgent {
     }
 
     @Override
-    public void init(String symmetricKey, File privateKeyFile, String privateKeyPwd, File publicKeyFile) throws GeneralSecurityException, IOException, OperatorCreationException {
+    public JwtAgent init(String symmetricKey, File privateKeyFile, String privateKeyPwd, File publicKeyFile, Duration acceptedMaxTtl) throws GeneralSecurityException, IOException, OperatorCreationException {
+        this.acceptedMaxTtl = acceptedMaxTtl;
         // 1. try symmetric key first, if not found then try asymmetric keys
         if (symmetricKey != null) {
             Key key = parseSymmetricKey(symmetricKey);
@@ -100,6 +121,7 @@ public class JwtAgentNimbusImpl implements JwtAgent {
             verifyKey = publicKey;
             kid = generateKid(publicKey);
         }
+        return this;
     }
 
     @Override
@@ -254,12 +276,12 @@ public class JwtAgentNimbusImpl implements JwtAgent {
     }
 
     @Override
-    public JwtClaims parseEx(String token) {
-        return parseEx(verifyKey, token);
+    public JwtClaims parse(String token) {
+        return parse(verifyKey, token);
     }
 
     @Override
-    public JwtClaims parseEx(Key key, String token) {
+    public JwtClaims parse(Key key, String token) {
         if (key == null) {
             throw new UnsupportedOperationException(errorNoCfg());
         }
@@ -277,7 +299,7 @@ public class JwtAgentNimbusImpl implements JwtAgent {
             if (nbf != null && nbf.getTime() > System.currentTimeMillis()) {
                 throw new JwtAuthException("JWT not valid before " + nbf, null);
             }
-            return claims;
+            return claims.check(acceptedMaxTtl);
         } catch (ParseException | JOSEException | IllegalArgumentException ex) {
             throw new JwtAuthException(JwtAuthException.safe(ex.getMessage(), 300), ex); // REF283-15: the message of a parser may quote the token
         }

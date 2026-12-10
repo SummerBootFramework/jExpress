@@ -1,4 +1,4 @@
-**English** | [简体中文](0003-post-quantum-hardening_zh-CN.md)
+**English** | [中文](0003-post-quantum-hardening_zh-CN.md)
 
 # ADR-0003: Post-Quantum Hardening of TLS, Key Handling and Data Encryption (REF283-3 to REF283-6)
 
@@ -28,8 +28,9 @@ The change was delivered in four steps, REF283-3 to REF283-6. They share one goa
   hybrid;
   the classical groups are the fallback for peers without ML-KEM (compatibility profile). `ssl.Groups=X25519MLKEM768` is the strict profile.
 - **P0, cipher and trust baseline:** `SecurityUtil.CIPHER_SUITES` keeps only the TLS 1.3 suites and the TLS 1.2 forward-secret AEAD suites (no NULL, anonymous, static-RSA key
-  exchange, CBC or DSS). It is the default of `ssl.CipherSuites` for   the NIO server, the gRPC server/client, the HTTP client, the MQTT client and the LDAP client (REF283-11; the list was previously defined but
-    never applied). The insecure all-trusting trust manager is `@Deprecated`, and the all-trusting hostname verifier is removed from use. TLS session timeout is configurable.
+  exchange, CBC or DSS). It is the default of `ssl.CipherSuites` for the NIO server, the gRPC server/client, the HTTP client, the MQTT client and the LDAP client (REF283-11; the
+  list was previously defined but
+  never applied). The insecure all-trusting trust manager is `@Deprecated`, and the all-trusting hostname verifier is removed from use. TLS session timeout is configurable.
 - **P1, named groups plumbing:** `SslUtil.buildNamedGroupsParameters` and `SslConnectionFactory` carry the groups to the sockets; the NIO server, gRPC and the clients use them.
   Post-quantum envelope encryption is added as `PqcKemUtil` (ML-KEM, FIPS 203, with AES-256-GCM).
 
@@ -75,7 +76,7 @@ log tells the operator which clients block switching to TLSv1.3 only.
 2. Then switch to **strict** (`ssl.Groups=X25519MLKEM768`) and set `tls.RequirePostQuantumGroup=true` so a wrong JDK cannot start silently.
 3. Set `algorithm.RejectLegacy=true` once the legacy warnings are cleaned up.
 
-Certificates stay classical (RSA/EC) until the PKI and the JDK TLS stack support ML-DSA certificates; use RSA-3072+ or P-384+ meanwhile. See `docs/GUIDE.md` section 18.5.
+Certificates stay classical (RSA/EC) until the PKI and the JDK TLS stack support ML-DSA certificates; use RSA-3072+ or P-384+ meanwhile. See `../GUIDE_v1.md` section 18.5.
 
 ## Alternatives Considered
 
