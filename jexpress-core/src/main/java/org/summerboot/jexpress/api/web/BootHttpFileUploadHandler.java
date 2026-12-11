@@ -125,6 +125,7 @@ public abstract class BootHttpFileUploadHandler<T> extends SimpleChannelInboundH
     protected void channelRead0(final ChannelHandlerContext ctx, final HttpObject httpObject) throws IOException {
         if (httpObject instanceof HttpRequest) {
             request = (HttpRequest) httpObject;
+            reset();// REF283-18.3: nothing of the previous request on this keep-alive connection survives
             isMultipart = MultipartUtil.isMultipart(request);
             if (isMultipart) {
                 //NioCounter.COUNTER_HIT.incrementAndGet();
@@ -180,6 +181,9 @@ public abstract class BootHttpFileUploadHandler<T> extends SimpleChannelInboundH
         }
         httpDecoder = null;
         partialContent = null;
+        params = null;// REF283-18.3
+        caller = null;
+        originalFileName = null;
     }
 
     protected boolean onPartialChunk(ChannelHandlerContext ctx, long maxAllowedSize) {

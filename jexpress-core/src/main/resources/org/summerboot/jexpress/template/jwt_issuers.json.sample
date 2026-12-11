@@ -1,0 +1,24 @@
+{
+  "issuers": [
+    {
+      "name": "partnerA",
+      "iss": "https://idp.a.example.com",
+      "audience": ["my-service"],
+      "algorithms": ["RS256"],
+      "allowedKids": ["a-2025"],
+      "keys": [
+        {"kid": "a-2025", "file": "partnerA/2025.pem"}
+      ],
+      "groupsClaim": "groups",
+      "allowedGroups": ["Reader"],
+      "groupMapping": {"idp-admins": "Admin"}
+    },
+    {
+      "name": "partnerB",
+      "iss": "https://idp.b.example.com",
+      "audience": ["my-service"],
+      "algorithms": ["ES256"],
+      "jwks": {"url": "https://idp.b.example.com/.well-known/jwks.json"}
+    }
+  ]
+}

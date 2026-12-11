@@ -311,11 +311,10 @@ public class SecurityUtil {
 
 
     /**
-     * This method demonstrates how to include special characters in Javadoc.
-     * The exhaustive list of characters requiring escaping in Distinguished Name (DN) is the following:
-     * {@literal \ # + < > , ; " = and leading or trailing spaces.}
-     * <p>
-     * This tag ensures the literal text is rendered correctly without Javadoc parsing errors.
+     * Makes a value safe to be a part of a Distinguished Name (DN): the characters that are special in a DN,
+     * {@literal \ # + < > , ; " =} and NUL, are removed (not escaped), and so are the leading and trailing spaces.
+     * The result never contains a backslash. REF283-18.1: a backslash added for a leading # or a trailing space was left behind by
+     * the final trim() and escaped the separator that follows the value, which merged the RDNs.
      *
      * @param dnName
      * @return
@@ -324,11 +323,7 @@ public class SecurityUtil {
         if (dnName == null) {
             return dnName;
         }
-        StringBuilder sb = new StringBuilder();
-
-        if ((dnName.length() > 0) && ((dnName.charAt(0) == ' ') || (dnName.charAt(0) == '#'))) {
-            sb.append('\\'); // add the leading backslash if needed
-        }
+        StringBuilder sb = new StringBuilder(dnName.length());
         for (int i = 0; i < dnName.length(); i++) {
             char curChar = dnName.charAt(i);
             switch (curChar) {
@@ -341,15 +336,12 @@ public class SecurityUtil {
                 case ';':// Semicolon
                 case '"':// Double quote (quotation mark)
                 case '=':// Equal sign
+                case '\u0000':
                     break;
                 default:
                     sb.append(curChar);
             }
         }
-        if ((dnName.length() > 1) && (dnName.charAt(dnName.length() - 1) == ' ')) {
-            sb.insert(sb.length() - 1, '\\'); // add the trailing backslash if needed
-        }
-
         return sb.toString().trim();// Leading or trailing spaces
     }
 
@@ -372,6 +364,44 @@ public class SecurityUtil {
             }
         }
         return sb.toString().trim();
+    }
+
+    /**
+     * REF283-18.1: RFC 4515 escaping of a search filter assertion value. Unlike {@link #escapeLDAPSearchFilter(String)}, which removes the special characters,
+     * nothing is lost: {@literal \ * ( )} and NUL become \5c \2a \28 \29 \00, so the filter still matches a value that contains them,
+     * e.g. a DN with an escaped comma (CN=Smith\, John,OU=Users).
+     *
+     * @param value
+     * @return
+     */
+    public static final String escapeLDAPFilterValue(String value) {
+        if (value == null) {
+            return value;
+        }
+        StringBuilder sb = new StringBuilder(value.length() + 8);
+        for (int i = 0; i < value.length(); i++) {
+            char curChar = value.charAt(i);
+            switch (curChar) {
+                case '\\':
+                    sb.append("\\5c");
+                    break;
+                case '*':
+                    sb.append("\\2a");
+                    break;
+                case '(':
+                    sb.append("\\28");
+                    break;
+                case ')':
+                    sb.append("\\29");
+                    break;
+                case '\u0000':
+                    sb.append("\\00");
+                    break;
+                default:
+                    sb.append(curChar);
+            }
+        }
+        return sb.toString();
     }
 
 
@@ -584,6 +614,26 @@ public class SecurityUtil {
 
     public static Map<String, Pattern> REGEX_CACHE = new ConcurrentHashMap<>();
 
+    /**
+     * REF283-19.3: true only if the whole input matches the regex (anchored at both ends). {@link #matches(String, String)} finds the regex
+     * anywhere in the input, so a whitelist entry like 10.0.0.5 or acme also accepted 110.0.0.57 and evilacme.
+     */
+    public static boolean matchesEntirely(String input, String regex) {
+        if (regex == null) {
+            return false;
+        }
+        Pattern p = REGEX_CACHE.get(regex);
+        if (p == null) {
+            try {
+                p = Pattern.compile(regex);
+            } catch (Exception ex) {
+                throw new IllegalArgumentException("Invalid regex (\"" + regex + "\"): " + ex.getMessage(), ex);
+            }
+            REGEX_CACHE.put(regex, p);
+        }
+        return p.matcher(input == null ? "" : input).matches();
+    }
+
     public static boolean matches(String input, String regex) {
         return matches(input, regex, null);
     }
@@ -659,6 +709,12 @@ public class SecurityUtil {
 
     /**
      * filter target against whitelist and blacklist
+     * <ul>
+     * <li>whitelist (REF283-19.3): the target must equal an entry or match an entry as a regex <b>entirely</b>, e.g. the entry <code>10\.0\.0\.5</code> accepts only that address,
+     * write <code>192\.168\.1\..*</code> for a prefix</li>
+     * <li>blacklist: the target must not equal an entry nor contain a match of an entry (unanchored on purpose, a partial match can only block more)</li>
+     * <li>a target that is whitelisted is still checked against the blacklist (a regex whitelist match used to skip it)</li>
+     * </ul>
      *
      * @param memo
      * @param target
@@ -667,14 +723,15 @@ public class SecurityUtil {
      * @return null if target is in whitelist (if provided) and not in blacklist (if provided), otherwise error message
      */
     public static String whitelistbalcklistilter(String memo, String target, Set<String> whiteList, Set<String> blackList) {
-        if (whiteList != null && !whiteList.isEmpty()) {
-            if (!whiteList.contains(target)) {
-                // check regex
-                for (String whiteRegex : whiteList) {
-                    if (SecurityUtil.matches(target, whiteRegex)) {
-                        return null;
-                    }
+        if (whiteList != null && !whiteList.isEmpty() && !whiteList.contains(target)) {
+            boolean isWhitelisted = false;
+            for (String whiteRegex : whiteList) {// check regex
+                if (SecurityUtil.matchesEntirely(target, whiteRegex)) {
+                    isWhitelisted = true;
+                    break;
                 }
+            }
+            if (!isWhitelisted) {
                 return memo + " (" + target + ") is not in white list";
             }
         }

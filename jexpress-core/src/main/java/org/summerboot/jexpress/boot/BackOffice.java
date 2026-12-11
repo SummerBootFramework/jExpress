@@ -83,6 +83,9 @@ public class BackOffice extends BootConfig {
                 }, "ShutdownHook.BackOffice")
         );
         jboListenerLogLevel = Level.getLevel(jboListenerLogLevelString);
+        if (sensitiveHeaders == null || sensitiveHeaders.isEmpty()) { // REF283-18.2
+            warnAfterLoad("SECURITY WARNING: logging.http.sensitiveHeaders is empty, the values of the headers (token, cookie, API key) are written to the access log as they are");
+        }
         checkLegacyCrypto(helper);
     }
 
@@ -504,18 +507,20 @@ public class BackOffice extends BootConfig {
                     + "false (default): only log a warning. Not checked for the OPENSSL provider, whose supported groups depend on the native library.")
     private boolean requirePostQuantumGroup = false;
 
-    // REF283-14
-    @ConfigHeader(title = "5.7 Security Settings: JWT groups claim")
-    @Config(key = "jwt.groupsClaim", defaultValue = "groups",
-            desc = "REF283-14: the JWT claim that carries the groups of the caller: written into the tokens issued by this service, and the default groupsClaim of every issuer channel in jwt.issuers.file. "
-                    + "It must not be blank or aud (aud identifies the recipient), otherwise the default groups is used. The aud of another issuer is never used as groups.")
-    private String jwtGroupsClaim = "groups";
+    // REF283-18.2
+    @ConfigHeader(title = "5.7 Security Settings: logging and data protection")
+    @Config(key = "logging.http.sensitiveHeaders", defaultValue = "Authorization, Proxy-Authorization, Cookie, Set-Cookie, X-API-KEY, X-AuthToken",
+            desc = "names of the HTTP request/response headers (case-insensitive) whose values are replaced with naming.logging.protectedContentReplaceWith in the access log, "
+                    + "even when verbose request/response header logging is enabled, also for the response headers of the HTTP RPC calls (X-AuthToken carries the JWT of the login response). "
+                    + "Empty: no header value is masked and a warning is logged. Not applied in debug mode.")
+    private Set<String> sensitiveHeaders = Set.of("Authorization", "Proxy-Authorization", "Cookie", "Set-Cookie", "X-API-KEY", "X-AuthToken");
 
-    // REF283-14
-    @Config(key = "jwt.copyAudToGroupsClaim", defaultValue = "false",
-            desc = "REF283-14: temporary switch for the groups of the tokens issued by this service. true: also write the groups to aud and also read the groups from aud "
-                    + "(tokens issued before REF283-14 have the groups only in aud). Set it to true only until those tokens have expired, false (default): aud is never used as groups.")
-    private boolean jwtCopyAudToGroupsClaim = false;
+    // REF283-18.4
+    @Config(key = "url.allowEncodedPercentInPath", defaultValue = "false",
+            desc = "false (default): a request path that still contains '%' after one URL decoding (double encoding such as %252e, invalid escape, or a literal '%' sent as %25) is rejected with 400, "
+                    + "like the StrictHttpFirewall of Spring Security. true: a literal '%' (sent as %25) is accepted in the path; it stays literal, the path is never decoded again.")
+    private boolean allowEncodedPercentInPath = false;
+
 
     public int getBootErrorCodeBase() {
         return bootErrorCodeBase;
@@ -805,18 +810,11 @@ public class BackOffice extends BootConfig {
         return requirePostQuantumGroup;
     }
 
-    /**
-     * REF283-14
-     */
-    public String getJwtGroupsClaim() {
-        String claim = jwtGroupsClaim == null ? "" : jwtGroupsClaim.trim();
-        return claim.isEmpty() || "aud".equals(claim) ? "groups" : claim;
+    public Set<String> getSensitiveHeaders() {
+        return sensitiveHeaders == null ? Set.of() : sensitiveHeaders;// an empty logging.http.sensitiveHeaders is loaded as null
     }
 
-    /**
-     * REF283-14
-     */
-    public boolean isJwtCopyAudToGroupsClaim() {
-        return jwtCopyAudToGroupsClaim;
+    public boolean isAllowEncodedPercentInPath() {
+        return allowEncodedPercentInPath;
     }
 }

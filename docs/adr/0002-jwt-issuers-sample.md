@@ -1,3 +1,5 @@
+Overview and usage: [English](0002-jwt-multi-issuer.md) | [中文](0002-jwt-multi-issuer_zh-CN.md)
+
 # JWT issuers file (`jwt.issuers.file`)
 
 Optional JSON file that lets this service verify tokens issued by **other** parties (channels).
@@ -12,7 +14,7 @@ It is plain JSON (no comments). Relative key file paths are resolved against the
 5. The key is looked up by `kid` in the channel's static `keys` first, then in its `jwks`.
    A token without `kid` is accepted only when the channel has exactly one key.
 6. `exp` / `nbf` are checked as usual. `aud` must contain one of the channel `audience` values (REF283-16.2, mandatory unless `"audienceRequired": false`).
-7. Roles of an external token come only from `allowedGroups` / `groupMapping`; `roles.<role>.users` of `AuthConfig` is matched for this service's own tokens only (REF283-16.1).
+7. Roles of an external token come only from `allowedGroups` / `groupMapping`. The `allowedGroups` are granted as `<groupPrefix><group>` (default `<name>.<group>`, e.g. `roles.Reader.groups=partnerA.Reader`), so they cannot collide with local groups or other channels; the `groupMapping` targets are used as they are. `roles.<role>.users` of `AuthConfig` is matched for this service's own tokens only (REF283-16.1).
 
 ## Full sample
 
@@ -104,9 +106,10 @@ It is plain JSON (no comments). Relative key file paths are resolved against the
 | `keys`        | one of `keys` / `jwks` | Static public keys. `file` is a `-----BEGIN PUBLIC KEY-----` PEM or an X.509 certificate (PEM/DER). `kid` is optional, defaults to the RFC 7638 thumbprint of the key. |
 | `audience`    | **yes** (REF283-16.2)  | The token `aud` must contain one of these values, otherwise it is rejected. A missing or blank value fails the loading.                                                |
 | `audienceRequired` | no                | `false` explicitly opts out of `audience` (any `aud` is accepted, a warning is logged at startup). Default `true`.                                                     |
-| `groupsClaim` | no                     | REF283-14: claim carrying the groups, default `jwt.groupsClaim` of `BackOffice` section 5.7 (`groups`). `aud` is not allowed.                                          |
-| `allowedGroups` | no                   | REF283-14: token groups granted as they are. Groups that are neither here nor in `groupMapping` are dropped.                                                           |
-| `groupMapping`| no                     | REF283-14: object, token group to local group, e.g. `{"idp-admins":"Admin"}`. Without `allowedGroups` and `groupMapping` the caller has no group.                      |
+| `groupsClaim` | no                     | REF283-14: claim carrying the groups, default `jwt.groupsClaim` of `AuthConfig` (`groups`). `aud` is not allowed.                                          |
+| `allowedGroups` | no                   | REF283-14: token groups granted with the `groupPrefix` (default `<name>.`, e.g. `Reader` becomes `partnerA.Reader`). Groups that are neither here nor in `groupMapping` are dropped.   |
+| `groupMapping`| no                     | REF283-14: object, token group to local group, e.g. `{"idp-admins":"Admin"}`. The local group is used as it is, without `groupPrefix`. Without `allowedGroups` and `groupMapping` the caller has no group. |
+| `groupPrefix` | no                     | Prefix of the groups granted by `allowedGroups`. Absent: `<name>.` (then `name` must not contain `.`). `""`: no prefix (logs a warning, may collide with local groups). Not blank, and unique among channels. |
 | `jwks`        | one of `keys` / `jwks` | Remote JWKS endpoint, given by exactly one of `url`, `discovery` or `discoveryUrl` (see below). All URLs must be `https`, redirects are not followed, responses are limited to 1 MB. |
 
 ### `jwks` source (exactly one)

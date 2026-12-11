@@ -25,6 +25,7 @@ import org.summerboot.jexpress.api.common.SessionContext;
 import org.summerboot.jexpress.api.rpc.RpcClient;
 import org.summerboot.jexpress.api.rpc.RpcMemo;
 import org.summerboot.jexpress.api.rpc.RpcResult;
+import org.summerboot.jexpress.boot.BootConstants;
 import org.summerboot.jexpress.boot.lifecycle.app.IdleEventMonitor;
 import org.summerboot.jexpress.integration.rpc.http.config.HttpClientConfig;
 import org.summerboot.jexpress.util.runtime.ApplicationUtil;
@@ -37,7 +38,10 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.TreeMap;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
@@ -182,9 +186,9 @@ public abstract class HttpRpcClient implements RpcClient, IdleEventMonitor.IdleE
         // 5. Build RpcResult and return
         if (context != null) {
             try {
-                context.memo(requestId + RpcMemo.MEMO_RPC_RESPONSE, HttpResponseStatus.valueOf(statusCode) + " " + httpResponse.headers());
+                context.memo(requestId + RpcMemo.MEMO_RPC_RESPONSE, HttpResponseStatus.valueOf(statusCode) + " " + maskSensitiveHeaders(httpResponse.headers()));
             } catch (Exception e) {
-                context.memo(requestId + RpcMemo.MEMO_RPC_RESPONSE, statusCode + " " + httpResponse.headers());
+                context.memo(requestId + RpcMemo.MEMO_RPC_RESPONSE, statusCode + " " + maskSensitiveHeaders(httpResponse.headers()));
             }
         }
         try {
@@ -208,6 +212,23 @@ public abstract class HttpRpcClient implements RpcClient, IdleEventMonitor.IdleE
             buildError(requestId, ex, "Failed to build RpcResult", BootErrorCode.IO_BASE, HttpResponseStatus.INTERNAL_SERVER_ERROR, updateContext, context);
             throw ex;
         }
+    }
+
+    /**
+     * REF283-18.2: the values of the headers listed in {@link BootConstants#SENSITIVE_HEADERS} (e.g. Set-Cookie, tokens) of the remote response must not be written to the access log
+     */
+    protected static Map<String, List<String>> maskSensitiveHeaders(java.net.http.HttpHeaders headers) {
+        if (BootConstants.isDebugMode()) {
+            return headers.map();
+        }
+        Map<String, List<String>> masked = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        masked.putAll(headers.map());
+        for (String name : BootConstants.SENSITIVE_HEADERS) {
+            if (masked.containsKey(name)) {
+                masked.put(name, List.of(BootConstants.LOGGING_PROTECTED_CONTENT_REPLACEMENT));
+            }
+        }
+        return masked;
     }
 
     protected static Throwable getRootCause(Throwable ex) {

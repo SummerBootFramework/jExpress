@@ -144,10 +144,11 @@ public interface Authenticator {
     String oneTimeTokenAuthenticate(String wsURI, String jwt, SessionContext context);
 
     /**
-     * in production, call redis.getdel("ws:token:" + oneTimeToken)
+     * in production, call redis.getdel("ws:token:" + key), the key must be bound to the wsURI (REF283-18.7), so a token of one WebSocket endpoint is rejected at another
      *
+     * @param wsURI        the registered WebSocket URI that the client connects to
      * @param oneTimeToken
      * @return
      */
-    Caller oneTimeTokenVerifyAndDestroy(String oneTimeToken);
+    Caller oneTimeTokenVerifyAndDestroy(String wsURI, String oneTimeToken);
 }
