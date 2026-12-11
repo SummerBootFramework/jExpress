@@ -13,9 +13,9 @@ Set `jwt.issuers.file=<path of the issuers JSON>` in `AuthConfig`. The wrapping 
 
 1. An agent is created by `jwt.impl` and initialized with the default keys.
 2. The issuers JSON is read, validated and wrapped with `MultiIssuerJwtAgent.create(...)`.
-3. `JwtAgent.use(...)` makes it the current agent.
+3. `AuthConfig` keeps it as its agent, available through `AuthConfig.cfg.getJwtAgent()`.
 
-Business code does not change: `BootAuthenticator.parseJWT` and `JwtAgent.current().parse(token)` use the multi-issuer logic automatically. Signing (`sign`) still uses the default private key. Without
+Business code does not change: `BootAuthenticator.parseJWT` and `AuthConfig.cfg.getJwtAgent().parse(token)` use the multi-issuer logic automatically. Signing (`sign`) still uses the default private key. Without
 `jwt.issuers.file` the behavior is exactly as before.
 
 ### Manual creation (tests or custom bootstrap)

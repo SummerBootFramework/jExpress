@@ -25,6 +25,8 @@ import java.util.Map;
 /**
  * Library-neutral JWT claims builder, it only collects data: each JwtAgent converts it to its own library's builder when signing.
  * Null values and null names are ignored.
+ *
+ * @author Changski Tie Zheng Zhang 张铁铮, 魏泽北, 杜旺财, 杜富贵
  */
 public class JwtClaimsBuilder {
     private final Map<String, Object> claims = new LinkedHashMap<>();

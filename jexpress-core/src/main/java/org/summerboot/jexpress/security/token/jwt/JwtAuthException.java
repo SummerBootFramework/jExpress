@@ -18,6 +18,8 @@ package org.summerboot.jexpress.security.token.jwt;
 
 /**
  * Library-neutral JWT failure (invalid signature, malformed token, unsupported key...), implementations wrap their own exceptions into it.
+ *
+ * @author Changski Tie Zheng Zhang 张铁铮, 魏泽北, 杜旺财, 杜富贵
  */
 public class JwtAuthException extends RuntimeException {
     private static final int MAX_SAFE_LENGTH = 100;

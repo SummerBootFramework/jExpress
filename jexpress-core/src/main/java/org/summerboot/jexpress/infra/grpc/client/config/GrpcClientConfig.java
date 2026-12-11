@@ -113,7 +113,7 @@ abstract public class GrpcClientConfig extends BootConfig {
                     "    DNS: grpc-node-n.mycompany.com      <- each node's own DNS name (not used for TLS verification)\n\n" +
                     "  cfg> gRpc.client.ssl.overrideAuthority = grpc.cluster.mycompany.com"
     )
-    @Config(key = ID + ".LoadBalancing.servers", predefinedValue = "0.0.0.0:8424, 0.0.0.0:8425",
+    @Config(key = ID + ".LoadBalancing.servers", predefinedValue = "localhost:8424, 127.0.0.1:8425",
             desc = "cluster target",
             format = "server1:port1, server2:port2, ..., serverN:portN",
             example = "grpc-node1.mycompany.com:8424, grpc-node2.mycompany.com:8424, grpc-node3.mycompany.com:8424"

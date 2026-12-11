@@ -43,6 +43,7 @@ import org.summerboot.jexpress.api.grpc.GrpcConstants;
 import org.summerboot.jexpress.boot.BootConstants;
 import org.summerboot.jexpress.infra.grpc.server.config.GrpcServerConfig;
 import org.summerboot.jexpress.integration.HealthMonitor;
+import org.summerboot.jexpress.security.SecurityUtil;
 import org.summerboot.jexpress.security.auth.BootAuthenticator;
 import org.summerboot.jexpress.util.net.GeoIpUtil;
 import org.summerboot.jexpress.util.time.TimeUtil;
@@ -101,7 +102,8 @@ public class GrpcServerInterceptor implements ServerInterceptor {
             String error = GeoIpUtil.callerAddressFilter(remoteAddr, grpcServerCfg.getCallerAddressFilterWhitelist(), grpcServerCfg.getCallerAddressFilterBlacklist(), grpcServerCfg.getCallerAddressFilterOption());
             if (error != null) {
                 //Err err = new Err(BootErrorCode.AUTH_INVALID_IP, null, null, null, "Invalid IP address: " + error);
-                status = Status.PERMISSION_DENIED.withDescription(BootAuthenticator.ERROR + "Invalid IP address: " + error);
+                log.warn("gRPC caller is blocked: {}", SecurityUtil.sanitizeCRLF(error));// CWE-117 False Positive prove, REF283-19.5: the filter details stay in the log, not in the status sent to the client
+                status = Status.PERMISSION_DENIED.withDescription(BootAuthenticator.ERROR + "Blocked caller IP");
             } else {
                 ctx = ctx.withValue(GrpcCallerAddr, remoteAddr);
                 String headerValueAuthorization = metadata.get(GrpcConstants.Authorization);
@@ -134,7 +136,8 @@ public class GrpcServerInterceptor implements ServerInterceptor {
                 }
             }
         } catch (Exception ex) {
-            status = Status.UNAUTHENTICATED.withDescription(BootAuthenticator.ERROR + ex.getMessage()).withCause(ex);
+            log.warn("gRPC authentication failed", ex);// REF283-19.5: the exception message is not sent to the client
+            status = Status.UNAUTHENTICATED.withDescription(BootAuthenticator.ERROR + "Authentication failed").withCause(ex);
         }
 
         if (status == null) {
@@ -160,14 +163,17 @@ public class GrpcServerInterceptor implements ServerInterceptor {
         Set<String> failedHealthChecks = new HashSet<>();
         boolean isHealthCheckFailed = HealthMonitor.isRequiredHealthChecksFailed(requiredHealthChecks, emptyHealthCheckPolicy, failedHealthChecks);
         if (isHealthCheckFailed) {
-            final String internalError = failedHealthChecks.toString();
-            call.close(Status.FAILED_PRECONDITION.withDescription("Service health check failed by HealthMonitor: " + internalError), new Metadata());
+            // REF283-19.5: like the HTTP response, the status has a fixed description, the failed health checks stay in the log
+            log.debug("gRPC call is rejected, failed health checks: {}", failedHealthChecks);
+            call.close(Status.FAILED_PRECONDITION.withDescription("Service health check failed by HealthMonitor"), new Metadata());
             return new ForwardingServerCallListener.SimpleForwardingServerCallListener(new ServerCall.Listener<ReqT>() {
             }) {
             };
         }
         if (HealthMonitor.isServicePaused()) {
-            call.close(Status.UNAVAILABLE.withDescription("Service is temporarily paused by HealthMonitor: " + HealthMonitor.getStatusReasonPaused()), new Metadata());
+            // REF283-19.5: the reason holds the caller (User JSON) that paused the service, it stays in the log
+            log.debug("gRPC call is rejected, the service is paused: {}", HealthMonitor.getStatusReasonPaused());
+            call.close(Status.UNAVAILABLE.withDescription("Service is temporarily paused by HealthMonitor"), new Metadata());
             return new ForwardingServerCallListener.SimpleForwardingServerCallListener(new ServerCall.Listener<ReqT>() {
             }) {
             };

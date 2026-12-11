@@ -29,6 +29,8 @@ import java.util.Set;
 /**
  * Library-neutral, read-only JWT claims, independent of jjwt or Nimbus.
  * The kid is a header value, not a claim, see {@link JwtAgent#getKid()}.
+ *
+ * @author Changski Tie Zheng Zhang 张铁铮, 魏泽北, 杜旺财, 杜富贵
  */
 public class JwtClaims {
     public static final String ID = "jti";

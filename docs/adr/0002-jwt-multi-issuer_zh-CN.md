@@ -13,9 +13,9 @@ token。配置文件格式和字段说明见 [jwt-issuers-sample.md](0002-jwt-is
 
 1. 按 `jwt.impl` 创建 agent 并用默认密钥初始化。
 2. 读取并校验渠道 JSON，用 `MultiIssuerJwtAgent.create(...)` 包装。
-3. 调用 `JwtAgent.use(...)` 设为当前 agent。
+3. `AuthConfig` 保存该 agent，通过 `AuthConfig.cfg.getJwtAgent()` 获取。
 
-业务代码不用改，`BootAuthenticator.parseJWT` 和 `JwtAgent.current().parse(token)` 自动走多渠道逻辑。签发（`sign`）照旧使用默认私钥。不配 `jwt.issuers.file` 时，行为和以前完全一样。
+业务代码不用改，`BootAuthenticator.parseJWT` 和 `AuthConfig.cfg.getJwtAgent().parse(token)` 自动走多渠道逻辑。签发（`sign`）照旧使用默认私钥。不配 `jwt.issuers.file` 时，行为和以前完全一样。
 
 ### 手动创建（测试或自定义启动）
 

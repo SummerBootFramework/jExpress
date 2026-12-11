@@ -18,6 +18,8 @@ package org.summerboot.jexpress.security.token.jwt;
 
 /**
  * The token signature is valid but its exp has passed.
+ *
+ * @author Changski Tie Zheng Zhang 张铁铮, 魏泽北, 杜旺财, 杜富贵
  */
 public class JwtExpiredException extends JwtAuthException {
 
