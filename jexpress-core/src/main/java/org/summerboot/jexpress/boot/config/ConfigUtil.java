@@ -557,11 +557,11 @@ public class ConfigUtil {
         String alias = props.getProperty(keyAlias);
         KeyManagerFactory kmf = null;
         try {
-            String pwd = getAsPassword(props, storePwd);
-            char[] pwdStore = pwd == null ? null : pwd.toCharArray();
+            String storePwdText = getAsPassword(props, storePwd);
+            char[] pwdStore = storePwdText == null ? null : storePwdText.toCharArray();
 
-            pwd = getAsPassword(props, keyPwd);
-            char[] pwdKey = StringUtils.isBlank(alias) || pwd == null ? null : pwd.toCharArray();
+            String keyPwdText = getAsPassword(props, keyPwd);
+            char[] pwdKey = StringUtils.isBlank(alias) || keyPwdText == null ? null : keyPwdText.toCharArray();
 
             kmf = SslUtil.buildKeyManagerFactory(sslKeyStorePath, pwdStore, alias, pwdKey);
         } catch (Exception ex) {
@@ -587,6 +587,8 @@ public class ConfigUtil {
         }
         return tmf;
     }
+
+    private static final DeferredLog LOG = DeferredLog.of(ConfigUtil.class);
 
     public File getFile(String configFolder, String filepath) {
         File file = new File(filepath);

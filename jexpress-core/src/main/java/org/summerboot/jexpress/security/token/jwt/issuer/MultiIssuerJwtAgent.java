@@ -1,3 +1,20 @@
+/*
+ * Copyright 2005-2026 Du Law Office - jExpress, The Summer Boot Framework Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     https://apache.org
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ */
+
 package org.summerboot.jexpress.security.token.jwt.issuer;
 
 import org.bouncycastle.operator.OperatorCreationException;
@@ -41,11 +58,20 @@ public class MultiIssuerJwtAgent implements JwtAgent {
 
     private final JwtAgent delegate;
     private final String selfIssuer;
+    private final String selfAudience; // REF283-18.6: null = not checked
     private final Map<String, Channel> channelsByIss = new HashMap<>();
 
     public MultiIssuerJwtAgent(JwtAgent delegate, String selfIssuer, List<Channel> channels) {
+        this(delegate, selfIssuer, null, channels);
+    }
+
+    /**
+     * @param selfAudience REF283-18.6: the aud that the tokens without iss or with selfIssuer must contain, null to skip this check
+     */
+    public MultiIssuerJwtAgent(JwtAgent delegate, String selfIssuer, String selfAudience, List<Channel> channels) {
         this.delegate = delegate;
         this.selfIssuer = selfIssuer;
+        this.selfAudience = selfAudience == null || selfAudience.isBlank() ? null : selfAudience.trim();
         for (Channel c : channels) {
             if (channelsByIss.put(c.config().iss(), c) != null) {
                 throw new IllegalArgumentException("Duplicated issuer: " + c.config().iss());
@@ -54,10 +80,28 @@ public class MultiIssuerJwtAgent implements JwtAgent {
     }
 
     /**
+     * @param selfAudience       REF283-18.6: the aud that the own tokens must contain
+     * @param issuersFile        the trusted issuers, null if only this service's own tokens are accepted
+     * @param defaultGroupsClaim the groupsClaim of the channels that do not set one
+     * @return the delegate wrapped by a MultiIssuerJwtAgent, also if issuersFile is null (the own tokens are always checked for selfAudience). Tokens of other issuers are whitelisted by iss, kid and algorithm,
+     * tokens without iss or with selfIssuer keep using the keys of the delegate
+     * @throws IOException if the issuers file cannot be loaded
+     */
+    public static JwtAgent create(JwtAgent delegate, String selfIssuer, String selfAudience, File issuersFile, String defaultGroupsClaim) throws IOException {
+        List<JwtIssuerConfig> configs = issuersFile == null ? List.of() : JwtIssuerConfigLoader.load(issuersFile, defaultGroupsClaim);
+        return create(delegate, selfIssuer, selfAudience, configs);
+    }
+
+    /**
      * Builds the key providers of the configs: static keys first, then JWKS. JWKS endpoints are tried once now, a failure is only a warning
      * and retried lazily.
      */
     public static MultiIssuerJwtAgent create(JwtAgent delegate, String selfIssuer, List<JwtIssuerConfig> configs) {
+        return create(delegate, selfIssuer, null, configs);
+    }
+
+    public static MultiIssuerJwtAgent create(JwtAgent delegate, String selfIssuer, String selfAudience, List<JwtIssuerConfig> configs) {
+        selfIssuer = selfIssuer == null || selfIssuer.isBlank() ? null : selfIssuer.trim();
         List<Channel> channels = new ArrayList<>();
         for (JwtIssuerConfig cfg : configs) {
             List<JwtKeyProvider> providers = new ArrayList<>();
@@ -69,13 +113,16 @@ public class MultiIssuerJwtAgent implements JwtAgent {
                 jwks.warmUp();
                 providers.add(jwks);
             }
-            if (cfg.audience().isEmpty()) { // REF283-14
+            if (cfg.audience().isEmpty()) { // REF283-14, REF283-18.5
+                if (cfg.audienceRequired()) {
+                    throw new IllegalArgumentException("JWT issuer channel " + cfg.name() + ": audience is required (the aud of this service at the issuer), or set audienceRequired to false to accept any aud");
+                }
                 log.warn("SECURITY WARNING: JWT issuer channel {} has no audience, tokens issued by {} for other services are accepted too", cfg.name(), cfg.iss());
             }
             channels.add(new Channel(cfg, new CompositeKeyProvider(providers)));
             log.info("JWT issuer channel {}: iss={}, algorithms={}, static keys={}, jwks={}", cfg.name(), cfg.iss(), cfg.algorithms(), cfg.keys().size(), cfg.jwks() != null ? cfg.jwks().source() : "-");
         }
-        return new MultiIssuerJwtAgent(delegate, selfIssuer, channels);
+        return new MultiIssuerJwtAgent(delegate, selfIssuer, selfAudience, channels);
     }
 
     public JwtAgent delegate() {
@@ -83,10 +130,14 @@ public class MultiIssuerJwtAgent implements JwtAgent {
     }
 
     @Override
-    public JwtClaims parseEx(String token) {
+    public JwtClaims parse(String token) {
         Peek peek = Peek.of(token);
         if (peek.iss == null || peek.iss.equals(selfIssuer)) {
-            return delegate.parseEx(token);
+            JwtClaims own = delegate.parse(token);
+            if (selfAudience != null && !own.getAudience().contains(selfAudience)) { // REF283-18.6
+                throw new JwtAuthException("Audience is not accepted for this service", null);
+            }
+            return own;
         }
         Channel channel = channelsByIss.get(peek.iss);
         if (channel == null) {
@@ -103,7 +154,7 @@ public class MultiIssuerJwtAgent implements JwtAgent {
         if (key == null) {
             throw new JwtAuthException("No verification key " + JwtAuthException.safe(peek.kid) + " available for issuer " + cfg.name(), null); // REF283-15
         }
-        JwtClaims claims = delegate.parseEx(key, token);
+        JwtClaims claims = delegate.parse(key, token);
         if (!cfg.audienceAccepted(claims)) { // REF283-14
             throw new JwtAuthException("Audience is not accepted for issuer " + cfg.name(), null);
         }
@@ -144,8 +195,9 @@ public class MultiIssuerJwtAgent implements JwtAgent {
     }
 
     @Override
-    public void init(String symmetricKey, File privateKeyFile, String privateKeyPwd, File publicKeyFile) throws GeneralSecurityException, IOException, OperatorCreationException {
-        delegate.init(symmetricKey, privateKeyFile, privateKeyPwd, publicKeyFile);
+    public JwtAgent init(String symmetricKey, File privateKeyFile, String privateKeyPwd, File publicKeyFile, Duration acceptedMaxTtl) throws GeneralSecurityException, IOException, OperatorCreationException {
+        delegate.init(symmetricKey, privateKeyFile, privateKeyPwd, publicKeyFile, acceptedMaxTtl);
+        return this;
     }
 
     @Override
@@ -184,7 +236,7 @@ public class MultiIssuerJwtAgent implements JwtAgent {
     }
 
     @Override
-    public JwtClaims parseEx(Key verifyKey, String token) {
-        return delegate.parseEx(verifyKey, token);
+    public JwtClaims parse(Key verifyKey, String token) {
+        return delegate.parse(verifyKey, token);
     }
 }

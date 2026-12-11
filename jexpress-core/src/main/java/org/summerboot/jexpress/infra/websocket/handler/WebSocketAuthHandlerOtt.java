@@ -91,7 +91,7 @@ public class WebSocketAuthHandlerOtt extends ChannelInboundHandlerAdapter {
             }
 
 
-            Caller caller = verifyAndDestroyOneTimeToken(oneTimeToken); // verify and consume one-time token
+            Caller caller = verifyAndDestroyOneTimeToken(uriRequested, oneTimeToken); // verify and consume one-time token, REF283-18.7: bound to this WebSocket URI
             if (caller == null) {
                 sendHttpResponse(ctx, request, new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.UNAUTHORIZED));
                 ctx.close();
@@ -171,11 +171,11 @@ public class WebSocketAuthHandlerOtt extends ChannelInboundHandlerAdapter {
     public void initCustomizedPipelines(ChannelHandlerContext ctx, String basename, Class<?> type, String uriRequested, Caller caller) {
     }
 
-    protected Caller verifyAndDestroyOneTimeToken(String oneTimeToken) {
+    protected Caller verifyAndDestroyOneTimeToken(String wsURI, String oneTimeToken) {
         if (authenticator == null) {
             return null;
         }
-        return authenticator.oneTimeTokenVerifyAndDestroy(oneTimeToken);
+        return authenticator.oneTimeTokenVerifyAndDestroy(wsURI, oneTimeToken);
     }
 
     protected void sendHttpResponse(ChannelHandlerContext ctx, FullHttpRequest req, FullHttpResponse res) {

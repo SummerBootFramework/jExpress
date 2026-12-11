@@ -20,6 +20,7 @@ import org.apache.commons.io.IOUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.summerboot.jexpress.api.common.BootErrorCode;
 import org.summerboot.jexpress.boot.BootConstants;
+import org.summerboot.jexpress.security.TemplateKeys;
 import org.summerboot.jexpress.util.reflect.ReflectionUtil;
 
 import java.io.File;
@@ -226,6 +227,18 @@ public class ApplicationUtil {
         if (!Files.exists(targetParent)) {
             targetParent.toFile().mkdirs();
         }
+
+        // REF283-19.6: new keys for every deployment, the template folder does not hold private keys
+        if (TemplateKeys.isKeyTemplate(srcFileName)) {// REF283-19.6: new keys for every deployment, the template folder does not hold private keys
+            try {
+                TemplateKeys.create(targetFile, srcFileName);
+            } catch (Exception ex) {
+                String msg = ex + "\n\tCould not generate " + targetFile + " for " + srcFileName;
+                ApplicationUtil.RTO(BootErrorCode.RTO_CREATE_IF_NOT_EXIST_ERROR, msg, ex);
+            }
+            return targetFile;
+        }
+
         try (InputStream ioStream = classLoader.getResourceAsStream(RESOURCE_PATH + srcFileName);) {
             final byte[] bytes = IOUtils.toByteArray(ioStream);
             Files.write(targetFile, bytes);

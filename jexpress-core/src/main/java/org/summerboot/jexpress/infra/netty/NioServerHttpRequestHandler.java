@@ -157,9 +157,9 @@ public abstract class NioServerHttpRequestHandler extends SimpleChannelInboundHa
             try {
                 UrlSanitizer.UrlSanitized urlSanitizedVo = UrlSanitizer.cleanUrl(httpRequestUriRaw);
                 final String urlSanitized = urlSanitizedVo.cleanedURL();
-                final QueryStringDecoder queryStringDecoder = new QueryStringDecoder(urlSanitized, StandardCharsets.UTF_8, true);
-                httpRequestUri = queryStringDecoder.path();
-                parameters = queryStringDecoder.parameters();
+                // REF283-18.4: cleanPath is already decoded (once) and checked, it is used as it is; only the query string is decoded here
+                httpRequestUri = urlSanitizedVo.cleanPath() == null ? "" : urlSanitizedVo.cleanPath();
+                parameters = new QueryStringDecoder(urlSanitizedVo.cleanQuery() == null ? "" : urlSanitizedVo.cleanQuery(), StandardCharsets.UTF_8, false).parameters();
                 if (urlSanitizedVo.isPathTraversal() || !httpRequestUriRaw.equals(urlSanitized)) {
                     context.memo("URL_Received", httpRequestUriRaw);
                     context.memo("URLSanitized", urlSanitized);
@@ -277,7 +277,7 @@ public abstract class NioServerHttpRequestHandler extends SimpleChannelInboundHa
                     .append(", errorCode=").append(e.getErrorCode())
                     .append(", queuing=").append(queuingTime)
                     .append("ms, cont.len=").append(responseDataBytes)
-                    .append("\n\t1req.headers=").append(requestHeaders)
+                    .append("\n\t1req.headers=").append(maskSensitiveHeaders(requestHeaders))
                     .append("\n\t4resp.body=").append(context.txt());
             log.fatal(sb.toString());
         } catch (Throwable ex) {
@@ -293,7 +293,7 @@ public abstract class NioServerHttpRequestHandler extends SimpleChannelInboundHa
                     .append(", errorCode=").append(e.getErrorCode())
                     .append(", queuing=").append(queuingTime)
                     .append("ms, cont.len=").append(responseDataBytes)
-                    .append("\n\t1req.headers=").append(requestHeaders)
+                    .append("\n\t1req.headers=").append(maskSensitiveHeaders(requestHeaders))
                     .append("\n\t4resp.body=").append(context.txt());
             log.fatal(sb.toString());
         }
@@ -415,16 +415,35 @@ public abstract class NioServerHttpRequestHandler extends SimpleChannelInboundHa
         // 3c. verbose aspect
         // 3.1 request responseHeader
         boolean isVerbose = cfg == null ? true : cfg.isVerboseReqHeader();
-        sb.append("\n\t1.client_req.headers=").append((isTraceAll || context.logRequestHeader() && isVerbose) ? requestHeaders : BootConstants.LOGGING_PROTECTED_CONTENT_REPLACEMENT);
+        sb.append("\n\t1.client_req.headers=").append(isTraceAll ? requestHeaders : context.logRequestHeader() && isVerbose ? maskSensitiveHeaders(requestHeaders) : BootConstants.LOGGING_PROTECTED_CONTENT_REPLACEMENT);
         // 3.2 request body
         isVerbose = cfg == null ? true : cfg.isVerboseReqContent();
         sb.append("\n\t2.client_req.body(").append(requestDataBytes).append(" bytes)=").append((isTraceAll || context.logRequestBody() && isVerbose) ? httpPostRequestBody : BootConstants.LOGGING_PROTECTED_CONTENT_REPLACEMENT);
         // 3.3 ioc responseHeader
         isVerbose = cfg == null ? true : cfg.isVerboseRespHeader();
-        sb.append("\n\t3.server_resp.headers=").append((isTraceAll || context.logResponseHeader() && isVerbose) ? responseHeaders : BootConstants.LOGGING_PROTECTED_CONTENT_REPLACEMENT);
+        sb.append("\n\t3.server_resp.headers=").append(isTraceAll ? responseHeaders : context.logResponseHeader() && isVerbose ? maskSensitiveHeaders(responseHeaders) : BootConstants.LOGGING_PROTECTED_CONTENT_REPLACEMENT);
         // 3.4 ioc body
         isVerbose = cfg == null ? true : cfg.isVerboseRespContent();
         sb.append("\n\t4.server_resp.body(").append(responseDataBytes).append(" bytes)=").append((isTraceAll || context.logResponseBody() && isVerbose) ? responseBody : BootConstants.LOGGING_PROTECTED_CONTENT_REPLACEMENT);
+    }
+
+    /**
+     * REF283-18.2: credentials in headers (token, cookie, API key) must not be written to the log, the original headers are not changed
+     */
+    protected static HttpHeaders maskSensitiveHeaders(HttpHeaders headers) {
+        if (headers == null) {
+            return null;
+        }
+        HttpHeaders masked = null;
+        for (String name : BootConstants.SENSITIVE_HEADERS) {
+            if (headers.contains(name)) {
+                if (masked == null) {
+                    masked = headers.copy();
+                }
+                masked.set(name, BootConstants.LOGGING_PROTECTED_CONTENT_REPLACEMENT);
+            }
+        }
+        return masked == null ? headers : masked;
     }
 
     abstract protected ProcessorSettings service(final ChannelHandlerContext ctx, final HttpHeaders httpHeaders, final HttpMethod httpMethod, final String httpRequestPath, final Map<String, List<String>> queryParams, final String httpPostRequestBody, final SessionContext context);

@@ -35,6 +35,14 @@ import java.nio.file.Files;
  */
 public class FileUtil {
 
+    public static void main(String[] args) throws IOException {
+        File base64File = new File("D:\\temp\\x\\a.txt");
+
+        File targetFile = new File("D:\\temp\\x\\a.rar");
+        byte[] decodedBytes = fromBase64(base64File, targetFile);
+        System.out.println("Decoded content written to: " + targetFile.getAbsolutePath());
+    }
+
     public static String toBase64(File srcFile, File base64File) throws IOException {
         return toBase64(srcFile, base64File, 8191); // 8KB per file, 8KB * 1024 = 8192 bytes, plus some overhead for Base64 encoding
     }

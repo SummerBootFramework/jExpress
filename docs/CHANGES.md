@@ -13,8 +13,8 @@
 
 - **JWT lifetime is limited (`jwt.parse.maxTtl.minutes`, default `21600` = 15 days)**: every parsed JWT (own and other issuers) must carry `exp`, and `exp - iat` must not exceed
   the limit (no `iat`: measured from now), otherwise `JwtAuthException` is thrown. Tokens without `exp` are no longer accepted. Set the value above your longest token lifetime, or
-  `0` to disable (not recommended, logs a warning). Custom `JwtAgent` implementations must implement
-  `parseEx(...)` instead of `parse(...)`, see [ADR-0002](adr/0002-jwt-agent-multi-issuer.md).
+  `0` to disable (not recommended, logs a warning). Custom `JwtAgent` implementations must accept the
+  max TTL as the 5th parameter of `init(...)` and call `JwtClaims.check(...)` in `parse(...)`, see [ADR-0002](adr/0002-jwt-agent-multi-issuer.md).
 
 
 - **Expired / not yet valid X.509 certificate files are rejected at load time** (`EncryptorUtil.loadPublicKey`, used for JWT public keys and `jwt.issuers.file` channels):
@@ -46,7 +46,7 @@
       with
       `new JwtClaimsBuilder().id(..).claim(..).audience(..)`.
     - `AuthenticatorListener.onLogout(Claims, ...)` now takes `JwtClaims` instead of `io.jsonwebtoken.Claims`; `BootAuthenticator.parseJWT/fromJwt` use `JwtClaims` as well.
-    - Use `JwtAgent.current()` (`sign`, `parse`, `generateHmacKey`, ...) instead of the static `JwtUtil` methods.
+    - Use `AuthConfig.cfg.getJwtAgent()` (`sign`, `parse`, `generateHmacKey`, ...) instead of the static `JwtUtil` methods.
     - ✨ New `AuthConfig` setting `jwt.impl` (default `jjwt`): `jjwt`, `nimbus` (HMAC/RSA/EC/ML-DSA, needs `com.nimbusds:nimbus-jose-jwt` on the classpath), or the fully qualified
       class name of your own `JwtAgent` implementation.
     - ✨ N
@@ -202,12 +202,14 @@ Authorization per JWT issuer channel (`jwt.issuers.file`), see ADR-0002.
 
 - New optional fields per channel: `audience`, `groupsClaim` (default is `jwt.groupsClaim`, `groups`), `allowedGroups`, `groupMapping`. When `audience` is set, a token whose `aud` does not contain it
   is rejected.
-- New `BackOffice` section 5.7 with `jwt.groupsClaim` (default `groups`, never blank or `aud`): the groups claim of this service's own tokens and the default `groupsClaim` of every channel
-  (`JwtIssuerConfig.DEFAULT_GROUPS_CLAIM`).
+- New `AuthConfig` setting `jwt.groupsClaim` (section 2. JWT, default `groups`, never blank or `aud`): the groups claim of this service's own tokens and the default `groupsClaim` of every channel
+  (`AuthConfig.getJwtGroupsClaim()`; `JwtIssuerConfig.DEFAULT_GROUPS_CLAIM` is only its default value).
 - BREAKING: the `aud` of a token of another issuer is no longer used as groups. Groups come from `groupsClaim` and only the `allowedGroups` / `groupMapping` ones are granted, so configure them or the
   caller has no group.
-- Own tokens: `toJwt` writes the groups to the `groups` claim, `fromJwt` reads it. The temporary switch `BootAuthenticator.COPY_AUD_TO_GROUPS_CLAIM` (set by `jwt.copyAudToGroupsClaim` in `BackOffice`
-  section 5.7, default `false`) keeps writing and reading the groups in `aud` too, turn it on only until the old tokens have expired.
+- Own tokens: `toJwt` writes the groups to the `groups` claim only (never to `aud`), `fromJwt` reads it. The temporary read-only switch `jwt.copyAudToGroupsClaim` (in `AuthConfig`, `isJwtCopyAudToGroupsClaim()`,
+  default `false`) makes `fromJwt` also read the groups from `aud`, turn it on only until the old tokens have expired.
+- BREAKING: `jwt.groupsClaim` and `jwt.copyAudToGroupsClaim` moved from `BackOffice` (section 5.7, removed) to `AuthConfig`; `BootAuthenticator.COPY_AUD_TO_GROUPS_CLAIM` is removed and
+  `JwtIssuerConfigLoader.load/parse` and `MultiIssuerJwtAgent.create(JwtAgent, String, File)` take the default groups claim.
 
 ### REF283-15
 
@@ -260,6 +262,76 @@ logging of the whole framework. Code added by REF283-9 to REF283-16 was doing th
 - Switched to `DeferredLog`: `SslUtil`, `LdapAgent`, `MultiIssuerJwtAgent`, `JwtIssuerConfigLoader`, `JwksKeyProvider` and the REF283-5 quantum warning of `EncryptorUtil`.
 - Known remaining: `RedisConfig` still creates its static `Logger` eagerly (not introduced by REF283-9 to REF283-16).
 - If `SummerSingularity` is not used (library or unit test usage), the queued messages are not logged unless `DeferredLog.enableAll()` is called.
+
+### REF283-18
+
+Security review v3 fixes.
+
+- REF283-18.1 `LdapAgent.createUser`, `replaceO` and `replaceOU` build a DN, the values are now escaped with `escapeDN` instead of the search-filter `escapeQuery`.
+  Follow-up (security review v4): `SecurityUtil.escapeDN` no longer adds a backslash for a leading `#` or a trailing space (the final `trim()` left it dangling, so it escaped the next comma and merged the RDNs)
+  and removes NUL too, its result never contains a backslash. `createUser` sanitizes the `uid` once (`escapeDN` + `escapeQuery`) and uses it for the existence check, the DN and the `uid` attribute (the check used to
+  look for another name than the one that was created), rejects an empty `uid`, and no longer ignores `NameAlreadyBoundException` (it returned the DN of an entry that exists and was not created with the given
+  password). `replaceO` / `replaceOU` take the new value literally (a `$` threw `IllegalArgumentException`). New `SecurityUtil.escapeLDAPFilterValue` (RFC 4515, nothing is removed) is used by
+  `getUserRoleGroups`, so the groups of a DN with an escaped comma (`CN=Smith\, John,...`) are found again instead of being dropped.
+- REF283-18.2 `NioServerHttpRequestHandler`: the request and response headers listed in the new `BackOffice` setting `logging.http.sensitiveHeaders` (section 5.7, default `Authorization`,
+  `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `X-API-KEY`, `X-AuthToken`; `BootConstants.SENSITIVE_HEADERS`) are masked in the access log even when
+  `verboseReqHeader` / `verboseRespHeader` is on (also in the FATAL error logs); the original headers are not changed. Debug mode still logs everything.
+  Follow-up (security review v4): `X-AuthToken` (the JWT of the login response) is in the default list; the response headers of the `HttpRpcClient` calls (`rpc.3resp` memo) are masked with the same list
+  (the request and response bodies of the RPC memos are logged as before); an empty value, which was loaded as null and caused a `NullPointerException` while logging, now means that no header is masked
+  and logs a warning at startup.
+- REF283-18.3 `BootHttpFileUploadHandler`: `reset()` also clears `params`, `caller` and `originalFileName`, and it runs at the start of every request, so nothing of the previous request on a keep-alive
+  connection is passed to `onFileUploaded`.
+- REF283-18.4 BREAKING: `UrlSanitizer.cleanPathTraversal` decoded the path up to 5 times and `NioServerHttpRequestHandler` then decoded it once more (`QueryStringDecoder.path()`) after the
+  traversal check, so a path encoded 6 times (`%25252525252e`) passed the check and became `..` afterwards. Now the path is decoded exactly once, a path that still contains `%` afterwards
+  (double encoding, invalid escape, a literal `%` must be sent as `%25` and is rejected too) is rejected with `400`, and the handler uses the checked `cleanPath` as it is, only the query string is
+  decoded by `QueryStringDecoder` (an encoded `?` in the path can no longer move the query boundary). New `BackOffice` setting `url.allowEncodedPercentInPath` (section 5.7, default `false`,
+  `BootConstants.ALLOW_ENCODED_PERCENT_IN_PATH`): `true` accepts a literal `%` sent as `%25` in the path (kept literal, never decoded again).
+- REF283-18.5 `MultiIssuerJwtAgent.create(...)` only logged a warning for a channel without `audience`, so a config built in code could accept tokens issued for other services. Now it throws
+  `IllegalArgumentException` unless the new `JwtIssuerConfig.audienceRequired` is `false` (default `true`, the 6-arg constructor too; the explicit opt-out still logs a warning). `JwtIssuerConfigLoader` passes
+  its `audienceRequired` key into this field. The canonical constructor of the record `JwtIssuerConfig` gains `boolean audienceRequired` after `audience` (2.8.3 is not released, no migration needed).
+- REF283-18.6 BREAKING: the tokens issued by this service had no `aud`, so services sharing a key accepted each other's tokens. New `AuthConfig` key `jwt.audience` (default: the value of `jwt.issuer`; startup fails
+  if both are blank): `BootAuthenticator.toJwt` writes it as `aud`, and `MultiIssuerJwtAgent.parse` rejects an own token (no `iss`, or `iss` = `jwt.issuer`) whose `aud` does not contain it. `AuthConfig` now always
+  wraps the agent with `MultiIssuerJwtAgent`, also without `jwt.issuers.file`. Tokens issued before the upgrade have no `aud` and are rejected, callers must log in again; an override of `Authenticator.toJwt`
+  must keep the `aud`.
+- REF283-18.7 BREAKING: a WebSocket one-time token was not bound to the `wsURI` it was authorized for (`oneTimeTokenAuthorize(wsURI, ...)`), so a caller allowed at `/ws/public` could redeem it at `/ws/admin`.
+  The cache key is now `ws:token:` + SHA-256(`wsURI`, trailing `/` ignored) + `:` + token, `wsURI` is required (`400` if blank), and `Authenticator.oneTimeTokenVerifyAndDestroy` takes the
+  registered `wsURI` as the first argument (`WebSocketAuthHandlerOtt` passes the matched endpoint). Custom `Authenticator` implementations must adopt the new signature; tokens issued before the upgrade expire by themselves.
+
+### REF283-19
+
+Security review v4 fixes (security review v4 finding numbers: 19.1 = #1, 19.2 = #4, 19.3 = #5, 19.4 = #6, 19.5 = #7).
+
+- REF283-19.1 `NioConfig` never sent the `nio.server.DefaultResponseHttpHeaders.<name>` headers under their own name: the name was taken as the third dot-separated part of the key, which is always
+  `DefaultResponseHttpHeaders` (the prefix has two dots), so CSP, HSTS, X-Frame-Options, X-Content-Type-Options and the CORS headers were never sent (the prefix changed from `server.` to `nio.server.`, the index did not).
+  The name is now everything after the prefix (`NioConfig.parseDefaultResponseHeaders`), a blank name or value is skipped. Behavior change: the headers that are already in your cfg file are sent now,
+  review them before the upgrade (e.g. a `Content-Security-Policy` or `Access-Control-Allow-Origin` copied from the template example takes effect).
+- REF283-19.2 BREAKING: the SMTP session was built from the cfg file as it is, so a server without STARTTLS received the SMTP AUTH credentials and the alerts in clear text (STARTTLS was off, and when on it was
+  optional and could be stripped), and the certificate of any host was accepted (`mail.smtp.ssl.checkserveridentity` is `false` in JavaMail). A missing or blank key now gets the secure value
+  (`SmtpClientConfig.applySecureDefaults`): `mail.smtp.starttls.enable=true`, `mail.smtp.starttls.required=true` (not when `mail.smtp.ssl.enable=true`) and `mail.smtp.ssl.checkserveridentity=true`.
+  A server without STARTTLS (a plain relay) fails to send until TLS is enabled on it or `mail.smtp.starttls.enable=false` is set explicitly. A security warning is logged at startup for an explicit
+  `starttls.enable=false`, `starttls.required=false`, `ssl.checkserveridentity=false` and for `ssl.trust=*`. New documented keys: `mail.smtp.starttls.required`, `mail.smtp.ssl.enable`, `mail.smtp.ssl.checkserveridentity`.
+- REF283-19.3 BREAKING: `SecurityUtil.whitelistbalcklistilter` (the caller address, request `Method+Path` and JWT claim filters of NioServer, gRPC and `jwt.filter.*`) found a whitelist regex anywhere in the target, so the
+  entry `10.0.0.5` also accepted `110.0.0.5` and `10.0.0.57`, `/service1/action1/` accepted `GET/admin/service1/action1/x` and `acme` accepted `evilacme`. A whitelist entry now has to equal the target or match
+  all of it (new `SecurityUtil.matchesEntirely`), a prefix needs an explicit `.*` (`192\\.168\\.1\\..*`, `GET/service1/.*`). Review your whitelist entries before the upgrade, an entry that does not match any more
+  blocks the request (fail closed). The blacklist still finds an entry anywhere in the target (a partial match can only block more). A target that matched a whitelist regex also skipped the blacklist, now the
+  blacklist is always applied. The default of `nio.server.filter.CallerAddress.option` and `gRpc.server.CallerAddressFilter.option` is `HostAddress` (the plain IP, `10.0.0.5`) instead of `String` (`/10.0.0.5:54321`);
+  an existing cfg file keeps the `String` it contains, then the whitelist entries must match `/ip:port` as a whole.
+- REF283-19.4 `UrlSanitizer`: a path that decodes to a control character (`%0d%0a`, NUL, ESC, DEL, NEL, U+2028, U+2029, ...) is rejected with `400`. The decoded path is written to the access log (`URLSanitized` and
+  `URLQueryPath` memos), so `GET /a%0d%0a2026-...%20INFO%20...` could forge a log line (CWE-117). `%enc{%m}{CRLF}` was not added to the Log4j2 template: the access log is multi-line by design.
+- REF283-19.5 `GrpcServerInterceptor`: the status descriptions sent to the client no longer contain internal data. The blocked caller IP says `Blocked caller IP` (it contained the matching blacklist regex), the
+  unexpected authentication failure says `Authentication failed` (it contained the exception message), and the paused and health-check-failed statuses use the fixed text of the HTTP response (they contained the
+  `User` JSON of the admin who paused the service, and the names of the failed health checks). The details are logged: warn for the blocked IP and the authentication failure, debug for the other two.
+- REF283-19.6 (finding #3 of the review): the first start generates the cfg files with `nio.server.ssl.KeyStore=keystore.p12`, `jwt.asymmetric.SigningKeyFile=jwt_private.key` and so on, and copied the sample
+  key stores, trust stores and JWT keys of the template folder (password `changeit`) next to them. Those private keys were published with jExpress, so a service that kept using them could be impersonated (TLS) or have its JWTs
+  forged by anyone. The key files are no longer part of the template folder. New class `TemplateKeys` generates them with a new key pair when `ApplicationUtil.createIfNotExist` needs one, so every deployment has its own private key.
+  Aliases and the password `changeit` are unchanged, the generated cfg files work as before:
+  `keystore.p12` (server1/2/3 x 2048/4096, `server{n}_{bits}.jexpress.org`, self-signed RSA, every certificate has the SAN DNS `localhost` and IP `127.0.0.1`),
+  `truststore.p12` / `truststore_empty.p12` (the certificates of the `keystore.p12` in the same folder, all / server1 only, whatever the file name is, e.g. `truststore_httpclient.p12`),
+  `jwt_private.key` / `jwt_public.key` (RSA 4096, created as a pair, one is derived from the other if only one is missing),
+  and the four `*_ml-kem-1024` files (ML-KEM-1024 key issued by a new ML-DSA-87 CA, consistent with each other). An existing file is never replaced; the files are restricted to the owner where the file system supports it.
+  Also fixed: `GrpcServerConfig` copied the trust store template to `keystore.p12`, it creates the key store now.
+  The `SampleKeys` check and the `security.allowSampleKeys` switch of the first version of this item are removed, they are not needed any more. A deployment that still has the old sample files in its config folder
+  is not detected, replace them by deleting `keystore*.p12`, `truststore*.p12`, `jwt_*.key` and restarting (the cfg files then need the new keys, so also re-import the public keys of your peers if any).
 
 ### ♻️ ADR-0001: Architecture & Dependency Governance
 

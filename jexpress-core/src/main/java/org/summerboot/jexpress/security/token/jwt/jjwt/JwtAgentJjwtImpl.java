@@ -1,3 +1,20 @@
+/*
+ * Copyright 2005-2026 Du Law Office - jExpress, The Summer Boot Framework Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     https://apache.org
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ */
+
 package org.summerboot.jexpress.security.token.jwt.jjwt;
 
 import io.jsonwebtoken.Claims;
@@ -44,13 +61,15 @@ public class JwtAgentJjwtImpl implements JwtAgent {
     private volatile Key signingKey;
     private volatile JwtParser parser;
     private volatile String kid = "jExpress";
+    private volatile Duration acceptedMaxTtl;
 
     private static String errorNoCfg() {
         return "JWT is not configured at " + BackOffice.agent.getAuthConfigFileName();
     }
 
     @Override
-    public void init(String symmetricKey, File privateKeyFile, String privateKeyPwd, File publicKeyFile) throws GeneralSecurityException, IOException, OperatorCreationException {
+    public JwtAgent init(String symmetricKey, File privateKeyFile, String privateKeyPwd, File publicKeyFile, Duration acceptedMaxTtl) throws GeneralSecurityException, IOException, OperatorCreationException {
+        this.acceptedMaxTtl = acceptedMaxTtl;
         // 1. try symmetric key first, if not found then try asymmetric keys
         if (symmetricKey != null) {
             Key key = parseSymmetricKey(symmetricKey);
@@ -69,6 +88,7 @@ public class JwtAgentJjwtImpl implements JwtAgent {
             parser = buildParser(publicKey); // REF283-5: RSA, EC or ML-DSA (post-quantum)
             kid = generateKid(publicKey);
         }
+        return this;
     }
 
     @Override
@@ -148,13 +168,13 @@ public class JwtAgentJjwtImpl implements JwtAgent {
     }
 
     @Override
-    public JwtClaims parseEx(String token) {
-        return parse(parser, token);
+    public JwtClaims parse(String token) {
+        return parse(parser, token).check(acceptedMaxTtl);
     }
 
     @Override
-    public JwtClaims parseEx(Key verifyKey, String token) {
-        return parse(buildParser(verifyKey), token);
+    public JwtClaims parse(Key verifyKey, String token) {
+        return parse(buildParser(verifyKey), token).check(acceptedMaxTtl);
     }
 
     private JwtClaims parse(JwtParser jwtParser, String token) {

@@ -119,4 +119,6 @@ public interface BootConstants {
     String SYS_PROP_APP_PACKAGE_NAME = BackOffice.agent.getLog4j2AppPackageName();//"appPackageName"; // used by both log4j2.xml ${sys:appPackage} and JpaHibernateConfig to scan @Entity
     Level JOB_LISTENER_LOG_LEVEL = BackOffice.agent.getJobListenerLogLevel();
     String LOGGING_PROTECTED_CONTENT_REPLACEMENT = BackOffice.agent.getProtectedContentReplaceWith();
+    java.util.Set<String> SENSITIVE_HEADERS = BackOffice.agent.getSensitiveHeaders(); // REF283-18.2
+    boolean ALLOW_ENCODED_PERCENT_IN_PATH = BackOffice.agent.isAllowEncodedPercentInPath(); // REF283-18.4
 }

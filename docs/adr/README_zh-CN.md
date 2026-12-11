@@ -1,4 +1,4 @@
-[English](README.md) | **简体中文**
+[English](README.md) | **中文**
 
 # 架构决策记录（Architecture Decision Records, ADR）
 
@@ -6,11 +6,11 @@
 
 ## 决策索引总表
 
-| 编号                                                  | 决策标题                                       |       状态        |    日期    |
-|:------------------------------------------------------|:-----------------------------------------------|:-----------------:|:----------:|
-| [ADR-0001](0001-multi-module-maven-topology_zh-CN.md) | 通过多模块 Maven 拓扑将 PDF 与模板引擎剥离为独立模块 | 已采纳 (Accepted) | 2026-11-28 |
-| [ADR-0002](0002-jwt-agent-multi-issuer_zh-CN.md) | 用可插拔的 `JwtAgent` 取代静态 `JwtUtil`，并支持多渠道验签 | 已采纳 (Accepted) | 2026-12-08 |
-| [ADR-0003](0003-post-quantum-hardening_zh-CN.md) | TLS、密钥处理与数据加密的后量子加固（REF283-3 至 REF283-6） | 已采纳 (Accepted) | 2026-12-08 |
+| 编号                                                  | 决策标题                                                    |       状态        |    日期    |
+|:------------------------------------------------------|:------------------------------------------------------------|:-----------------:|:----------:|
+| [ADR-0001](0001-multi-module-maven-topology_zh-CN.md) | 通过多模块 Maven 拓扑将 PDF 与模板引擎剥离为独立模块        | 已采纳 (Accepted) | 2026-11-28 |
+| [ADR-0002](0002-jwt-agent-multi-issuer_zh-CN.md)      | 用可插拔的 `JwtAgent` 取代静态 `JwtUtil`，并支持多渠道验签  | 已采纳 (Accepted) | 2026-12-08 |
+| [ADR-0003](0003-post-quantum-hardening_zh-CN.md)      | TLS、密钥处理与数据加密的后量子加固（REF283-3 至 REF283-6） | 已采纳 (Accepted) | 2026-12-08 |
 
 ## 如何新增一条 ADR 记录
 
