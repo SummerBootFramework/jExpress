@@ -504,22 +504,10 @@ public class JaxRsRequestProcessor implements RequestProcessor {
     @Override
     public boolean matches(String path) {
         if (regexPattern != null) {
-            return regexPattern.matcher(normalizePath(path)).matches();
+            return regexPattern.matcher(path).matches(); // REF283-V6-03: the path as the request filters read it, UrlSanitizer rejects a space next to a '/'
         } else {
             return processedDeclaredUri.equals(path);
         }
-    }
-
-    /**
-     * REF283-V5-D2: the path the way buildServiceRequest reads the path parameters (by the position of the segment), so that what matches is what is read
-     */
-    private static String normalizePath(String path) {
-        for (int i = 0; i < path.length(); i++) {
-            if (path.charAt(i) <= ' ') { // the normalization changes nothing in a path that has no white space
-                return FormatterUtil.normalizeURL(path);
-            }
-        }
-        return path;
     }
 
     @Override

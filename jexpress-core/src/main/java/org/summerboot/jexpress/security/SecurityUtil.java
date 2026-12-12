@@ -33,7 +33,9 @@ import java.io.UnsupportedEncodingException;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
+import java.text.Normalizer;
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -309,7 +311,6 @@ public class SecurityUtil {
         return System.getProperty("user.dir") + uri;
     }
 
-
     /**
      * Makes a value safe to be a part of a Distinguished Name (DN): the characters that are special in a DN,
      * {@literal \ # + < > , ; " =} and NUL, are removed (not escaped), and so are the leading and trailing spaces.
@@ -365,6 +366,58 @@ public class SecurityUtil {
         }
         return sb.toString().trim();
     }
+
+    /**
+     * the longest login name that {@link #normalizeLoginName(String)} reads, the rest is cut
+     */
+    private static final int MAX_LOGIN_NAME_LENGTH = 1024;
+
+    /**
+     * REF283-V6-02: the login name as a key, the spellings that the directory reads as the same name give the same string. The directory is asked for the
+     * {@link #escapeLDAPSearchFilter(String)} of the name ({@code a(lice} and {@code ali*ce} are {@code alice}), and it compares that with the rules of the attribute
+     * (RFC 4518: compatibility forms like the full-width letters are normalized, the case is ignored, the zero width and soft hyphen characters are ignored, a run of spaces is one space).
+     * The result is only meant to be compared (a counter of the failed logins), never send it to the directory and never show it as the name of a user.
+     *
+     * @param name the name as it was typed
+     * @return never null, empty when nothing is left of the name
+     */
+    public static String normalizeLoginName(String name) {
+        if (name == null) {
+            return "";
+        }
+        if (name.length() > MAX_LOGIN_NAME_LENGTH) {
+            name = name.substring(0, MAX_LOGIN_NAME_LENGTH);
+        }
+        String s = Normalizer.normalize(escapeLDAPSearchFilter(name), Normalizer.Form.NFKC);
+        StringBuilder sb = new StringBuilder(s.length());
+        boolean pendingSpace = false;
+        for (int i = 0; i < s.length(); ) {
+            int cp = s.codePointAt(i);
+            i += Character.charCount(cp);
+            if (Character.isSpaceChar(cp) || cp >= 0x09 && cp <= 0x0D || cp == 0x85) { // the white space that RFC 4518 maps to a space
+                pendingSpace = sb.length() > 0; // a run of spaces is one space, none at the start
+                continue;
+            }
+            if (isIgnoredInLoginName(cp)) {
+                continue;
+            }
+            if (pendingSpace) {
+                sb.append(' ');
+                pendingSpace = false;
+            }
+            sb.appendCodePoint(cp);
+        }
+        return Normalizer.normalize(sb.toString().toLowerCase(Locale.ROOT), Normalizer.Form.NFKC);
+    }
+
+    private static boolean isIgnoredInLoginName(int cp) {
+        int type = Character.getType(cp);
+        return type == Character.CONTROL || type == Character.FORMAT // NUL, zero width space and joiners, soft hyphen, bidi marks
+                || cp == '\\' || cp == '*' || cp == '(' || cp == ')' // what escapeLDAPSearchFilter removes, the NFKC of a full-width one is one of them
+                || cp == 0x034F || cp == 0x1806 || cp == 0xFFFC // RFC 4518: mapped to nothing
+                || cp >= 0x180B && cp <= 0x180D || cp >= 0xFE00 && cp <= 0xFE0F || cp >= 0xE0100 && cp <= 0xE01EF; // variation selectors
+    }
+
 
     /**
      * REF283-18.1: RFC 4515 escaping of a search filter assertion value. Unlike {@link #escapeLDAPSearchFilter(String)}, which removes the special characters,

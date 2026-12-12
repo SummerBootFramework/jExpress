@@ -46,6 +46,7 @@ import org.summerboot.jexpress.security.token.jwt.issuer.MultiIssuerJwtAgent;
 import org.summerboot.jexpress.util.format.FormatterUtil;
 
 import javax.naming.NamingException;
+import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
@@ -87,29 +88,40 @@ public abstract class BootAuthenticator implements Authenticator {
         //ioc.logRequestBody(true);@Deprecated use @Log(requestBody = false, responseHeader = false) at @Controller method level
 
         // REF283-V5-03: too many failed logins of this user name or address: answered with 429 without asking the directory
+        // REF283-V6-01: begin() reserves the attempt, so a burst of parallel guesses cannot get more than the limit through before the first failure is counted
         final LoginThrottle throttle = loginThrottle();
         final String address = callerAddress(context);
-        final long waitMs = throttle == null ? 0 : throttle.check(username, address);
+        final long waitMs = throttle == null ? 0 : throttle.begin(username, address);
         if (waitMs > 0) {
             long retryAfterSeconds = (waitMs + 999) / 1000;
-            Err err = new Err(BootErrorCode.NIO_TOO_MANY_REQUESTS, null, "Too many failed login attempts, try again later", null, "login throttled for " + retryAfterSeconds + " seconds, address=" + SecurityUtil.sanitizeCRLF(address));
+            Err err = new Err(BootErrorCode.NIO_TOO_MANY_REQUESTS, null, "Too many login attempts, try again later", null, "login throttled for " + retryAfterSeconds + " seconds, address=" + SecurityUtil.sanitizeCRLF(address));
             context.error(err).status(HttpResponseStatus.TOO_MANY_REQUESTS).responseHeader(HttpHeaderNames.RETRY_AFTER.toString(), retryAfterSeconds);
             return null;
         }
 
         //2. signJWT caller against LDAP or DB
         final long start = System.nanoTime();
-        context.poi(BootPoi.LDAP_BEGIN);
-        Caller caller = authenticate(username, pwd, metaData, authenticatorListener, context);
-        context.poi(BootPoi.LDAP_END);
-
-        if (caller == null) {
+        Caller caller;
+        boolean ended = false;
+        try {
+            context.poi(BootPoi.LDAP_BEGIN);
+            caller = authenticate(username, pwd, metaData, authenticatorListener, context);
+            context.poi(BootPoi.LDAP_END);
             if (throttle != null) {
-                throttle.failure(username, address); // REF283-V5-03: a wrong password and an unknown user name. A directory that is down throws and is not counted
+                if (caller == null) {
+                    throttle.failure(username, address); // REF283-V5-03: a wrong password and an unknown user name
+                } else {
+                    throttle.success(username, address);
+                }
             }
+            ended = true;
+        } finally {
+            if (!ended && throttle != null) {
+                throttle.release(username, address); // REF283-V6-01: a directory that is down throws: not a failed login, but the reservation is given back
+            }
+        }
+        if (caller == null) {
             padFailedLogin(start);
-        } else if (throttle != null) {
-            throttle.success(username, address);
         }
         context.caller(caller);
         return signJWT(caller, validForMinutes, context);
@@ -123,16 +135,25 @@ public abstract class BootAuthenticator implements Authenticator {
     }
 
     /**
-     * REF283-V5-03: the address of the TCP peer, without the port
+     * REF283-V5-03: the address of the TCP peer, without the port.
+     * REF283-V6-02: for IPv6 it is the /64 prefix ({@code 2001:db8:1:2::/64}): a client has the whole /64, and an attacker who takes a new source address of it for every guess would get a new counter every time
      */
     protected static String callerAddress(SessionContext context) {
         SocketAddress remote = context == null ? null : context.remoteIP();
         if (remote instanceof InetSocketAddress inet) {
             InetAddress ip = inet.getAddress();
-            return ip == null ? inet.getHostString() : ip.getHostAddress();
+            if (ip == null) {
+                return inet.getHostString();
+            }
+            if (ip instanceof Inet6Address) {
+                byte[] b = ip.getAddress();
+                return String.format("%x:%x:%x:%x::/64", (b[0] & 0xff) << 8 | b[1] & 0xff, (b[2] & 0xff) << 8 | b[3] & 0xff, (b[4] & 0xff) << 8 | b[5] & 0xff, (b[6] & 0xff) << 8 | b[7] & 0xff);
+            }
+            return ip.getHostAddress();
         }
         return remote == null ? "unknown" : remote.toString();
     }
+
 
     /**
      * REF283-V5-03: a failed login is answered after at least login.failure.minDuration.milliseconds, whatever the reason: the directory answers an unknown user name faster than a wrong password

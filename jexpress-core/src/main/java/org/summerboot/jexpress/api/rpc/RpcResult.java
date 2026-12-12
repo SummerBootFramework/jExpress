@@ -18,6 +18,7 @@ package org.summerboot.jexpress.api.rpc;
 
 import io.netty.handler.codec.http.HttpResponseStatus;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.summerboot.jexpress.api.common.BootErrorCode;
@@ -372,7 +373,7 @@ public class RpcResult<T> implements AutoCloseable {
                     } catch (JacksonException ex) {
                         String jsonSnapshotStr = debugSnapshot.toString(charset);
                         if (context != null) {
-                            context.memo(requestSeq + "_" + RpcMemo.MEMO_RPC_RESPONSE_DATA, jsonSnapshotStr);
+                            context.memo(requestSeq + "_" + RpcMemo.MEMO_RPC_RESPONSE_DATA, jsonSnapshotStr, Level.DEBUG); // REF283-v4
                         }
                         throw ex;
                     }

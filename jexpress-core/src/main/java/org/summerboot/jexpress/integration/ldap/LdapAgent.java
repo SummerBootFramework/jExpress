@@ -376,8 +376,7 @@ public class LdapAgent implements Closeable {
             return false;
         }
         return switch (algorithm.trim().toUpperCase(Locale.ROOT)) {
-            case "PBKDF2-SHA256", "PBKDF2-SHA512", "SSHA256", "SHA-256", "SHA256", "SSHA384", "SHA-384", "SHA384", "SSHA512", "SHA-512", "SHA512" ->
-                    false;
+            case "PBKDF2-SHA256", "PBKDF2-SHA512", "SSHA256", "SHA-256", "SHA256", "SSHA384", "SHA-384", "SHA384", "SSHA512", "SHA-512", "SHA512" -> false;
             default -> true;
         };
     }
@@ -536,13 +535,38 @@ public class LdapAgent implements Closeable {
             }
             return null;
         }
-        User user = new User(0L, username);
+        User user = new User(0L, loginName(userAttr, uidKey, username)); // REF283-V6-02
         user.setDisplayName(displayName);
         for (Attributes groupAttr : groupAttrs) {
             user.addGroup(getAttr(groupAttr, "cn"));
         }
         return user;
     }
+
+    /**
+     * REF283-V6-02: the name of the caller is the value that the directory has for the attribute that the user logs in with, not the string that was typed: {@code ALICE}, {@code a(lice} and {@code ali*ce}
+     * are one account, and one identity in the token and in the role mapping. The directory matched the typed name with the rules of the attribute: the value of the attribute that is the same name
+     * ({@link SecurityUtil#normalizeLoginName(String)}) is taken, the typed name is kept when there is no such value (the attribute is not returned, or the directory matched the name by another rule).
+     */
+    protected static String loginName(Attributes userAttr, String attrName, String typedName) throws NamingException {
+        Attribute attr = userAttr == null || attrName == null ? null : userAttr.get(attrName);
+        if (attr != null) {
+            String typedKey = SecurityUtil.normalizeLoginName(typedName);
+            NamingEnumeration<?> values = attr.getAll();
+            try {
+                while (values.hasMore()) {
+                    Object value = values.next();
+                    if (value instanceof String s && !s.isBlank() && typedKey.equals(SecurityUtil.normalizeLoginName(s))) {
+                        return s;
+                    }
+                }
+            } finally {
+                values.close();
+            }
+        }
+        return typedName;
+    }
+
 
     public void changePassword(String uid, String newPassword, String algorithm) throws NamingException, NoSuchAlgorithmException {
         String dn = getDN(uid);

@@ -127,10 +127,11 @@ public abstract class BootHttpFileUploadHandler<T> extends SimpleChannelInboundH
 
     @Override
     public void channelInactive(ChannelHandlerContext ctx) throws Exception {
-        if (httpDecoder != null) {
-            httpDecoder.cleanFiles();
+        try {
+            reset(); // REF283-V6-05: the client is gone in the middle of an upload: cleanFiles() only deletes the temp files, destroy() releases the buffer the decoder holds for the part that is not decoded yet
+        } finally {
+            ctx.fireChannelInactive();
         }
-        ctx.fireChannelInactive();
     }
 
     @Override

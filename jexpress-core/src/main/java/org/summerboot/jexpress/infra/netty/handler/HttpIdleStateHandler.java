@@ -35,6 +35,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <p>
  * It is not {@link HeartbeatRecIdleStateHandler}, which closes a connection that has not received a byte, whatever it is doing:
  * that is right for the heartbeat of a socket client, and wrong for a request that takes longer than the time or a large download.
+ * <p>
+ * A client that keeps a request open by sending a byte now and then is not idle: {@link HttpRequestReadTimeoutHandler} (REF283-V6-04) closes it.
  */
 public class HttpIdleStateHandler extends IdleStateHandler {
 

@@ -35,6 +35,7 @@ import org.summerboot.jexpress.infra.netty.handler.BootHttpFileUploadRejector;
 import org.summerboot.jexpress.infra.netty.handler.HeartbeatRecIdleStateHandler;
 import org.summerboot.jexpress.infra.netty.handler.HeartbeatSentIdleStateHandler;
 import org.summerboot.jexpress.infra.netty.handler.HttpIdleStateHandler;
+import org.summerboot.jexpress.infra.netty.handler.HttpRequestReadTimeoutHandler;
 import org.summerboot.jexpress.infra.websocket.handler.WebSocketAuthHandlerOtt;
 
 import java.util.ArrayList;
@@ -73,6 +74,12 @@ public class HttpNioChannelInitializer extends NioChannelInitializer {
             channelPipeline.addLast(HttpIdleStateHandler.NAME, new HttpIdleStateHandler(nioCfg.getHttpIdleTimeoutSeconds()));
         }
 
+        // 0.2 REF283-V6-04: a client that sends a request too slowly is closed, the time of a request ends after the HTTP codec (see below)
+        final boolean readTimeout = nioCfg.getHttpRequestReadTimeoutSeconds() > 0;
+        if (readTimeout) {
+            channelPipeline.addLast(HttpRequestReadTimeoutHandler.NAME, new HttpRequestReadTimeoutHandler(nioCfg.getHttpRequestReadTimeoutSeconds(), nioCfg.getHttpRequestReadMinBytesPerSecond()));
+        }
+
         // 1*. Heartbeat: Non-HTTP
         if (nioCfg.getReaderIdleSeconds() > 0) {
             if (namedReadIdle != null) {
@@ -97,8 +104,12 @@ public class HttpNioChannelInitializer extends NioChannelInitializer {
 
         // 2. HTTP base: codec, chunked
         channelPipeline.addLast("http-codec", new HttpServerCodec(nioCfg.getHttpServerCodec_MaxInitialLineLength(), nioCfg.getHttpServerCodec_MaxHeaderSize(), nioCfg.getHttpServerCodec_MaxChunkSize()));// to support both HTTP encode and decode in one handler for performance
+        if (readTimeout) {
+            channelPipeline.addLast(HttpRequestReadTimeoutHandler.END_NAME, HttpRequestReadTimeoutHandler.END_OF_REQUEST); // REF283-V6-04: the last content of a request ends its time
+        }
         channelPipeline.addLast("http-chunked", new ChunkedWriteHandler());// to support large file transfer
         //channelPipeline.addLast(new HttpContentCompressor());
+
 
         // 3*. File upload: after codec, chunked and before aggregator
         if (namedFileUpload != null && !namedFileUpload.isEmpty()) {
