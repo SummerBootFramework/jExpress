@@ -91,6 +91,8 @@ public class BootHttpPingHandler extends SimpleChannelInboundHandler<HttpObject>
                     } else if (NioConfig.cfg.isPingSyncShowRootCause()) {
                         internalReason = se.toJson();
                     } else {
+                        // REF283-V6-06: by design the sanitized answer keeps the error code, the error tag (the name of the failed health check) and the additional fields (affectedServices: the routes that need it),
+                        // they are meant for a load balancer and an operator (GUIDE 9.8); the descriptions, causes and internal info are not in it. This URL has no token check and no nio.server.filter.*
                         int errorFieldBitmap = ServiceErrorSanitizer.ERR_FIELD_ERROR_CODE
                                 | ServiceErrorSanitizer.ERR_FIELD_ERROR_TAG
                                 | ServiceErrorSanitizer.ERR_FIELD_ADDITIONAL_FIELDS;

@@ -18,6 +18,7 @@ package org.summerboot.jexpress.integration.rpc.http;
 
 import io.netty.handler.codec.http.HttpResponseStatus;
 import org.apache.commons.lang3.exception.ExceptionUtils;
+import org.apache.logging.log4j.Level;
 import org.summerboot.jexpress.api.common.BootErrorCode;
 import org.summerboot.jexpress.api.common.BootPoi;
 import org.summerboot.jexpress.api.common.Err;
@@ -84,7 +85,7 @@ public abstract class HttpRpcClient implements RpcClient, IdleEventMonitor.IdleE
         if (context != null) {
             context.memo(requestId + RpcMemo.MEMO_RPC_REQUEST, httpRequest + " caller=" + context.caller());
             if (originRequestBody != null) {
-                context.memo(requestId + RpcMemo.MEMO_RPC_REQUEST_DATA, originRequestBody);
+                context.memo(requestId + RpcMemo.MEMO_RPC_REQUEST_DATA, originRequestBody, Level.DEBUG); // REF283-v4
             }
         }
 
@@ -194,7 +195,7 @@ public abstract class HttpRpcClient implements RpcClient, IdleEventMonitor.IdleE
         try {
             RpcResult<T> rpcResult = new RpcResult<>(requestSeq, httpRequest, originRequestBody, httpResponse, isRemoteSuccess, httpCfg, context);
             if (context != null) {
-                context.memo(requestId + RpcMemo.MEMO_RPC_RESPONSE_DATA, rpcResult.httpResponseBody());
+                context.memo(requestId + RpcMemo.MEMO_RPC_RESPONSE_DATA, rpcResult.httpResponseBody(), Level.DEBUG); // REF283-v4
             }
             return rpcResult;
         } catch (UncheckedIOException ex) {
