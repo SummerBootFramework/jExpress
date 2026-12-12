@@ -21,6 +21,7 @@ import org.summerboot.jexpress.api.cache.SimpleLocalCache;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * @param <K>
@@ -30,7 +31,31 @@ import java.util.concurrent.ConcurrentHashMap;
 @Singleton
 public class SimpleLocalCacheImpl<K, V> implements SimpleLocalCache<K, V> {
 
+    /**
+     * REF283-V5-01: the expired entries are removed by a full scan at most once per this interval, every get() used to scan the whole map (O(n) per request)
+     */
+    protected static final long SWEEP_INTERVAL_MS = 1000;
+
     protected final Map<Object, CacheEntity<V>> debouncingData = new ConcurrentHashMap<>();
+
+    /**
+     * REF283-V5-01: soft limit of the number of entries, 0 (default) = unlimited
+     */
+    protected final int maxEntries;
+
+    private final AtomicLong nextSweepTs = new AtomicLong(0);
+
+    public SimpleLocalCacheImpl() {
+        this(0);
+    }
+
+    /**
+     * @param maxEntries REF283-V5-01: when the cache is full a new key is not cached (nothing is evicted, so a flood of new keys cannot push out the existing entries);
+     *                   a key that is already cached is always updated. 0 or negative = unlimited
+     */
+    public SimpleLocalCacheImpl(int maxEntries) {
+        this.maxEntries = Math.max(maxEntries, 0);
+    }
 
     protected void evict() {
         evict(System.currentTimeMillis());
@@ -50,18 +75,45 @@ public class SimpleLocalCacheImpl<K, V> implements SimpleLocalCache<K, V> {
     }
 
     /**
+     * REF283-V5-01: evict() at most once per {@link #SWEEP_INTERVAL_MS}, the entry that is read is checked on its own (see getWithEvicted)
+     */
+    protected void evictIfDue() {
+        long now = System.currentTimeMillis();
+        long next = nextSweepTs.get();
+        if (now >= next && nextSweepTs.compareAndSet(next, now + SWEEP_INTERVAL_MS)) {
+            evict(now);
+        }
+    }
+
+    /**
      * @param key
      * @param value
      * @param ttlMilliseconds
      */
     @Override
     public void put(K key, V value, Long ttlMilliseconds) {
-        debouncingData.put(key, new CacheEntity<>(value, ttlMilliseconds, false));
+        store(key, new CacheEntity<>(value, ttlMilliseconds, false));
     }
 
     @Override
     public void putAndKeepEvicted(K key, V value, Long ttlMilliseconds) {
-        debouncingData.put(key, new CacheEntity<>(value, ttlMilliseconds, true));
+        store(key, new CacheEntity<>(value, ttlMilliseconds, true));
+    }
+
+    /**
+     * REF283-V5-01
+     *
+     * @return false if the cache is full and the key is new, the entry is not cached
+     */
+    protected boolean store(K key, CacheEntity<V> entity) {
+        if (maxEntries > 0 && debouncingData.size() >= maxEntries && !debouncingData.containsKey(key)) {
+            evictIfDue();
+            if (debouncingData.size() >= maxEntries) {
+                return false;
+            }
+        }
+        debouncingData.put(key, entity);
+        return true;
     }
 
     /**
@@ -86,8 +138,17 @@ public class SimpleLocalCacheImpl<K, V> implements SimpleLocalCache<K, V> {
         if (key == null) {
             return null;
         }
-        evict();
-        return debouncingData.get(key);
+        evictIfDue();
+        CacheEntity<V> ce = debouncingData.get(key);
+        if (ce != null && ce.isExpiredWhen(System.currentTimeMillis())) { // REF283-V5-01: this entry is evicted now, as before, without scanning the others
+            if (ce.isKeepEvicted()) {
+                ce.setEvicted(true);
+            } else {
+                debouncingData.remove(key, ce);
+                return null;
+            }
+        }
+        return ce;
     }
 
     /**

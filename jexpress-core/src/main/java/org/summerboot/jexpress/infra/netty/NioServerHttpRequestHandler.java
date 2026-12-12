@@ -43,6 +43,7 @@ import org.summerboot.jexpress.api.common.SessionContext;
 import org.summerboot.jexpress.api.rest.ErrorAuditor;
 import org.summerboot.jexpress.boot.BootConstants;
 import org.summerboot.jexpress.infra.netty.config.NioConfig;
+import org.summerboot.jexpress.infra.netty.handler.HttpIdleStateHandler;
 import org.summerboot.jexpress.infra.netty.util.NioHttpUtil;
 import org.summerboot.jexpress.security.SecurityUtil;
 import org.summerboot.jexpress.security.UrlSanitizer;
@@ -261,9 +262,18 @@ public abstract class NioServerHttpRequestHandler extends SimpleChannelInboundHa
                 }
             }
         };
+        final var channel = ctx.channel();
+        HttpIdleStateHandler.requestStarted(channel); // REF283-V5-08: a request that is being processed keeps the connection open
         try {
-            nioCfg.getBizExecutor().execute(asyncTask);
+            nioCfg.getBizExecutor().execute(() -> {
+                try {
+                    asyncTask.run();
+                } finally {
+                    HttpIdleStateHandler.requestEnded(channel);
+                }
+            });
         } catch (RejectedExecutionException ex) {
+            HttpIdleStateHandler.requestEnded(channel);
             long queuingTime = System.currentTimeMillis() - start;
             //SessionContext ioc = SessionContext.build(ctx, txId, hitIndex, start, requestHeaders, httpMethod, httpRequestUri, httpPostRequestBody).responseHeaders(nioCfg.getServerDefaultResponseHeaders()).clientAcceptContentType(requestHeaders.get(HttpHeaderNames.ACCEPT));
             Err e = new Err(BootErrorCode.NIO_TOO_MANY_REQUESTS, null, "Too many request, try again later", ex);
@@ -281,6 +291,7 @@ public abstract class NioServerHttpRequestHandler extends SimpleChannelInboundHa
                     .append("\n\t4resp.body=").append(context.txt());
             log.fatal(sb.toString());
         } catch (Throwable ex) {
+            HttpIdleStateHandler.requestEnded(channel);
             long queuingTime = System.currentTimeMillis() - start;
             //SessionContext ioc = SessionContext.build(ctx, txId, hitIndex, start, requestHeaders, httpMethod, httpRequestUri, httpPostRequestBody).responseHeaders(nioCfg.getServerDefaultResponseHeaders()).clientAcceptContentType(requestHeaders.get(HttpHeaderNames.ACCEPT));
             Err e = new Err(BootErrorCode.NIO_UNEXPECTED_EXECUTOR_FAILURE, null, "NIO unexpected executor failure", ex);

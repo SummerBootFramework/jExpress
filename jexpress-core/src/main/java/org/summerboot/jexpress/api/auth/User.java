@@ -39,6 +39,11 @@ public class User implements Serializable, Caller, Comparable<User> {
     protected Long id;
     protected String uid;
 
+    /**
+     * REF283-V5-02: iss of the token of an external issuer, null for the callers of this service
+     */
+    protected String issuer;
+
     protected String displayName;
     @JsonIgnore
     protected String password;
@@ -97,6 +102,10 @@ public class User implements Serializable, Caller, Comparable<User> {
         int hash = 5;
         hash = 59 * hash + Objects.hashCode(this.tenantId);
         hash = 59 * hash + Objects.hashCode(this.id);
+        if (isIdentifiedByUid()) { // REF283-V5-02
+            hash = 59 * hash + Objects.hashCode(this.issuer);
+            hash = 59 * hash + Objects.hashCode(this.uid);
+        }
         return hash;
     }
 
@@ -118,7 +127,25 @@ public class User implements Serializable, Caller, Comparable<User> {
         if (!Objects.equals(this.id, other.id)) {
             return false;
         }
+        if (isIdentifiedByUid()) { // REF283-V5-02
+            return Objects.equals(this.issuer, other.issuer) && Objects.equals(this.uid, other.uid);
+        }
         return true;
+    }
+
+    /**
+     * REF283-V5-02: a caller without a numeric id (id 0: the callers of an external issuer, LDAP login) is identified by issuer + uid,
+     * otherwise all of them would be equal (tenantId 0, id 0)
+     */
+    private boolean isIdentifiedByUid() {
+        return id == null || id == 0L;
+    }
+
+    private static int compareNullsFirst(String s1, String s2) {
+        if (s1 == null) {
+            return s2 == null ? 0 : -1;
+        }
+        return s2 == null ? 1 : s1.compareTo(s2);
     }
 
     @Override
@@ -150,7 +177,12 @@ public class User implements Serializable, Caller, Comparable<User> {
                 if (!tenantId1.equals(tenantId2)) {
                     return tenantId1.compareTo(tenantId2);
                 }
-                return id.compareTo(id2);
+                int idCompared = id.compareTo(id2);
+                if (idCompared != 0 || id != 0L) {
+                    return idCompared;
+                }
+                int issuerCompared = compareNullsFirst(issuer, arg0.issuer); // REF283-V5-02: consistent with equals
+                return issuerCompared != 0 ? issuerCompared : compareNullsFirst(uid, arg0.uid);
             }
         }
     }
@@ -180,6 +212,18 @@ public class User implements Serializable, Caller, Comparable<User> {
     @Override
     public String getUid() {
         return uid;
+    }
+
+    /**
+     * REF283-V5-02
+     */
+    @Override
+    public String getIssuer() {
+        return issuer;
+    }
+
+    public void setIssuer(String issuer) {
+        this.issuer = issuer;
     }
 
     @Override

@@ -177,6 +177,39 @@ Upgrade note: if old sample key files still exist in a deployment, remove them a
 - `jwt.filter.Whitelist`: full-string match
 - `jwt.filter.Blacklist`: reject on match (`find` semantics)
 
+### 8.1 Caller identity (REF283-V5-02)
+
+- A caller of a token of this service is identified by `tenantId` + `id` (parsed from the `jti`).
+- The callers of the external issuers (`jwt.issuers.file`) and of the LDAP login have `tenantId` and `id` `0`: they are identified by issuer + uid. `Caller.getIssuer()` is the `iss` of the token (`null` for the others),
+  so `User.equals/hashCode` tell the same `sub` of two issuers apart. Do not key application data by `id` for them, use `getIssuer()` + `getUid()`.
+
+### 8.2 Login throttling (REF283-V5-03)
+
+- The failed logins are counted per user name + address and per address (the TCP peer: `X-Forwarded-For` is never trusted, behind a reverse proxy it is the address of the proxy). When a counter reaches its limit within the
+  window its key is locked and `BootController.login` answers `429` with `Retry-After`, without asking the directory (also for the right password, and the same for an unknown user name).
+  The lock doubles for every following lock up to the maximum; a successful login clears the user name + address counter.
+- Keys of the auth cfg file (section 1.4), `0` turns a limit off: `login.throttle.maxFailures.perUser=5`, `login.throttle.maxFailures.perAddress=100`, `login.throttle.window.seconds=300`,
+  `login.throttle.lock.seconds=60`, `login.throttle.lock.max.seconds=900`.
+- A failed login is answered after at least `login.failure.minDuration.milliseconds` (default `300`), so the duration does not tell a wrong password from an unknown user name.
+- The counters are in the memory of the node: override `BootAuthenticator.loginThrottle()` to share them in a cluster. Behind a reverse proxy raise the per-address limit or set it to `0`.
+
+### 8.3 LDAP password scheme (REF283-V5-04)
+
+- `ldap.PasswordAlgorithm` (default `PBKDF2-SHA256`) is the scheme that `LdapAgent.createUser/changePassword/generateSSHA` write into `userPassword`, the directory server has to support it:
+  `PBKDF2-SHA256` / `PBKDF2-SHA512` (`{PBKDF2-SHA256}iterations$salt$hash`, OpenLDAP `pw-pbkdf2` module) or `SSHA512` / `SSHA384` / `SSHA256` (salted SHA-2: 389-DS, OpenDJ, OpenLDAP `pw-sha2`).
+- `SSHA` (SHA-1), `SMD5` (MD5) and other JDK digests (e.g. `SHA3-256`, the former default, which no directory server verifies) still work and log a warning. The hashes that are already in the directory are not changed.
+
+### 8.4 Endpoint access control (REF283-V5-D1)
+
+- Four annotations decide who may call a `@Controller` method, on the method or on the class: `@RolesAllowed` (a caller who has one of the roles), `@PermitAll` (a logged-in caller who has any declared role), `@DenyAll` (nobody: 401 without a valid token, 403 with one)
+  and `@Anonymous` (`org.summerboot.jexpress.annotation.rest.Anonymous`: public on purpose, no token needed). Only one of them is allowed on the same method or class, otherwise the application does not start.
+- The annotation of the method wins over the annotation of the class. A class-level annotation applies to every method of the class that has none of its own, also the inherited ones. It is the annotation of the controller class, otherwise the one of the nearest superclass that has one.
+  Example: `@DenyAll` on the class locks it, `@RolesAllowed("Admin")` or `@Anonymous` on a method opens that method.
+- A method that has none of the four, on the method and on the class, is public (the documented default: no token check). These methods are listed in a warning at startup, mark the ones that are meant to be public with `@Anonymous`.
+- `security.defaultDeny` (boot.conf, section 5.8, default `false`, read at startup): `true` denies such a method like `@DenyAll`. The login, logout and one-time token methods of `BootController` are marked `@Anonymous`, an application that overrides them has to mark its override.
+  Add an annotation to every method in the startup list first, then turn it on.
+- Moving from older versions: `@PermitAll` or `@DenyAll` on a controller class used to be ignored (the methods were public), now they apply. The class-level `@RolesAllowed` of a base controller now also applies to its subclasses.
+
 ## 9. HTTP/NIO and gRPC boundary settings
 
 ### 9.1 NIO request-body size limit
@@ -191,6 +224,8 @@ Upgrade note: if old sample key files still exist in a deployment, remove them a
     - pre-check via `Content-Length`
     - chunk-level cumulative-size check
     - final threshold is decided by app logic `getCallerFileUploadSizeLimit_Bytes(...)`
+    - Every multipart request gets exactly one response (REF283-V5-09): `onFileUploaded(...)` is called once, for the only file, when the whole request is received (`params` has all the attributes of the request).
+      More than one file part: `400`, the method is not called. No file part: `400`. Send several files in separate requests. The media type `multipart/form-data` is matched case-insensitively.
 - Under keep-alive, request-scoped `params/caller` state is reset for each new request.
 
 ### 9.3 Caller filtering
@@ -203,6 +238,19 @@ Upgrade note: if old sample key files still exist in a deployment, remove them a
 
 - Server: `gRpc.server.channel.maxInboundMessageBytes` (gRPC default 4MB if unset)
 - Client: `gRpc.client.channel.maxInboundMessageSize` (gRPC default 4MB if unset)
+
+### 9.5 Connection and resource limits (REF283-V5-01, REF283-V5-07, REF283-V5-08)
+
+- Idle connections: `nio.server.HttpIdleTimeoutSeconds` (default `60`, `0` = never) closes an HTTP connection that has had no read, no write and no request in progress for that time. A request that is being processed and a
+  response that is being sent keep it open; WebSocket connections are not affected. `nio.server.ReaderIdleSeconds` / `WriterIdleSeconds` (default `0`) are the heartbeat of non-HTTP socket clients (the writer idle writes the raw text `ping`).
+- Business executor queue: `nio.server.BizExecutor.QueueSize` (default `1000`, not used by the default `VirtualThread` mode): a request that does not fit in gets `429`. A cfg file generated by an earlier version has `2147483647`, change it.
+- WebSocket compression: `nio.server.WebSocket.Compress.maxAllocation` (default `0` = the same as `nio.server.WebSocket.maxFrameSize`) limits the inflated size of a frame, a larger frame closes the connection.
+- Web resource cache: `default.web.resource.cache.maxEntries` (boot.conf, default `10000`, `0` = unlimited); only an existing file is cached, a new file is served without being cached when the cache is full.
+
+### 9.6 Request path and query string (REF283-D7)
+
+- The request path is decoded once and checked (path traversal, a second encoding layer, control characters: `400`).
+- The query string is passed on as it is, it is not HTML-encoded. A parameter value is plain data: encode it where you write it into HTML (e.g. `org.owasp.encoder.Encode.forHtml`). A malformed escape (`%zz`) is rejected with `400`.
 
 ## 10. TLS/PQC default baseline (ADR-0003)
 

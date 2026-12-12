@@ -251,6 +251,11 @@ public class BackOffice extends BootConfig {
     @Config(key = "default.web.resource.ttl.sec", defaultValue = "3600")
     private long webResourceCacheTtlSec = 3600;
 
+    // REF283-V5-01
+    @Config(key = "default.web.resource.cache.maxEntries", defaultValue = "10000",
+            desc = "REF283-V5-01: maximum number of web resource files (found under the docroot) that are cached, when it is full a new file is served without being cached. 0 = unlimited (not recommended)")
+    private int webResourceCacheMaxEntries = 10000;
+
     @Config(key = "reflection.package.level", defaultValue = "2")
     private int reflectionPackageLevel = 2;
 
@@ -521,6 +526,15 @@ public class BackOffice extends BootConfig {
                     + "like the StrictHttpFirewall of Spring Security. true: a literal '%' (sent as %25) is accepted in the path; it stays literal, the path is never decoded again.")
     private boolean allowEncodedPercentInPath = false;
 
+    // REF283-V5-D1
+    @ConfigHeader(title = "5.8 Security Settings: authorization of @Controller methods")
+    @Config(key = "security.defaultDeny", defaultValue = "false",
+            desc = "false (default): a @Controller method that has none of @RolesAllowed, @PermitAll, @DenyAll and @Anonymous (on the method or on its class) is public, no token is needed. "
+                    + "true: such a method is denied like @DenyAll (401 without a valid token, 403 with one); mark it with @Anonymous (no authentication) or @RolesAllowed / @PermitAll to open it on purpose. "
+                    + "The login, logout and one-time token methods of BootController are marked @Anonymous, an application that overrides them has to mark the override too. "
+                    + "Read at startup. Either way the methods without any of these annotations are listed in a warning at startup.")
+    private boolean securityDefaultDeny = false;
+
 
     public int getBootErrorCodeBase() {
         return bootErrorCodeBase;
@@ -560,6 +574,13 @@ public class BackOffice extends BootConfig {
 
     public long getWebResourceCacheTtlSec() {
         return webResourceCacheTtlSec;
+    }
+
+    /**
+     * REF283-V5-01
+     */
+    public int getWebResourceCacheMaxEntries() {
+        return webResourceCacheMaxEntries;
     }
 
     public int getReflectionPackageLevel() {
@@ -816,5 +837,9 @@ public class BackOffice extends BootConfig {
 
     public boolean isAllowEncodedPercentInPath() {
         return allowEncodedPercentInPath;
+    }
+
+    public boolean isSecurityDefaultDeny() {
+        return securityDefaultDeny;
     }
 }

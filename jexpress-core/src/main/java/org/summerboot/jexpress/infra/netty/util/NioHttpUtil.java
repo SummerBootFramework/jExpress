@@ -413,7 +413,8 @@ public class NioHttpUtil {
         return errorFile;
     }
 
-    public static final SimpleLocalCache<String, File> WebResourceCache = new SimpleLocalCacheImpl<>();
+    // REF283-V5-01: bounded, and only files that exist are cached (every distinct requested path used to be cached for the TTL, also the ones that do not exist)
+    public static final SimpleLocalCache<String, File> WebResourceCache = new SimpleLocalCacheImpl<>(BootConstants.WEB_RESOURCE_CACHE_MAX_ENTRIES);
 
     public static void sendWebResource(final ServiceRequest request, final SessionContext response) throws IOException {
         String httpRequestPath = request.getHttpRequestPath();
@@ -445,7 +446,9 @@ public class NioHttpUtil {
                 return;
             }
 
-            WebResourceCache.put(httpRequestPath, webResourceFile, BootConstants.WEB_RESOURCE_TTL_MS);
+            if (webResourceFile.isFile()) { // REF283-V5-01: a path that does not exist is not cached
+                WebResourceCache.put(httpRequestPath, webResourceFile, BootConstants.WEB_RESOURCE_TTL_MS);
+            }
         }
         context.response(webResourceFile, false).level(Level.TRACE);
     }

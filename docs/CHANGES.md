@@ -336,6 +336,63 @@ Security review v4 fixes (security review v4 finding numbers: 19.1 = #1, 19.2 = 
   The `SampleKeys` check and the `security.allowSampleKeys` switch of the first version of this item are removed, they are not needed any more. A deployment that still has the old sample files in its config folder
   is not detected, replace them by deleting `keystore*.p12`, `truststore*.p12`, `jwt_*.key` and restarting (the cfg files then need the new keys, so also re-import the public keys of your peers if any).
 
+### REF283-V5
+
+Security review v5 fixes (`SECURITY-REVIEW.md`). The tag is the number of the finding of the review: `REF283-D7` is finding D7, `REF283-V5-01` is finding V5-01, `REF283-V5-D1` is finding D1. Still open in the review (not fixed here):
+M1, M2, Redis, gRPC, D3, v4#2, D4, D5 and the informational items.
+
+- REF283-D7 BREAKING: `UrlSanitizer` HTML-encoded the query string while it was still percent-encoded. That blocked nothing (`%3Cscript%3E` passed and was decoded afterwards by `QueryStringDecoder`) and changed valid values
+  (a raw `'` became `&#39;`, whose `&` split the parameter). The query string is now passed on unchanged: a value read from it is plain data, encode it where you write it into HTML
+  (e.g. `org.owasp.encoder.Encode.forHtml`). A malformed escape (`%zz`) is still rejected with `400` by the `QueryStringDecoder` of `NioServerHttpRequestHandler`. The path rules (decoded once,
+  REF283-18.4, control characters, REF283-19.4) and `UrlSanitizer.cleanUrlAggressive` are not changed.
+- REF283-V5-01 `NioHttpUtil.sendWebResource` cached the `File` of every requested path for `default.web.resource.ttl.sec` (also a path that does not exist), and `SimpleLocalCacheImpl.get` scanned the whole map on every call,
+  so anonymous requests with many different paths used up the memory and the CPU. Now only an existing file is cached, and the cache is limited by the new `BackOffice` key `default.web.resource.cache.maxEntries`
+  (default `10000`, `0` = unlimited): when it is full a new file is served without being cached, nothing is evicted. `SimpleLocalCacheImpl` removes the expired entries by a full scan at most once per second,
+  the entry that is read is checked on its own, so `get` and `getWithEvicted` return what they returned before. New constructor `SimpleLocalCacheImpl(int maxEntries)`; the default constructor is unlimited as before
+  (the logout blacklist and the one-time tokens must not be dropped).
+- REF283-V5-02 BREAKING for callers without a numeric id: `User.equals/hashCode/compareTo` compared only `tenantId` and `id`, so all the callers of the external issuers (tenantId 0, id 0) and all the users of the LDAP login
+  (`new User(0L, uid)`) were equal, and the same `sub` of two issuers was one caller (an application that keys data by the caller mixed them up). A caller with id 0 is now identified by issuer + uid as well.
+  New `Caller.getIssuer()` (default method, `null`) and `User.issuer`: `BootAuthenticator.fromJwt` sets it to the `iss` of a token of another issuer, own tokens and the LDAP login have none.
+  It is part of the JSON of the one-time token (a node of an older version cannot read it, a one-time token lives 10 seconds). A caller with a numeric id is compared as before.
+- REF283-V5-03 `BootAuthenticator.signJWT(username, pwd, ...)` (the login of `BootController`) had no limit, so a password could be guessed online without end, and the directory answered an unknown user name faster than a wrong password.
+  New `LoginThrottle`: the failed logins are counted per user name + address and per address (the TCP peer) within a window. A counter that reaches its limit locks its key, the lock doubles for every following lock
+  up to a maximum, and a locked login is answered with `429 Too Many Requests` and `Retry-After` without asking the directory (also for the right password, and the same for an unknown user name).
+  A successful login clears the counter of the user name + address. A failed login is answered after at least `login.failure.minDuration.milliseconds`, so its duration does not tell a wrong password from an unknown user name.
+  New `AuthConfig` keys (section 1.4): `login.throttle.maxFailures.perUser` (`5`), `login.throttle.maxFailures.perAddress` (`100`), `login.throttle.window.seconds` (`300`), `login.throttle.lock.seconds` (`60`),
+  `login.throttle.lock.max.seconds` (`900`), `login.failure.minDuration.milliseconds` (`300`); `0` turns a limit off (a warning is logged at startup when both limits are `0`). The counters are in the memory of the node,
+  override `BootAuthenticator.loginThrottle()` to share them. Behind a reverse proxy the address is the one of the proxy (`X-Forwarded-For` is never trusted): raise the per-address limit or set it to `0` there.
+  `BootController.login` keeps the `429` (it set `401` for every login without a token). The group lookup of `LdapAgent.authenticateUser` stays before the bind on purpose (the connection is bound as the user after it).
+- REF283-V5-04 `LdapAgent.generateSSHA` (used by `createUser` and `changePassword`) wrote a single round of the digest with a 4 byte salt, and labelled every algorithm `{SSHA}`, so a directory server read a SHA-256 or SHA3-256 value as SHA-1
+  and could not verify it. Now the value is labelled with its real scheme and the default is `PBKDF2-SHA256`: `{PBKDF2-SHA256}iterations$salt$hash` (600000 iterations, 16 byte salt; the format of the OpenLDAP `pw-pbkdf2` module,
+  `PBKDF2-SHA512` has 210000), the salted SHA-2 schemes are `SSHA512`, `SSHA384` and `SSHA256` (also `SHA-512`, `SHA-384`, `SHA-256`), all with a 16 byte salt. The directory server has to support the scheme you choose
+  (389-DS and OpenDJ support the SSHA2 ones, OpenLDAP needs `pw-pbkdf2` or `pw-sha2`). `SSHA` (SHA-1), `SMD5` (MD5) and any other JDK digest (`SHA3-256` was the default, it is written as `{SSHA}` as before) still work and log a warning.
+  The default of `ldap.PasswordAlgorithm` is `PBKDF2-SHA256` now (a cfg file that has `SHA3-256` keeps it, and gets a warning at startup), and `LdapAgent.PASSWORD_ALGORITHM`, the algorithm of `generateSSHA(String)`,
+  follows `ldap.PasswordAlgorithm` (it was a constant that ignored the setting). New `LdapAgent.generatePasswordHash(password, algorithm, pbkdf2Iterations)`; an empty password is rejected;
+  `hashMD5Password` (unsalted) is deprecated. The hashes that are already in the directory are not changed.
+- REF283-V5-07 `nio.server.WebSocket.Compress.maxAllocation=0` means unlimited in Netty, so a compressed frame (up to `nio.server.WebSocket.maxFrameSize`, 5MB) could be inflated to gigabytes by a client that has a one-time token.
+  `0` (the default, and the value of the existing cfg files) now means the same size as `nio.server.WebSocket.maxFrameSize`, `NioConfig.getMaxCompressAllocation()` never returns an unlimited value, and a frame that
+  inflates beyond it closes the connection. Set a larger value if your frames inflate more than that.
+- REF283-V5-08 (a) no connection was closed when it was idle or stalled (`nio.server.ReaderIdleSeconds` and `WriterIdleSeconds` are `0`). New `nio.server.HttpIdleTimeoutSeconds` (default `60`, `0` = never): `HttpIdleStateHandler` closes an HTTP connection that
+  has had no read, no write and no request in progress for that time, so an idle keep-alive connection, a client that sends nothing and a client that stops reading the response are closed, while a request that is being processed
+  (it can take longer) and a response that is being sent keep the connection open. WebSocket connections are not affected. `ReaderIdleSeconds` and `WriterIdleSeconds` are unchanged (default `0`): they are the heartbeat of non-HTTP socket clients,
+  the reader idle closes a connection that did not receive a byte even if its request is still being processed, and the writer idle writes the raw text `ping`, neither is right as an HTTP default.
+  (b) `nio.server.BizExecutor.QueueSize` was `Integer.MAX_VALUE`, an overload piled up the requests and their bodies in memory; the default is `1000`, a request that does not fit in is answered with `429 Too Many Requests`.
+  It is not used with `nio.server.BizExecutor.mode=VirtualThread` (default). A cfg file that was generated by an earlier version has `QueueSize=2147483647` and keeps it (a warning is logged for the other modes), set `1000` there.
+- REF283-V5-09 `BootHttpFileUploadHandler` sent a response for every completed file part (several responses for one request, which a client on a keep-alive connection pairs with its next requests), and none when the request had no file
+  (the client waited for its timeout); an `IOException` while reading the file or serializing the result was swallowed too. BREAKING for an application that uploads several files in one request: every multipart request gets exactly one response now.
+  `onFileUploaded` is called once, for the only file, when the whole request is received (so `params` also has the attributes that come after the file part). A request with more than one file part is answered with `400` without calling it,
+  a request without a file with `400` (`NIO_FILE_UPLOAD_BAD_REQUEST`), and an `IOException` with `500`; send several files in separate requests. `MultipartUtil.isMultipart` compared the media type case-sensitively, so `Multipart/Form-Data` was
+  not taken as an upload (it passed to the next handler as a normal request, and `BootHttpFileUploadRejector` did not reject it). It is case-insensitive now, and the new `MultipartUtil.normalizeMediaType` writes the media type in lower case
+  before the `HttpPostRequestDecoder` of Netty (which compares it case-sensitively as well) reads the request.
+- REF283-V5-D1 BREAKING: `JaxRsRequestProcessor` read the method-level `@PermitAll`, `@DenyAll` and `@RolesAllowed` but, at the class level, only `@RolesAllowed`, so a `@DenyAll` or `@PermitAll` on a controller class was ignored and every method without its own
+  annotation was public (no token needed). Now `@RolesAllowed`, `@PermitAll`, `@DenyAll` and the new `org.summerboot.jexpress.annotation.rest.Anonymous` (public on purpose) all work on the method and on the class: the annotation of the method wins over the annotation
+  of the class, and only one of the four is allowed on the same method or class (the class level was not checked before), otherwise the application does not start. A class-level `@PermitAll` means the same as on a method (a logged-in caller who has any declared role),
+  a class-level `@DenyAll` answers 401 without a valid token and 403 with one. The class-level annotation is looked up on the controller class and then on its superclasses (the nearest wins): these annotations are not `@Inherited`, so the annotation of a base controller,
+  and of a controller that Guice enhanced with an interceptor, was ignored too. New boot.conf key `security.defaultDeny` (section 5.8, default `false`, read at startup): `true` denies a method that has none of the four, like `@DenyAll`. The login, logout and one-time token
+  methods of `BootController` are marked `@Anonymous`, so they stay reachable with `security.defaultDeny=true` (an application that overrides them has to mark the override); `loadtest/{delayMilsec}` (M1) is not changed here. At startup the methods without any of the four
+  are listed in a warning (they are public, or denied with `security.defaultDeny=true`) and counted in the startup memo. Upgrade: a controller class that has `@PermitAll` now needs a token and one that has `@DenyAll` is locked (both were public), the class-level `@RolesAllowed`
+  of a base controller now also applies to its subclasses, a method without any annotation is public as before. `JaxRsRequestProcessor` has a constructor with the `defaultDeny` flag (the old one reads `security.defaultDeny`) and `getAccess()`.
+
 ### ♻️ ADR-0001: Architecture & Dependency Governance
 
 - 💡 **Overview of Directory Structure**

@@ -25,6 +25,8 @@ import org.summerboot.jexpress.security.SecurityUtil;
 import org.summerboot.jexpress.security.auth.BootAuthenticator;
 import org.summerboot.jexpress.security.auth.config.AuthConfig;
 
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.PBEKeySpec;
 import javax.naming.AuthenticationException;
 import javax.naming.Context;
 import javax.naming.NameAlreadyBoundException;
@@ -46,13 +48,16 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.security.spec.InvalidKeySpecException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 
 /**
@@ -316,10 +321,13 @@ public class LdapAgent implements Closeable {
      * @param password
      * @param algorithm MD5, SHA-1, SHA-256 or SHA3-256 see
      *                  https://en.wikipedia.org/wiki/SHA-3 (section Comparison of SHA functions)
-     * @return
+     * @return the Base64 of the plain digest: no salt and a single round, a leaked value is cracked in seconds
      * @throws NoSuchAlgorithmException
+     * @deprecated REF283-V5-04: not a safe way to store a password, use {@link #generateSSHA(String, String)} (PBKDF2-SHA256 by default)
      */
+    @Deprecated
     public static String hashMD5Password(String password, String algorithm) throws NoSuchAlgorithmException {
+        warnOnce("hashMD5Password", "SECURITY WARNING: LdapAgent.hashMD5Password stores an unsalted, single-round digest: use LdapAgent.generateSSHA(password, \"" + DEFAULT_PASSWORD_ALGORITHM + "\")"); // REF283-V5-04
         MessageDigest digest = MessageDigest.getInstance(algorithm);
         digest.update(password.getBytes(StandardCharsets.UTF_8));
         byte[] md5 = digest.digest();
@@ -328,30 +336,113 @@ public class LdapAgent implements Closeable {
         return md5Password;
     }
 
-    protected static final int SALT_LENGTH = 4;
+    /**
+     * REF283-V5-04: the salt of the salted digest schemes (SSHA...), it was 4 bytes
+     */
+    protected static final int SALT_LENGTH = 16;
 
-    public static String PASSWORD_ALGORITHM = "SHA3-256";
+    /**
+     * REF283-V5-04: PBKDF2 (OpenLDAP pw-pbkdf2 format): a 16 byte random salt, and the iterations of the OWASP recommendation
+     */
+    protected static final int PBKDF2_SALT_LENGTH = 16;
+    protected static final int PBKDF2_SHA256_ITERATIONS = 600_000;
+    protected static final int PBKDF2_SHA512_ITERATIONS = 210_000;
+
+    /**
+     * REF283-V5-04: the default password scheme, PBKDF2 with HMAC-SHA256: {@code {PBKDF2-SHA256}iterations$salt$hash}.
+     */
+    public static final String DEFAULT_PASSWORD_ALGORITHM = "PBKDF2-SHA256";
+
+    public static String PASSWORD_ALGORITHM = DEFAULT_PASSWORD_ALGORITHM;
+
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+
+    private static final Set<String> WARNED = ConcurrentHashMap.newKeySet();
+
+    private static void warnOnce(String key, String message) {
+        if (WARNED.add(key)) {
+            log.warn(message);
+        }
+    }
+
+    /**
+     * REF283-V5-04
+     *
+     * @param algorithm the value of {@code ldap.PasswordAlgorithm}
+     * @return true if the value is neither PBKDF2 nor a salted SHA-2 scheme: a fast hash that is cracked quickly (SHA-1, MD5), or a digest that no directory server knows as a scheme (SHA3-256...)
+     */
+    public static boolean isLegacyPasswordAlgorithm(String algorithm) {
+        if (algorithm == null || algorithm.isBlank()) {
+            return false;
+        }
+        return switch (algorithm.trim().toUpperCase(Locale.ROOT)) {
+            case "PBKDF2-SHA256", "PBKDF2-SHA512", "SSHA256", "SHA-256", "SHA256", "SSHA384", "SHA-384", "SHA384", "SSHA512", "SHA-512", "SHA512" ->
+                    false;
+            default -> true;
+        };
+    }
 
     public static String generateSSHA(String password) throws NoSuchAlgorithmException {
         return generateSSHA(password, PASSWORD_ALGORITHM);
     }
 
     /**
+     * Hash a password for the {@code userPassword} attribute. REF283-V5-04: the result is labelled with the scheme that it really is
+     * (it used to be {@code {SSHA}} for every algorithm, so a directory server could not verify the SHA-256 and SHA3-256 ones).
+     *
      * @param _password
-     * @param algorithm MD5, SHA-1, SHA-256 or SHA3-256 see
-     *                  https://en.wikipedia.org/wiki/SHA-3 (section Comparison of SHA functions)
+     * @param algorithm <ul>
+     *                  <li>{@code PBKDF2-SHA256} (default) and {@code PBKDF2-SHA512}: {@code {PBKDF2-SHA256}iterations$salt$hash}, the format of the OpenLDAP pw-pbkdf2 module (salt and hash are Base64 with '+' replaced by '.', without padding)</li>
+     *                  <li>{@code SSHA512}, {@code SSHA384}, {@code SSHA256} (also SHA-512, SHA-384, SHA-256): salted SHA-2, one round, the scheme names of 389-DS, OpenDJ and OpenLDAP pw-sha2</li>
+     *                  <li>legacy, a WARN is logged: {@code SSHA} (SHA-1), {@code SMD5} (MD5), and any other digest of the JDK (SHA3-256 was the default), which is written as {@code {SSHA}} and is not a scheme of any directory server</li>
+     *                  </ul>
+     *                  null or blank = {@link #PASSWORD_ALGORITHM}
      * @return
      * @throws NoSuchAlgorithmException
      */
     public static String generateSSHA(String _password, String algorithm) throws NoSuchAlgorithmException {
-        byte[] password = _password.getBytes(StandardCharsets.UTF_8);
-        SecureRandom secureRandom = new SecureRandom();
-        byte[] salt = new byte[SALT_LENGTH];
-        secureRandom.nextBytes(salt);
+        return generatePasswordHash(_password, algorithm, 0);
+    }
 
-        MessageDigest crypt = MessageDigest.getInstance(algorithm);
+    /**
+     * @param pbkdf2Iterations REF283-V5-04: the iterations of PBKDF2, 0 = the default of the algorithm (PBKDF2-SHA256 {@value #PBKDF2_SHA256_ITERATIONS}, PBKDF2-SHA512 {@value #PBKDF2_SHA512_ITERATIONS})
+     * @see #generateSSHA(String, String)
+     */
+    public static String generatePasswordHash(String _password, String algorithm, int pbkdf2Iterations) throws NoSuchAlgorithmException {
+        if (_password == null || _password.isEmpty()) {
+            throw new IllegalArgumentException("password is required");
+        }
+        String name = StringUtils.isBlank(algorithm) ? PASSWORD_ALGORITHM : algorithm.trim();
+        switch (name.toUpperCase(Locale.ROOT)) {
+            case "PBKDF2-SHA256":
+                return pbkdf2(_password, "PBKDF2WithHmacSHA256", "{PBKDF2-SHA256}", 32, pbkdf2Iterations > 0 ? pbkdf2Iterations : PBKDF2_SHA256_ITERATIONS);
+            case "PBKDF2-SHA512":
+                return pbkdf2(_password, "PBKDF2WithHmacSHA512", "{PBKDF2-SHA512}", 64, pbkdf2Iterations > 0 ? pbkdf2Iterations : PBKDF2_SHA512_ITERATIONS);
+            case "SSHA512", "SHA-512", "SHA512":
+                return saltedDigest(_password, "SHA-512", "{SSHA512}");
+            case "SSHA384", "SHA-384", "SHA384":
+                return saltedDigest(_password, "SHA-384", "{SSHA384}");
+            case "SSHA256", "SHA-256", "SHA256":
+                return saltedDigest(_password, "SHA-256", "{SSHA256}");
+            case "SSHA", "SHA-1", "SHA1":
+                warnOnce("SSHA", "SECURITY WARNING: ldap.PasswordAlgorithm " + name + " (salted SHA-1) is weak, use " + DEFAULT_PASSWORD_ALGORITHM);
+                return saltedDigest(_password, "SHA-1", "{SSHA}");
+            case "SMD5", "MD5":
+                warnOnce("SMD5", "SECURITY WARNING: ldap.PasswordAlgorithm " + name + " (salted MD5) is broken, use " + DEFAULT_PASSWORD_ALGORITHM);
+                return saltedDigest(_password, "MD5", "{SMD5}");
+            default: // legacy: the digest that the JDK knows is salted and labelled {SSHA} as it always was
+                warnOnce(name, "SECURITY WARNING: ldap.PasswordAlgorithm " + name + " is a single-round digest labelled {SSHA}, which is not a password scheme of a directory server: use " + DEFAULT_PASSWORD_ALGORITHM);
+                return saltedDigest(_password, name, "{SSHA}");
+        }
+    }
+
+    private static String saltedDigest(String password, String digestAlgorithm, String label) throws NoSuchAlgorithmException {
+        byte[] salt = new byte[SALT_LENGTH];
+        SECURE_RANDOM.nextBytes(salt);
+
+        MessageDigest crypt = MessageDigest.getInstance(digestAlgorithm);
         crypt.reset();
-        crypt.update(password);
+        crypt.update(password.getBytes(StandardCharsets.UTF_8));
         crypt.update(salt);
         byte[] hash = crypt.digest();
 
@@ -359,9 +450,28 @@ public class LdapAgent implements Closeable {
         System.arraycopy(hash, 0, hashPlusSalt, 0, hash.length);
         System.arraycopy(salt, 0, hashPlusSalt, hash.length, salt.length);
 
-        return new StringBuilder().append("{SSHA}")
-                .append(Base64.getEncoder().encodeToString(hashPlusSalt))
-                .toString();
+        return label + Base64.getEncoder().encodeToString(hashPlusSalt);
+    }
+
+    private static String pbkdf2(String password, String jcaAlgorithm, String label, int hashBytes, int iterations) throws NoSuchAlgorithmException {
+        byte[] salt = new byte[PBKDF2_SALT_LENGTH];
+        SECURE_RANDOM.nextBytes(salt);
+        PBEKeySpec spec = new PBEKeySpec(password.toCharArray(), salt, iterations, hashBytes * 8);
+        try {
+            byte[] hash = SecretKeyFactory.getInstance(jcaAlgorithm).generateSecret(spec).getEncoded();
+            return label + iterations + "$" + ab64(salt) + "$" + ab64(hash);
+        } catch (InvalidKeySpecException ex) {
+            throw new IllegalArgumentException("invalid PBKDF2 parameters: " + ex.getMessage(), ex);
+        } finally {
+            spec.clearPassword();
+        }
+    }
+
+    /**
+     * the "adapted" Base64 of the OpenLDAP pw-pbkdf2 module: '+' is replaced by '.', no padding
+     */
+    private static String ab64(byte[] bytes) {
+        return Base64.getEncoder().withoutPadding().encodeToString(bytes).replace('+', '.');
     }
 
     public void authenticate(String dn, String currentPassword) throws NamingException {
@@ -414,6 +524,8 @@ public class LdapAgent implements Closeable {
         if (displayName == null) {
             displayName = username;
         }
+        // REF283-V5-03: keep the groups before the bind: authenticate() leaves the connection bound as the user and removes the credentials of the binding account from the environment,
+        // a search after it would run as the user. The time difference to an unknown user name is hidden by login.failure.minDuration.milliseconds (BootAuthenticator.padFailedLogin).
         List<Attributes> groupAttrs = getUserRoleGroups(dn);
 
         try {

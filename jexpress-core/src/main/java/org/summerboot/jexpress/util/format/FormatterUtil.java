@@ -181,12 +181,19 @@ public class FormatterUtil {
             return EMPTY_STR_ARRAY;
         }
         if (trim) {
-            // Replace all consecutive spaces or delimiter characters with a single delimiter character
-            //String regex = "\\s*/\\s*";
-            String regex = "\\s*+/\\s*+";
-            url = url.trim().replaceAll(regex, "/");
+            url = normalizeURL(url);
         }
         return StringUtils.split(url, '/');
+    }
+
+    private static final Pattern URL_SPACES_AROUND_SLASH = Pattern.compile("\\s*+/\\s*+");
+
+    /**
+     * REF283-V5-D2: the URL the way {@link #parseURL(String, boolean)} reads it: without the leading and trailing white spaces, and without the white spaces around every '/'
+     */
+    public static String normalizeURL(String url) {
+        // Replace all consecutive spaces or delimiter characters with a single delimiter character
+        return URL_SPACES_AROUND_SLASH.matcher(url.trim()).replaceAll("/");
     }
 
     @Deprecated

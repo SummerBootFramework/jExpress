@@ -76,6 +76,10 @@ public class NioConfig extends BootConfig {
 
     protected final static String ID = "nio.server";
 
+    // REF283-V5-08
+    protected static final int DEFAULT_TPE_QUEUE = 1000;
+    protected static final int DEFAULT_HTTP_IDLE_TIMEOUT_SECONDS = 60;
+
     protected NioConfig() {
     }
 
@@ -272,9 +276,10 @@ public class NioConfig extends BootConfig {
     @Config(key = ID + ".BizExecutor.KeepAliveSec", defaultValue = "60")
     protected volatile int tpeKeepAliveSeconds = 60;
 
-    @Config(key = ID + ".BizExecutor.QueueSize", defaultValue = "" + Integer.MAX_VALUE,
-            desc = "The waiting list size when the pool is full")
-    protected volatile int tpeQueue = Integer.MAX_VALUE;// waiting list size when the pool is full
+    @Config(key = ID + ".BizExecutor.QueueSize", defaultValue = "" + DEFAULT_TPE_QUEUE,
+            desc = "The waiting list size when the pool is full, a request that does not fit in is rejected with 429 Too Many Requests (REF283-V5-08: it was unlimited, Integer.MAX_VALUE, so an overload piled up requests and their bodies in memory). "
+                    + "It is not used when " + ID + ".BizExecutor.mode=VirtualThread (default), a new virtual thread is started for every request. 0 or less = no waiting list")
+    protected volatile int tpeQueue = DEFAULT_TPE_QUEUE;// waiting list size when the pool is full
 
     @Config(key = ID + ".BizExecutor.prestartAllCoreThreads", defaultValue = "false")
     protected boolean prestartAllCoreThreads = false;
@@ -290,12 +295,18 @@ public class NioConfig extends BootConfig {
 
     //4.3 Netty Channel Handler
     @ConfigHeader(title = "4.3 Netty Channel Handler")
+    @Config(key = ID + ".HttpIdleTimeoutSeconds", defaultValue = "" + DEFAULT_HTTP_IDLE_TIMEOUT_SECONDS,
+            desc = "REF283-V5-08: a connection that has had no read, no write and no request in progress for this time (an idle keep-alive connection, a client that connects and sends nothing, or one that stops reading the response) is closed, 0 = never (not recommended). "
+                    + "A request that is being processed, and a response that is being sent, keep the connection open. It does not apply to WebSocket connections.")
+    protected volatile int httpIdleTimeoutSeconds = DEFAULT_HTTP_IDLE_TIMEOUT_SECONDS;
+
     @Config(key = ID + ".ReaderIdleSeconds", defaultValue = "0",
-            desc = "rec Idle enabled only when value > 0")
+            desc = "rec Idle enabled only when value > 0: a connection that did not receive any byte for this time is closed, even when its request is still being processed. It is meant for the heartbeat of non-HTTP socket clients, use "
+                    + ID + ".HttpIdleTimeoutSeconds for HTTP")
     protected volatile int readerIdleSeconds = 0;
 
     @Config(key = ID + ".WriterIdleSeconds", defaultValue = "0",
-            desc = "Sent Idle enabled only when value > 0")
+            desc = "Sent Idle enabled only when value > 0. Keep 0 for HTTP and WebSocket: the heartbeat of this handler is the raw text 'ping', which is only meant for non-HTTP socket clients")
     protected volatile int writerIdleSeconds = 0;
 
     @Config(key = ID + ".health.InspectionIntervalSeconds", defaultValue = "5")
@@ -305,7 +316,9 @@ public class NioConfig extends BootConfig {
     @Config(key = ID + ".WebSocket.Compress", defaultValue = "true")
     protected volatile boolean webSocketCompress = true;
 
-    @Config(key = ID + ".WebSocket.Compress.maxAllocation", defaultValue = "0", desc = "Indicates the maximum number of bytes allowed to be allocated when a single WebSocket data frame is compressed (or decompressed). It is used to limit the maximum memory allocation during the compression process.")
+    @Config(key = ID + ".WebSocket.Compress.maxAllocation", defaultValue = "0",
+            desc = "The maximum number of bytes allowed to be allocated when a single WebSocket data frame is decompressed (permessage-deflate), a larger frame closes the connection. "
+                    + "REF283-V5-07: 0 (default) = the same as " + ID + ".WebSocket.maxFrameSize (it was unlimited, so a small compressed frame could inflate to gigabytes), use a larger value if your frames inflate more than that")
     protected volatile int maxCompressAllocation = 0;
 
     @Config(key = ID + ".WebSocket.AllowExtensions", defaultValue = "true")
@@ -559,6 +572,15 @@ public class NioConfig extends BootConfig {
         tpe = buildThreadPoolExecutor(tpe, "Netty-HTTP.Biz", tpeThreadingMode,
                 tpeCore, tpeMax, tpeQueue, tpeKeepAliveSeconds, null,
                 prestartAllCoreThreads, allowCoreThreadTimeOut, false);
+        // REF283-V5-08
+        if (httpIdleTimeoutSeconds < 0) {
+            throw new IllegalArgumentException(ID + ".HttpIdleTimeoutSeconds must not be negative: " + httpIdleTimeoutSeconds);
+        } else if (httpIdleTimeoutSeconds == 0) {
+            warnAfterLoad("SECURITY WARNING: {}.HttpIdleTimeoutSeconds=0: an idle or stalled connection is never closed", ID);
+        }
+        if (tpeQueue == Integer.MAX_VALUE && tpeThreadingMode != ThreadingMode.VirtualThread) {
+            warnAfterLoad("SECURITY WARNING: {}.BizExecutor.QueueSize is unlimited: an overload piles up requests in memory instead of rejecting them with 429", ID);
+        }
         BeanUtil.init(jsonParserTimeZone, deserializationFailOnUnknownProperties, deserializationCaseInsensitive, serializationPretty, serializationIgnoreEmptyArray, serializationIgnoreNull, showRefInServiceError);
 
         //5.1 caller filter
@@ -608,8 +630,11 @@ public class NioConfig extends BootConfig {
         return webSocketCompress;
     }
 
+    /**
+     * REF283-V5-07: the limit of the decompressed size of a WebSocket frame, never unlimited (0 or less = the max frame size)
+     */
     public int getMaxCompressAllocation() {
-        return maxCompressAllocation;
+        return maxCompressAllocation > 0 ? maxCompressAllocation : webSocketMaxFrameSize;
     }
 
     public boolean isWebSocketAllowExtensions() {
@@ -826,6 +851,13 @@ public class NioConfig extends BootConfig {
 
     public int getReaderIdleSeconds() {
         return readerIdleSeconds;
+    }
+
+    /**
+     * REF283-V5-08
+     */
+    public int getHttpIdleTimeoutSeconds() {
+        return httpIdleTimeoutSeconds;
     }
 
     public int getWriterIdleSeconds() {

@@ -28,6 +28,7 @@ import org.summerboot.jexpress.boot.config.ConfigUtil;
 import org.summerboot.jexpress.integration.ldap.LdapAgent;
 import org.summerboot.jexpress.integration.ldap.ssl.LdapSslConnectionFactory1;
 import org.summerboot.jexpress.security.SecurityUtil;
+import org.summerboot.jexpress.security.auth.LoginThrottle;
 import org.summerboot.jexpress.security.auth.RoleMapping;
 import org.summerboot.jexpress.security.ssl.SslUtil;
 import org.summerboot.jexpress.security.token.jwt.JwtAgent;
@@ -111,7 +112,11 @@ public class AuthConfig extends BootConfig {
     @Config(key = "ldap.bindingPassword", validate = Config.Validate.Encrypted)
     protected volatile String bindingPassword;
 
-    @Config(key = "ldap.PasswordAlgorithm", defaultValue = "SHA3-256")
+    // REF283-V5-04
+    @Config(key = "ldap.PasswordAlgorithm", defaultValue = LdapAgent.DEFAULT_PASSWORD_ALGORITHM,
+            desc = "The scheme of the userPassword that LdapAgent.createUser/changePassword/generateSSHA write, the directory server must support it. Valid values: "
+                    + "PBKDF2-SHA256 (default, OpenLDAP pw-pbkdf2 format), PBKDF2-SHA512, SSHA512, SSHA384, SSHA256 (salted SHA-2, one round); "
+                    + "legacy and weak (a WARN is logged): SSHA (SHA-1), SMD5 (MD5), and a digest of the JDK such as SHA3-256 (the old default, labelled {SSHA}, which no directory server verifies)")
     protected volatile String passwordAlgorithm;
 
     @Config(key = "ldap.schema.TenantGroup.ou")
@@ -167,6 +172,36 @@ public class AuthConfig extends BootConfig {
     }
 
     protected volatile Properties ldapConfig;
+
+    // 1.4 Login protection, REF283-V5-03
+    @ConfigHeader(title = "1.4 Login protection (brute-force throttling)",
+            desc = "REF283-V5-03: the failed logins are counted per user name + address and per address (the TCP peer: behind a reverse proxy it is the address of the proxy), a counter that reaches its limit within the window "
+                    + "locks its key, the login is answered with 429 Too Many Requests and Retry-After, without asking the directory. The lock doubles for every following lock of the same key up to the maximum. "
+                    + "The counters are kept in the memory of this node.")
+    @Config(key = "login.throttle.maxFailures.perUser", defaultValue = "5",
+            desc = "failed logins of one user name from one address within the window that lock them, 0 = off")
+    protected volatile int loginMaxFailuresPerUser = 5;
+
+    @Config(key = "login.throttle.maxFailures.perAddress", defaultValue = "100",
+            desc = "failed logins from one address within the window that lock it (password spraying over many user names), 0 = off. Raise it or set 0 when all the clients come through one reverse proxy")
+    protected volatile int loginMaxFailuresPerAddress = 100;
+
+    @Config(key = "login.throttle.window.seconds", defaultValue = "300", desc = "the time in which the failed logins are counted")
+    protected volatile int loginThrottleWindowSeconds = 300;
+
+    @Config(key = "login.throttle.lock.seconds", defaultValue = "60", desc = "the first lock time, it doubles for every following lock of the same key")
+    protected volatile int loginThrottleLockSeconds = 60;
+
+    @Config(key = "login.throttle.lock.max.seconds", defaultValue = "900", desc = "the maximum lock time")
+    protected volatile int loginThrottleLockMaxSeconds = 900;
+
+    @Config(key = "login.failure.minDuration.milliseconds", defaultValue = "300",
+            desc = "A failed login is answered after at least this time, so the time does not tell a wrong password from an unknown user name (the directory answers the second one faster), 0 = off. "
+                    + "It holds a thread of the business executor for that time, which is cheap with the default VirtualThread mode")
+    protected volatile int loginFailureMinDurationMs = 300;
+
+    @JsonIgnore
+    protected volatile LoginThrottle loginThrottle = new LoginThrottle(5, 100, 300_000L, 60_000L, 900_000L, 10_000);
 
     //2. JWT
     protected static final String KEY_privateKeyFile = "jwt.asymmetric.SigningKeyFile";
@@ -305,6 +340,24 @@ public class AuthConfig extends BootConfig {
 
     @Override
     protected void loadCustomizedConfigs(File cfgFile, boolean isReal, ConfigUtil helper, Properties props) throws IOException, OperatorCreationException, GeneralSecurityException {
+        // 0. REF283-V5-04: LdapAgent.generateSSHA(String) follows ldap.PasswordAlgorithm
+        if (!StringUtils.isBlank(passwordAlgorithm)) {
+            passwordAlgorithm = passwordAlgorithm.trim();
+            LdapAgent.PASSWORD_ALGORITHM = passwordAlgorithm;
+            if (LdapAgent.isLegacyPasswordAlgorithm(passwordAlgorithm)) {
+                warnAfterLoad("SECURITY WARNING: ldap.PasswordAlgorithm={} is a fast or non-standard hash, use {}", passwordAlgorithm, LdapAgent.DEFAULT_PASSWORD_ALGORITHM);
+            }
+        }
+        // 0.1 REF283-V5-03: login throttling
+        if (loginMaxFailuresPerUser < 0 || loginMaxFailuresPerAddress < 0 || loginThrottleWindowSeconds < 1 || loginThrottleLockSeconds < 1 || loginThrottleLockMaxSeconds < loginThrottleLockSeconds || loginFailureMinDurationMs < 0) {
+            helper.addError("Invalid login.throttle.* / login.failure.*: the limits and login.failure.minDuration.milliseconds must not be negative, login.throttle.window.seconds and login.throttle.lock.seconds must be positive, "
+                    + "login.throttle.lock.max.seconds must not be less than login.throttle.lock.seconds", null);
+        } else {
+            loginThrottle = new LoginThrottle(loginMaxFailuresPerUser, loginMaxFailuresPerAddress, loginThrottleWindowSeconds * 1000L, loginThrottleLockSeconds * 1000L, loginThrottleLockMaxSeconds * 1000L, 10_000);
+            if (!loginThrottle.isEnabled()) {
+                warnAfterLoad("SECURITY WARNING: login.throttle.maxFailures.perUser and login.throttle.maxFailures.perAddress are 0, the login is open to brute-force attacks");
+            }
+        }
         // 1. LDAP Client keystore
         if (ldapHost != null) {
             // 1.1 LDAP Client keystore
@@ -442,6 +495,20 @@ public class AuthConfig extends BootConfig {
 
     public String getPasswordAlgorithm() {
         return passwordAlgorithm;
+    }
+
+    /**
+     * REF283-V5-03
+     */
+    public LoginThrottle getLoginThrottle() {
+        return loginThrottle;
+    }
+
+    /**
+     * REF283-V5-03
+     */
+    public int getLoginFailureMinDurationMs() {
+        return loginFailureMinDurationMs;
     }
 
     public void setPasswordAlgorithm(String passwordAlgorithm) {

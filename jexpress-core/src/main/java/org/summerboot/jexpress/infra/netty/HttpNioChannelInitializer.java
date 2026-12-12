@@ -34,6 +34,7 @@ import org.summerboot.jexpress.infra.netty.config.NioConfig;
 import org.summerboot.jexpress.infra.netty.handler.BootHttpFileUploadRejector;
 import org.summerboot.jexpress.infra.netty.handler.HeartbeatRecIdleStateHandler;
 import org.summerboot.jexpress.infra.netty.handler.HeartbeatSentIdleStateHandler;
+import org.summerboot.jexpress.infra.netty.handler.HttpIdleStateHandler;
 import org.summerboot.jexpress.infra.websocket.handler.WebSocketAuthHandlerOtt;
 
 import java.util.ArrayList;
@@ -65,6 +66,11 @@ public class HttpNioChannelInitializer extends NioChannelInitializer {
         // 0. logging
         if (LoggingHandlerLogger.isDebugEnabled()) {
             channelPipeline.addLast(defaultLoggingHandler);
+        }
+
+        // 0.1 REF283-V5-08: a connection that has nothing to do is closed (HTTP only: the handler leaves a WebSocket connection alone)
+        if (nioCfg.getHttpIdleTimeoutSeconds() > 0) {
+            channelPipeline.addLast(HttpIdleStateHandler.NAME, new HttpIdleStateHandler(nioCfg.getHttpIdleTimeoutSeconds()));
         }
 
         // 1*. Heartbeat: Non-HTTP
