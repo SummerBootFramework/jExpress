@@ -46,6 +46,9 @@ import org.summerboot.jexpress.security.token.jwt.issuer.MultiIssuerJwtAgent;
 import org.summerboot.jexpress.util.format.FormatterUtil;
 
 import javax.naming.NamingException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.SocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -83,13 +86,70 @@ public abstract class BootAuthenticator implements Authenticator {
         //1. protect request body from being logged
         //ioc.logRequestBody(true);@Deprecated use @Log(requestBody = false, responseHeader = false) at @Controller method level
 
+        // REF283-V5-03: too many failed logins of this user name or address: answered with 429 without asking the directory
+        final LoginThrottle throttle = loginThrottle();
+        final String address = callerAddress(context);
+        final long waitMs = throttle == null ? 0 : throttle.check(username, address);
+        if (waitMs > 0) {
+            long retryAfterSeconds = (waitMs + 999) / 1000;
+            Err err = new Err(BootErrorCode.NIO_TOO_MANY_REQUESTS, null, "Too many failed login attempts, try again later", null, "login throttled for " + retryAfterSeconds + " seconds, address=" + SecurityUtil.sanitizeCRLF(address));
+            context.error(err).status(HttpResponseStatus.TOO_MANY_REQUESTS).responseHeader(HttpHeaderNames.RETRY_AFTER.toString(), retryAfterSeconds);
+            return null;
+        }
+
         //2. signJWT caller against LDAP or DB
+        final long start = System.nanoTime();
         context.poi(BootPoi.LDAP_BEGIN);
         Caller caller = authenticate(username, pwd, metaData, authenticatorListener, context);
         context.poi(BootPoi.LDAP_END);
 
+        if (caller == null) {
+            if (throttle != null) {
+                throttle.failure(username, address); // REF283-V5-03: a wrong password and an unknown user name. A directory that is down throws and is not counted
+            }
+            padFailedLogin(start);
+        } else if (throttle != null) {
+            throttle.success(username, address);
+        }
         context.caller(caller);
         return signJWT(caller, validForMinutes, context);
+    }
+
+    /**
+     * REF283-V5-03: the counters of the failed logins, in the memory of this node. Override it to share them between the nodes of a cluster, null = no throttling
+     */
+    protected LoginThrottle loginThrottle() {
+        return AuthConfig.cfg.getLoginThrottle();
+    }
+
+    /**
+     * REF283-V5-03: the address of the TCP peer, without the port
+     */
+    protected static String callerAddress(SessionContext context) {
+        SocketAddress remote = context == null ? null : context.remoteIP();
+        if (remote instanceof InetSocketAddress inet) {
+            InetAddress ip = inet.getAddress();
+            return ip == null ? inet.getHostString() : ip.getHostAddress();
+        }
+        return remote == null ? "unknown" : remote.toString();
+    }
+
+    /**
+     * REF283-V5-03: a failed login is answered after at least login.failure.minDuration.milliseconds, whatever the reason: the directory answers an unknown user name faster than a wrong password
+     */
+    protected void padFailedLogin(long startNanoTime) {
+        long minMs = AuthConfig.cfg.getLoginFailureMinDurationMs();
+        if (minMs <= 0) {
+            return;
+        }
+        long remainingMs = minMs - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanoTime);
+        if (remainingMs > 0) {
+            try {
+                TimeUnit.MILLISECONDS.sleep(remainingMs);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        }
     }
 
     @Override
@@ -267,6 +327,11 @@ public abstract class BootAuthenticator implements Authenticator {
 
         User caller = new User(jti, tenantId, tenantName, userId, userName);
         caller.setUsersRoleMappingEnabled(own); // REF283-16.1
+        // REF283-V5-02: an own token keeps the tenantId and userId of its jti and has no issuer. The jti of another issuer is not parsed
+        // (its tenantId and userId are 0), so that caller is identified by issuer + uid (sub)
+        if (!own) {
+            caller.setIssuer(claims.getIssuer());
+        }
 
         // REF283-14: groups come from the groups claim, never from aud of another issuer
         String groupsClaim = own ? AuthConfig.cfg.getJwtGroupsClaim() : channel == null ? null : channel.groupsClaim();

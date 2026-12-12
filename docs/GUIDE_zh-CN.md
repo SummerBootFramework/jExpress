@@ -177,6 +177,39 @@ public class Main {
 - `jwt.filter.Whitelist`：整串匹配
 - `jwt.filter.Blacklist`：命中即拒绝（`find` 语义）
 
+### 8.1 调用方身份（REF283-V5-02）
+
+- 本服务签发的 token：调用方按 `tenantId` + `id`（由 `jti` 解析）识别
+- 外部 issuer（`jwt.issuers.file`）和 LDAP 登录的调用方 `tenantId`、`id` 都是 `0`，按 issuer + uid 识别：`Caller.getIssuer()` 是 token 的 `iss`（其他调用方为 `null`），
+  所以 `User.equals/hashCode` 能区分两个 issuer 的同一个 `sub`。不要用 `id` 作为这些调用方的数据键，请用 `getIssuer()` + `getUid()`
+
+### 8.2 登录限流（REF283-V5-03）
+
+- 失败登录按"用户名 + 地址"和"地址"计数（地址是 TCP 对端：永远不信任 `X-Forwarded-For`，在反向代理后面就是代理的地址）。窗口内计数达到上限时锁定该 key，
+  `BootController.login` 返回 `429` 和 `Retry-After`，不再访问目录服务（即使密码正确也一样，用户名不存在时返回相同）。
+  每次再次锁定，锁定时间翻倍，直到上限；登录成功会清除"用户名 + 地址"的计数
+- auth 配置文件第 1.4 节的键，`0` 表示关闭该限制：`login.throttle.maxFailures.perUser=5`、`login.throttle.maxFailures.perAddress=100`、`login.throttle.window.seconds=300`、
+  `login.throttle.lock.seconds=60`、`login.throttle.lock.max.seconds=900`
+- 失败的登录至少在 `login.failure.minDuration.milliseconds`（默认 `300`）之后才返回，所以耗时无法区分"密码错误"和"用户名不存在"
+- 计数保存在本节点内存中：集群里要共享，请覆盖 `BootAuthenticator.loginThrottle()`。反向代理后面请调大"地址"上限或设为 `0`
+
+### 8.3 LDAP 密码方案（REF283-V5-04）
+
+- `ldap.PasswordAlgorithm`（默认 `PBKDF2-SHA256`）是 `LdapAgent.createUser/changePassword/generateSSHA` 写入 `userPassword` 的方案，目录服务必须支持：
+  `PBKDF2-SHA256` / `PBKDF2-SHA512`（`{PBKDF2-SHA256}iterations$salt$hash`，OpenLDAP `pw-pbkdf2` 模块）或 `SSHA512` / `SSHA384` / `SSHA256`（加盐 SHA-2：389-DS、OpenDJ、OpenLDAP `pw-sha2`）
+- `SSHA`（SHA-1）、`SMD5`（MD5）和其他 JDK 摘要（如以前的默认值 `SHA3-256`，没有目录服务能校验它）仍可使用，并输出告警。目录中已有的哈希不会改变
+
+### 8.4 接口访问控制（REF283-V5-D1）
+
+- 四个注解决定谁能调用 `@Controller` 方法，可写在方法上或类上：`@RolesAllowed`（拥有其中一个角色的调用方）、`@PermitAll`（已登录且拥有任一已声明角色的调用方）、`@DenyAll`（任何人都不行：没有有效 token 返回 401，有 token 返回 403）、
+  `@Anonymous`（`org.summerboot.jexpress.annotation.rest.Anonymous`：有意公开，不需要 token）。同一个方法或同一个类上只允许其中一个，否则应用无法启动
+- 方法上的注解优先于类上的注解。类上的注解对该类中没有自己注解的所有方法生效，包括继承来的方法。类级注解取控制器类自身的，没有则取最近一个带注解的父类的。
+  例：类上写 `@DenyAll` 整体锁定，某个方法上写 `@RolesAllowed("Admin")` 或 `@Anonymous` 单独开放
+- 方法上和类上都没有这四个注解时，方法是公开的（文档化的默认行为：不检查 token）。启动时会用一条警告列出这类方法，想公开的请标 `@Anonymous`
+- `security.defaultDeny`（boot.conf 第 5.8 节，默认 `false`，启动时读取）：`true` 时，没有这四个注解的方法按 `@DenyAll` 拒绝。`BootController` 的登录、登出和一次性 token 方法已标 `@Anonymous`，覆盖它们的应用要给覆盖的方法也标上。
+  先给启动清单里的每个方法补上注解，再开启
+- 从旧版本升级：控制器类上的 `@PermitAll`、`@DenyAll` 以前被忽略（方法是公开的），现在生效；父类控制器上的类级 `@RolesAllowed` 现在也作用于子类
+
 ## 9. HTTP/NIO 与 gRPC 边界配置
 
 ### 9.1 NIO 请求体上限
@@ -191,6 +224,8 @@ public class Main {
     - 先做 `Content-Length` 预检查
     - 再做分片累计大小检查
     - 实际阈值由业务实现 `getCallerFileUploadSizeLimit_Bytes(...)`
+    - 每个 multipart 请求只返回一个响应（REF283-V5-09）：整个请求接收完后，`onFileUploaded(...)` 只为唯一的文件调用一次（`params` 包含请求中的全部属性）。
+      多于一个文件：返回 `400`，不调用该方法；没有文件：返回 `400`。多个文件请分成多个请求发送。媒体类型 `multipart/form-data` 不区分大小写
 - keep-alive 下每个新请求会重置 `params/caller` 状态（避免请求间串数据）
 
 ### 9.3 调用方过滤
@@ -203,6 +238,19 @@ public class Main {
 
 - 服务端：`gRpc.server.channel.maxInboundMessageBytes`（不设置时使用 gRPC 默认 4MB）
 - 客户端：`gRpc.client.channel.maxInboundMessageSize`（不设置时使用 gRPC 默认 4MB）
+
+### 9.5 连接与资源限制（REF283-V5-01、REF283-V5-07、REF283-V5-08）
+
+- 空闲连接：`nio.server.HttpIdleTimeoutSeconds`（默认 `60`，`0` 表示不关闭）关闭在该时间内没有读、没有写、也没有处理中请求的 HTTP 连接。正在处理的请求和正在发送的响应会让连接保持打开；WebSocket 连接不受影响。
+  `nio.server.ReaderIdleSeconds` / `WriterIdleSeconds`（默认 `0`）是非 HTTP socket 客户端的心跳（writer idle 会写入原始文本 `ping`）
+- 业务线程池队列：`nio.server.BizExecutor.QueueSize`（默认 `1000`，默认的 `VirtualThread` 模式不使用）：放不进队列的请求返回 `429`。旧版本生成的 cfg 文件里是 `2147483647`，请修改
+- WebSocket 压缩：`nio.server.WebSocket.Compress.maxAllocation`（默认 `0` = 与 `nio.server.WebSocket.maxFrameSize` 相同）限制一个帧解压后的大小，更大的帧会关闭连接
+- Web 资源缓存：`default.web.resource.cache.maxEntries`（boot.conf，默认 `10000`，`0` 表示不限制）；只缓存存在的文件，缓存满时新文件直接返回而不缓存
+
+### 9.6 请求路径与查询串（REF283-D7）
+
+- 请求路径只解码一次并检查（路径穿越、二次编码、控制字符：`400`）
+- 查询串原样传递，不再做 HTML 编码。参数值是普通数据：写入 HTML 的地方再编码（如 `org.owasp.encoder.Encode.forHtml`）。格式错误的转义（`%zz`）返回 `400`
 
 ## 10. TLS/PQC 默认基线（ADR-0003）
 

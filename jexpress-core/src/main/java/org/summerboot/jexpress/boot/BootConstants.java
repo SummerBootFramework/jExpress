@@ -60,6 +60,7 @@ public interface BootConstants {
     long CFG_CHANGE_MONITOR_THROTTLE_MS = BackOffice.agent.getCfgChangeMonitorThrottleMilliseconds();
     int PACKAGE_LEVEL = BackOffice.agent.getReflectionPackageLevel();
     long WEB_RESOURCE_TTL_MS = BackOffice.agent.getWebResourceCacheTtlSec() * 1000;
+    int WEB_RESOURCE_CACHE_MAX_ENTRIES = BackOffice.agent.getWebResourceCacheMaxEntries(); // REF283-V5-01
     long CACHE_PING_TTL_MS = BackOffice.agent.getCachePingTtlMilliseconds();
     long CACHE_PING_VERIFY_MS = BackOffice.agent.getCachePingVerifyMilliseconds();
     String HEALTH_CHECKER_NAME_ADMIN = "AdminHealthChecker";

@@ -327,6 +327,8 @@ public class MyController extends BootController {
 }
 ```
 
+> REF283-V5-D1: `@PermitAll` and `@DenyAll` also work on the controller class (the annotation of the method wins), `@Anonymous` marks a method that is public on purpose, and `security.defaultDeny=true` denies a method that has none of them. See `GUIDE.md` section 8.4.
+
 **step 2 — implement an Authenticator:**
 
 ```java
@@ -1010,6 +1012,8 @@ Requests with illegal characters or path traversal in the URL are automatically 
 /../../../../windows/win.ini?q=<script>alert(1)</script>   → 400
 /?action:%{(new java.lang.ProcessBuilder(...)).start()}    → 400
 ```
+
+Only the path is sanitized. The query string is passed on as it is (it is not HTML-encoded, REF283-D7): a parameter value is plain data, encode it where you write it into HTML. A malformed escape such as `%zz` is rejected with `400`.
 
 `UrlSanitizer.cleanUrl(String url)` returns:
 

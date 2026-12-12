@@ -45,10 +45,10 @@ import jakarta.ws.rs.HeaderParam;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
-import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.MediaType;
+import org.summerboot.jexpress.annotation.rest.Anonymous;
 import org.summerboot.jexpress.annotation.rest.Daemon;
 import org.summerboot.jexpress.annotation.rest.Log;
 import org.summerboot.jexpress.annotation.rest.RequiresHealthCheck;
@@ -70,7 +70,6 @@ import org.summerboot.jexpress.security.auth.config.AuthConfig;
 
 import javax.naming.NamingException;
 import java.io.IOException;
-import java.util.concurrent.TimeUnit;
 
 /**
  * @author Changski Tie Zheng Zhang 张铁铮, 魏泽北, 杜旺财, 杜富贵
@@ -171,6 +170,7 @@ abstract public class BootController extends PingController {
     @RequiresHealthCheck(BootConstants.HEALTH_CHECKER_NAME_ADMIN)
     //@CaptureTransaction("user.signJWT")
     @Log(requestBody = false, maskDataFields = BootUri.X_AUTH_TOKEN)
+    @Anonymous // REF283-V5-D1: public on purpose (stays reachable with security.defaultDeny=true)
     public Caller longin_jSecurityCheck(@Parameter(required = true) @Nonnull @FormParam("j_username") String userId,
                                         @FormParam("j_password") String password,
                                         @Parameter(hidden = true) final SessionContext context) throws NamingException {
@@ -204,6 +204,7 @@ abstract public class BootController extends PingController {
     @RequiresHealthCheck(BootConstants.HEALTH_CHECKER_NAME_ADMIN)
     //@CaptureTransaction("user.signJWT")
     @Log(requestBody = false, maskDataFields = BootUri.X_AUTH_TOKEN)
+    @Anonymous // REF283-V5-D1
     public Caller longin_JSON(@Valid @Nonnull LoginVo loginVo,
                               @Parameter(hidden = true) final SessionContext context) throws NamingException {
         return login(auth, loginVo.getUsername(), loginVo.getPassword(), context);
@@ -219,7 +220,9 @@ abstract public class BootController extends PingController {
         }
         String jwt = auth.signJWT(userId, password, null, AuthConfig.cfg.getJwtTTLMinutes(), context);
         if (jwt == null) {
-            context.status(HttpResponseStatus.UNAUTHORIZED);
+            if (context.status().code() < 400) { // REF283-V5-03: keep the 429 of a throttled login
+                context.status(HttpResponseStatus.UNAUTHORIZED);
+            }
         } else {
             context.responseHeader(BootUri.X_AUTH_TOKEN, jwt).status(HttpResponseStatus.CREATED);
         }
@@ -256,6 +259,7 @@ abstract public class BootController extends PingController {
     @RequiresHealthCheck(BootConstants.HEALTH_CHECKER_NAME_ADMIN)
     //@PermitAll
     //@CaptureTransaction("user.logoutToken")
+    @Anonymous // REF283-V5-D1: verifies the token itself
     public void logout(@Parameter(hidden = true) final ServiceRequest request, @Parameter(hidden = true) final SessionContext context) {
         //Authenticator auth = getAuthenticator();
         if (auth == null) {
@@ -292,6 +296,7 @@ abstract public class BootController extends PingController {
     @Daemon
     @RequiresHealthCheck(BootConstants.HEALTH_CHECKER_NAME_ADMIN)
     @Log(responseBody = false)
+    @Anonymous // REF283-V5-D1: verifies the token itself
     public String oneTimeTokenAuthenticate(@QueryParam("wsURI") String wsURI, @HeaderParam(NioHttpUtil.HTTP_HEADER_AUTH_TOKEN) String authHeader, @Parameter(hidden = true) final SessionContext context) {
         String jwt = BootAuthenticator.getBearerToken(authHeader);
         return auth.oneTimeTokenAuthenticate(wsURI, jwt, context);
@@ -428,7 +433,7 @@ abstract public class BootController extends PingController {
         context.status(HttpResponseStatus.NO_CONTENT);
     }
 
-    @Operation(hidden = true)
+    /*@Operation(hidden = true)
     @POST
     @Path(BootUri.CURRENT_VERSION + BootUri.API_NF_LOADTEST)// .../loadtest?delayMilsec=123
     @RolesAllowed({BootUri.ROLE_ADMIN})
@@ -442,7 +447,7 @@ abstract public class BootController extends PingController {
                 Thread.currentThread().interrupt();
             }
         }
-        context.status(HttpResponseStatus.OK).response(request.getHttpRequestPath() + "?delayMilsec=" + wait + request.getHttpPostRequestBody());
+        context.response(request.getHttpRequestPath() + "?delayMilsec=" + wait + request.getHttpPostRequestBody());
     }
 
     @Operation(hidden = true)
@@ -458,7 +463,7 @@ abstract public class BootController extends PingController {
                 Thread.currentThread().interrupt();
             }
         }
-        context.status(HttpResponseStatus.OK).response(request.getHttpRequestPath() + request.getHttpPostRequestBody());
+        context.response(request.getHttpRequestPath() + request.getHttpPostRequestBody());
     }
 
     @Operation(hidden = true)
@@ -475,7 +480,7 @@ abstract public class BootController extends PingController {
                 Thread.currentThread().interrupt();
             }
         }
-        context.status(HttpResponseStatus.OK).response(request.getHttpRequestPath() + "?delayMilsec=" + wait);
+        context.response(request.getHttpRequestPath() + "?delayMilsec=" + wait);
     }
 
     @Operation(hidden = true)
@@ -491,6 +496,6 @@ abstract public class BootController extends PingController {
                 Thread.currentThread().interrupt();
             }
         }
-        context.status(HttpResponseStatus.OK).response(request.getHttpRequestPath());
-    }
+        context.response(request.getHttpRequestPath());
+    }*/
 }

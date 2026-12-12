@@ -35,10 +35,25 @@ public class MultipartUtil {
      */
     public static boolean isMultipart(HttpRequest request) {
         String mimeType = request.headers().get(HttpHeaderNames.CONTENT_TYPE);
-        if (mimeType != null && mimeType.startsWith(HttpHeaderValues.MULTIPART_FORM_DATA.toString())) {
+        final String multiPartHeader = HttpHeaderValues.MULTIPART_FORM_DATA.toString();
+        // REF283-V5-09: a media type is case-insensitive, Multipart/Form-Data is a multipart request too (it passed as a normal request to the next handler, and the upload rejector)
+        if (mimeType != null && mimeType.regionMatches(true, 0, multiPartHeader, 0, multiPartHeader.length())) {
             return getMultipartDataBoundary(mimeType) != null;
         }
         return false;
+    }
+
+    /**
+     * REF283-V5-09: the HttpPostRequestDecoder of Netty compares the media type case-sensitively, it takes Multipart/Form-Data for a form and finds no file.
+     * The media type is written in lower case, the parameters (the boundary) are not changed.
+     */
+    public static void normalizeMediaType(HttpRequest request) {
+        String contentType = request.headers().get(HttpHeaderNames.CONTENT_TYPE);
+        final String multiPartHeader = HttpHeaderValues.MULTIPART_FORM_DATA.toString();
+        if (contentType != null && !contentType.startsWith(multiPartHeader)
+                && contentType.regionMatches(true, 0, multiPartHeader, 0, multiPartHeader.length())) {
+            request.headers().set(HttpHeaderNames.CONTENT_TYPE, multiPartHeader + contentType.substring(multiPartHeader.length()));
+        }
     }
 
     /**

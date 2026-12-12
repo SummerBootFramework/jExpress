@@ -107,6 +107,18 @@ public abstract class BootHttpFileUploadHandler<T> extends SimpleChannelInboundH
      * REF283-16.9: the raw, untrusted file name sent by the client of the file being passed to onFileUploaded; never use it as a path
      */
     protected String originalFileName;
+    /**
+     * REF283-V5-09: the file part of the current request, it is passed to onFileUploaded when the whole request is received
+     */
+    protected FileUpload uploadedFile;
+    /**
+     * REF283-V5-09: the number of the completed file parts of the current request, only one is accepted
+     */
+    protected int fileCount;
+    /**
+     * REF283-V5-09: every request gets exactly one response (several responses on a keep-alive connection are paired with the wrong requests)
+     */
+    protected boolean responseSent;
 
     @Override
     public void exceptionCaught(ChannelHandlerContext ctx, Throwable ex) {
@@ -126,8 +138,10 @@ public abstract class BootHttpFileUploadHandler<T> extends SimpleChannelInboundH
         if (httpObject instanceof HttpRequest) {
             request = (HttpRequest) httpObject;
             reset();// REF283-18.3: nothing of the previous request on this keep-alive connection survives
+            responseSent = false;// REF283-V5-09
             isMultipart = MultipartUtil.isMultipart(request);
             if (isMultipart) {
+                MultipartUtil.normalizeMediaType(request); // REF283-V5-09
                 //NioCounter.COUNTER_HIT.incrementAndGet();
                 hitIndex = COUNTER_UPLOAD_COUNT.incrementAndGet();
                 context = SessionContext.build(BootConstants.APP_ID + "-upload" + hitIndex, hitIndex);
@@ -159,7 +173,13 @@ public abstract class BootHttpFileUploadHandler<T> extends SimpleChannelInboundH
                         Err err = new Err(BootErrorCode.NIO_FILE_UPLOAD_EXCEED_SIZE_LIMIT, null, "File size over max allowed size " + fileSizeQuota, null);
                         //SessionContext ioc = SessionContext.build(hitIndex);
                         context.error(err).status(HttpResponseStatus.REQUEST_ENTITY_TOO_LARGE);
-                        NioHttpUtil.sendResponse(ctx, true, context, null, null);
+                        respondOnce(ctx);
+                    } else if (fileCount > 1) {
+                        // REF283-V5-09: onFileUploaded returns one response, it is not called for any file, the rest of the request is dropped
+                        reset();
+                        Err err = new Err(BootErrorCode.NIO_FILE_UPLOAD_BAD_REQUEST, null, "Only one file is accepted per request", null);
+                        context.error(err).status(HttpResponseStatus.BAD_REQUEST);
+                        respondOnce(ctx);
                     } else if (chunk instanceof LastHttpContent) {
                         onLastChunk(ctx);
                     }
@@ -184,6 +204,19 @@ public abstract class BootHttpFileUploadHandler<T> extends SimpleChannelInboundH
         params = null;// REF283-18.3
         caller = null;
         originalFileName = null;
+        uploadedFile = null;// REF283-V5-09
+        fileCount = 0;
+    }
+
+    /**
+     * REF283-V5-09: sends the response of the current request, only the first call of a request sends it
+     */
+    protected void respondOnce(ChannelHandlerContext ctx) {
+        if (responseSent) {
+            return;
+        }
+        responseSent = true;
+        NioHttpUtil.sendResponse(ctx, true, context, null, null);
     }
 
     protected boolean onPartialChunk(ChannelHandlerContext ctx, long maxAllowedSize) {
@@ -217,15 +250,10 @@ public abstract class BootHttpFileUploadHandler<T> extends SimpleChannelInboundH
                             FileUpload fileUpload = (FileUpload) data;
                             if (fileUpload.isCompleted()) {
                                 log.debug("file completed " + fileUpload.length());
-                                String clientFileName = fileUpload.getFilename();
-                                String safeFileName = SecurityUtil.sanitizeFileName(clientFileName, "upload-" + hitIndex); // REF283-16.9
-                                if (!safeFileName.equals(clientFileName)) {
-                                    log.warn(() -> "upload file name sanitized: " + SecurityUtil.sanitizeCRLF(clientFileName) + " -> " + safeFileName);
+                                fileCount++;// REF283-V5-09: onFileUploaded is called when the whole request is received, and for the only file of it
+                                if (fileCount == 1) {
+                                    uploadedFile = fileUpload;
                                 }
-                                originalFileName = clientFileName;
-                                T ret = onFileUploaded(ctx, safeFileName, fileUpload.getFile(), params, caller, context);
-                                context.response(ret);
-                                NioHttpUtil.sendResponse(ctx, true, context, null, null);
                             }
                             break;
                     }
@@ -258,22 +286,39 @@ public abstract class BootHttpFileUploadHandler<T> extends SimpleChannelInboundH
                     ? 0
                     : partialContent.length();
 
-        } catch (EndOfDataDecoderException | IOException e1) {
+        } catch (EndOfDataDecoderException e1) {
             log.debug(BootConstants.BR + BootConstants.BR + "END OF CONTENT CHUNK BY CHUNK" + BootConstants.BR + BootConstants.BR);
         }
         return totalReceivedBytes > maxAllowedSize;
     }
 
     protected void onLastChunk(ChannelHandlerContext ctx) {
-//        if (httpDecoder.hasNext()) {
-//            partialContent = null;
-//            InterfaceHttpData data = httpDecoder.next();
-//            if (data != null && HttpDataType.FileUpload.equals(data.getHttpDataType())) {
-//                final FileUpload fileUpload = (FileUpload) data;
-//                onFileUploaded(ctx, fileUpload.getFilename(), fileUpload.getFile(), params, caller);
-//            }
-//        }
-        reset();
+        // REF283-V5-09: the request is complete, exactly one response is sent for it: the result of the only file, or the error
+        try {
+            if (uploadedFile == null) {
+                Err err = new Err(BootErrorCode.NIO_FILE_UPLOAD_BAD_REQUEST, null, "No file in the multipart request", null);
+                context.error(err).status(HttpResponseStatus.BAD_REQUEST);
+            } else {
+                try {
+                    final FileUpload fileUpload = uploadedFile;
+                    String clientFileName = fileUpload.getFilename();
+                    String safeFileName = SecurityUtil.sanitizeFileName(clientFileName, "upload-" + hitIndex); // REF283-16.9
+                    if (!safeFileName.equals(clientFileName)) {
+                        log.warn(() -> "upload file name sanitized: " + SecurityUtil.sanitizeCRLF(clientFileName) + " -> " + safeFileName);
+                    }
+                    originalFileName = clientFileName;
+                    T ret = onFileUploaded(ctx, safeFileName, fileUpload.getFile(), params, caller, context);
+                    context.response(ret);
+                } catch (IOException ex) { // reading the file, or serializing the response (it was swallowed, and the client got no response)
+                    log.error("failed to process the uploaded file", ex);
+                    Err err = new Err(BootErrorCode.NIO_UNEXPECTED_SERVICE_FAILURE, null, "Failed to process the uploaded file", ex);
+                    context.error(err).status(HttpResponseStatus.INTERNAL_SERVER_ERROR);
+                }
+            }
+            respondOnce(ctx);
+        } finally {
+            reset();
+        }
     }
 
     /**

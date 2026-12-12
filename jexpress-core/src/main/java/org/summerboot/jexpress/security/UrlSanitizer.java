@@ -18,7 +18,6 @@ package org.summerboot.jexpress.security;
 
 import org.apache.commons.io.FilenameUtils;
 import org.apache.tika.utils.StringUtils;
-import org.owasp.encoder.Encode;
 import org.summerboot.jexpress.boot.BootConstants;
 
 import java.net.URLDecoder;
@@ -35,9 +34,10 @@ public class UrlSanitizer {
     private static final UrlSanitized EMPTY_URL = new UrlSanitized(null, null, null, false);
 
     /**
-     * Clean URL from both XSS and path traversal attacks
-     * Example: /../../../../windows/win.ini?q=<script>alert(1)</script>
-     * Result: windows/win.ini?q=&lt;script&gt;alert(1)&lt;/script&gt;
+     * Clean the path of a URL from path traversal, the query string is returned as it is (REF283-D7: it is not HTML-encoded any more,
+     * encode the values at the place where they are written into HTML, a value read from the query string is plain data).
+     * Example: {@code /../../../../windows/win.ini?q=a%3Cb}
+     * Result: cleanPath is empty (rejected), cleanQuery is {@code q=a%3Cb}
      */
     public static UrlSanitized cleanUrl(String url) {
         return cleanUrl(url, BootConstants.ALLOW_ENCODED_PERCENT_IN_PATH);
@@ -56,7 +56,7 @@ public class UrlSanitizer {
         // 2. Clean path: Remove path traversal using Apache Commons IO
         String cleanPath = cleanPathTraversal(path, allowEncodedPercentInPath);
 
-        // 3. Clean query string: Sanitize XSS using OWASP Encoder
+        // 3. Query string: kept as it is, the caller decodes it once (REF283-D7)
         String cleanQuery = cleanQueryString(queryString);
 
         // 4. Reconstruct URL
@@ -121,38 +121,12 @@ public class UrlSanitizer {
     }
 
     /**
-     * Sanitize query string from XSS using OWASP Encoder
+     * REF283-D7: the query string is returned unchanged. It used to be HTML-encoded here while it was still percent-encoded, which neither
+     * blocked anything ({@code %3Cscript%3E} passed and was decoded afterwards by QueryStringDecoder) nor kept the values intact (a raw {@code '}
+     * became {@code &#39;}, and its ampersand split the parameter). A malformed escape ({@code %zz}) is rejected by the QueryStringDecoder of the caller (400).
      */
     private static String cleanQueryString(String queryString) {
-        if (queryString == null || queryString.isEmpty()) {
-            return "";
-        }
-
-        // Parse query parameters
-        String[] params = queryString.split("&");
-        StringBuilder result = new StringBuilder();
-
-        for (String param : params) {
-            if (param.isEmpty()) continue;
-
-            String[] pair = param.split("=", 2);
-            String key = pair[0];
-            String value = pair.length > 1 ? pair[1] : "";
-
-            // Encode both key and value for HTML ioc
-            String encodedKey = Encode.forHtml(key);
-            String encodedValue = Encode.forHtml(value);
-
-            if (result.length() > 0) {
-                result.append("&");
-            }
-            result.append(encodedKey);
-            if (!value.isEmpty()) {
-                result.append("=").append(encodedValue);
-            }
-        }
-
-        return result.toString();
+        return queryString == null ? "" : queryString;
     }
 
     /**

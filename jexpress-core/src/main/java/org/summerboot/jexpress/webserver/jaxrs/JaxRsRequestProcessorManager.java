@@ -26,6 +26,8 @@ import jakarta.ws.rs.POST;
 import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.summerboot.jexpress.annotation.Controller;
 import org.summerboot.jexpress.annotation.rest.Ping;
 import org.summerboot.jexpress.api.common.BootErrorCode;
@@ -40,6 +42,7 @@ import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -53,6 +56,8 @@ import java.util.function.Function;
  * @author Changski Tie Zheng Zhang 张铁铮, 魏泽北, 杜旺财, 杜富贵
  */
 public class JaxRsRequestProcessorManager {
+
+    private static final Logger log = LogManager.getLogger(JaxRsRequestProcessorManager.class);
 
     protected static class ProcessorMeta {
 
@@ -149,6 +154,8 @@ public class JaxRsRequestProcessorManager {
             return;
         }
         registeredProcessors.clear();
+        final boolean defaultDeny = BackOffice.agent.isSecurityDefaultDeny(); // REF283-V5-D1
+        final List<String> unannotated = new ArrayList<>(); // REF283-V5-D1: methods with none of @RolesAllowed, @PermitAll, @DenyAll and @Anonymous
         final Set<String> declareRoles = new HashSet<>();
         Map<HttpMethod, Map<String, RequestProcessor>> stringMap = new HashMap<>();
         Map<HttpMethod, Map<String, RequestProcessor>> regexMap = new HashMap<>();
@@ -225,7 +232,7 @@ public class JaxRsRequestProcessorManager {
                 for (HttpMethod httpMethod : httpMethods) {
                     JaxRsRequestProcessor processor;
                     try {
-                        processor = new JaxRsRequestProcessor(javaInstance, javaMethod, httpMethod, path, declareRoles);
+                        processor = new JaxRsRequestProcessor(javaInstance, javaMethod, httpMethod, path, declareRoles, defaultDeny);
                         String declaredUri = processor.getDeclaredUri();
                         Set<String> requiredHealthChecks = processor.getRequiredHealthChecks();
                         if (requiredHealthChecks == null || requiredHealthChecks.isEmpty()) {
@@ -237,6 +244,9 @@ public class JaxRsRequestProcessorManager {
                         }
                         HealthMonitor.registerAffectedServices(httpMethod, declaredUri, requiredHealthChecks, emptyHealthCheckPolicy);
                         memo.append("\n\t- ").append(httpMethod).append(" ").append(path).append(" (").append(javaMethod.getDeclaringClass().getName()).append(".").append(javaMethod.getName()).append(" )");
+                        if (processor.getAccess() == JaxRsRequestProcessor.Access.UNANNOTATED) {
+                            unannotated.add(httpMethod + " " + path + " (" + javaMethod.getDeclaringClass().getName() + "." + javaMethod.getName() + ")");
+                        }
                     } catch (Exception ex) {
                         ex.printStackTrace();
                         errors.append("failed to create processor for ").append(controllerClass.getName()).append(".").append(javaMethod.getName()).append("\n\t").append(ex);
@@ -273,9 +283,30 @@ public class JaxRsRequestProcessorManager {
 //        final AuthConfig authCfg = AuthConfig.cfg;
 //        authCfg.addDeclareRoles(declareRoles);
 //        memo.append("\n\t- * LoadBalancingEndpoint=").append(loadBalancingEndpoint);
+        reportUnannotated(unannotated, defaultDeny, memo);
         memo.append("\n\t- * DeclareRoles=").append(declareRoles);
         processorMapString = stringMap;
         processorMapRegex = regexMap;
+    }
+
+    /**
+     * REF283-V5-D1: lists the methods that have none of @RolesAllowed, @PermitAll, @DenyAll and @Anonymous (on the method or on its class)
+     */
+    protected static void reportUnannotated(List<String> endpoints, boolean defaultDeny, StringBuilder memo) {
+        memo.append("\n\t- * security.defaultDeny=").append(defaultDeny).append(", methods without @RolesAllowed, @PermitAll, @DenyAll or @Anonymous=").append(endpoints.size());
+        if (endpoints.isEmpty()) {
+            return;
+        }
+        List<String> sorted = new ArrayList<>(endpoints);
+        Collections.sort(sorted);
+        StringBuilder sb = new StringBuilder();
+        for (String endpoint : sorted) {
+            sb.append("\n\t- ").append(endpoint);
+        }
+        log.warn("REF283-V5-D1: {} method(s) have none of @RolesAllowed, @PermitAll, @DenyAll and @Anonymous, {}:{}", sorted.size(),
+                defaultDeny ? "they are DENIED (security.defaultDeny=true), add one of the annotations to open them"
+                        : "they are PUBLIC (no token is needed), add @Anonymous if that is intended, otherwise @RolesAllowed, @PermitAll or @DenyAll (or set security.defaultDeny=true)",
+                sb);
     }
 
     protected static Map<HttpMethod, Map<String, RequestProcessor>> processorMapString;

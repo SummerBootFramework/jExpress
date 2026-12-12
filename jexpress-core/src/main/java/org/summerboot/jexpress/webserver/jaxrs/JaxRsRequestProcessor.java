@@ -29,6 +29,7 @@ import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.core.MediaType;
 import org.apache.commons.lang3.StringUtils;
 import org.summerboot.jexpress.annotation.Controller;
+import org.summerboot.jexpress.annotation.rest.Anonymous;
 import org.summerboot.jexpress.annotation.rest.Daemon;
 import org.summerboot.jexpress.annotation.rest.Log;
 import org.summerboot.jexpress.annotation.rest.ParamCollectionDelimiter;
@@ -41,6 +42,7 @@ import org.summerboot.jexpress.api.common.ProcessorSettings;
 import org.summerboot.jexpress.api.common.RequestProcessor;
 import org.summerboot.jexpress.api.common.ServiceRequest;
 import org.summerboot.jexpress.api.common.SessionContext;
+import org.summerboot.jexpress.boot.BackOffice;
 import org.summerboot.jexpress.boot.BootConstants;
 import org.summerboot.jexpress.infra.netty.config.NioConfig;
 import org.summerboot.jexpress.integration.HealthMonitor;
@@ -49,6 +51,7 @@ import org.summerboot.jexpress.util.lang.BeanUtil;
 
 import java.io.File;
 import java.lang.annotation.Annotation;
+import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
@@ -75,6 +78,7 @@ public class JaxRsRequestProcessor implements RequestProcessor {
     protected final Set<String> rolesAllowed;
     protected final boolean roleBased;
     protected final boolean permitAll;
+    protected final Access access; // REF283-V5-D1
     protected final List<String> consumes;
     protected final List<String> produces;
     protected final String produce_ExplicitType;
@@ -104,6 +108,13 @@ public class JaxRsRequestProcessor implements RequestProcessor {
 //    protected final boolean logResponseBody;
 
     public JaxRsRequestProcessor(final Object javaInstance, final Method javaMethod, final HttpMethod httpMethod, final String declaredUri, final Set<String> declareRoles) {
+        this(javaInstance, javaMethod, httpMethod, declaredUri, declareRoles, BackOffice.agent.isSecurityDefaultDeny());
+    }
+
+    /**
+     * @param defaultDeny REF283-V5-D1: true (security.defaultDeny) to deny a method that has none of @RolesAllowed, @PermitAll, @DenyAll and @Anonymous
+     */
+    public JaxRsRequestProcessor(final Object javaInstance, final Method javaMethod, final HttpMethod httpMethod, final String declaredUri, final Set<String> declareRoles, final boolean defaultDeny) {
         //1. Basic info
         this.javaInstance = javaInstance;
         this.javaMethod = javaMethod;
@@ -149,37 +160,37 @@ public class JaxRsRequestProcessor implements RequestProcessor {
             emptyHealthCheckPolicy = NioConfig.cfg.getEmptyHealthCheckPolicy(); // null;// This value is determined dynamically at process runtime from NioConfig.cfg.getEmptyHealthCheckPolicy();
         }
 
-        //2. Parse @RolesAllowed, @PermitAll and @DenyAll - Method level preprocess - Authoritarian - Role based 
-        RolesAllowed rolesAllowedAnnotation = javaMethod.getAnnotation(RolesAllowed.class);
-        PermitAll permitAllAnnotation = javaMethod.getAnnotation(PermitAll.class);
-        DenyAll denyAllAnnotation = javaMethod.getAnnotation(DenyAll.class);
-        if (permitAllAnnotation != null && denyAllAnnotation != null || permitAllAnnotation != null && rolesAllowedAnnotation != null || denyAllAnnotation != null && rolesAllowedAnnotation != null) {
-            throw new UnsupportedOperationException("Only one security role is allowed: either @RolesAllowed, @PermitAll or @DenyAll @ " + info);
+        //2. Parse @RolesAllowed, @PermitAll, @DenyAll and @Anonymous: the annotation of the method wins over the annotation of the class (REF283-V5-D1)
+        SecurityAnnotation security = SecurityAnnotation.of(javaMethod, info);
+        if (security == null) {
+            security = SecurityAnnotation.ofClassHierarchy(controllerClass, info);
         }
-        if (permitAllAnnotation != null) {
+        access = security == null ? Access.UNANNOTATED : security.access();
+        if (access == Access.PERMIT_ALL) {
             roleBased = true;
             rolesAllowed = declareRoles;
             permitAll = true;
-        } else if (denyAllAnnotation != null) {
+        } else if (access == Access.DENY_ALL) {
             roleBased = true;
             rolesAllowed = Set.of();
             permitAll = false;
-        } else {
+        } else if (access == Access.ANONYMOUS) {
+            roleBased = false;
+            rolesAllowed = null;
             permitAll = false;
-            if (rolesAllowedAnnotation == null) {
-                rolesAllowedAnnotation = (RolesAllowed) controllerClass.getAnnotation(RolesAllowed.class);
-            }
-            if (rolesAllowedAnnotation != null) {
-                roleBased = true;
-                rolesAllowed = Set.of(rolesAllowedAnnotation.value());
-                declareRoles.addAll(rolesAllowed);
+        } else if (access == Access.ROLES_ALLOWED) {
+            permitAll = false;
+            roleBased = true;
+            rolesAllowed = Set.of(security.rolesAllowed().value());
+            declareRoles.addAll(rolesAllowed);
 //                if(!declareRoles.containsAll(rolesAllowed)) {
 //                    throw new UnsupportedOperationException("@RolesAllowed value is not defined in @DeclareRoles @ " + info);
 //                }
-            } else {
-                roleBased = false;
-                rolesAllowed = null;
-            }
+        } else {
+            // none of the four annotations: public, unless security.defaultDeny=true
+            permitAll = false;
+            roleBased = defaultDeny;
+            rolesAllowed = defaultDeny ? Set.of() : null;
         }
 
         //3. Parse @Consumes - The @Consumes annotation is used to specify the MIME media types of representations a resource can consume 
@@ -266,12 +277,12 @@ public class JaxRsRequestProcessor implements RequestProcessor {
         metaMatrixParamList = hasMatrixParam ? List.copyOf(metaMatrixParamListTemp) : null;
 
         //6. Build path regex pattern - Method level preprocess - path parameter
-        String pathParamRegex = "(\\/.*)";
-        String pathParamRegex_OptionalInURL = "(\\/.*)?";
-        String matrixParamRegx = "(;.+=.*)*";
+        // REF283-V5-D2: a path parameter is exactly one path segment (only the last one may be absent), every other segment is quoted: it is text, not a regex
+        final String matrixParamRegex = "(?:;[^/;=]*(?:=[^/;]*)?)*"; // ;name=value, the parts cannot overlap, so it cannot backtrack
         Map<String, MetaPathParam> pathParamMapTemp = new HashMap<>();
         String[] pathMembers = FormatterUtil.parseURL(declaredUri);
         StringBuilder sb = new StringBuilder();
+        String embeddedParam = null;
         int size = pathMembers.length;
         int last = size - 1;
         for (int i = 0; i < size; i++) {
@@ -285,21 +296,21 @@ public class JaxRsRequestProcessor implements RequestProcessor {
                 String[] regexPathParamNames = pathParamName.split(":");
                 MetaPathParam meta = new MetaPathParam(i, regexPathParamNames.length > 1 ? regexPathParamNames[1] : null, isLast);
                 pathParamMapTemp.put(regexPathParamNames[0], meta);
-                if (i < pathMembers.length - 1) {
-                    sb.append(pathParamRegex);
-                } else {
-                    sb.append(pathParamRegex_OptionalInURL);
-                }
-            } else if (hasMatrixParam) {
-                sb.append("\\/").append(pathMember);
+                sb.append(isLast ? "(?:/[^/]+)?/?" : "/[^/]+");
             } else {
-                sb.append("/").append(pathMember);
-            }
-            if (hasMatrixParam) {
-                sb.append(matrixParamRegx);
+                if (pathMember.indexOf('{') >= 0 || pathMember.indexOf('}') >= 0) {
+                    embeddedParam = pathMember;
+                }
+                sb.append('/').append(Pattern.quote(pathMember));
+                if (hasMatrixParam) {
+                    sb.append(matrixParamRegex);
+                }
             }
         }
         this.hasPathParam = !pathParamMapTemp.isEmpty();
+        if (embeddedParam != null && (hasPathParam || hasMatrixParam)) {
+            throw new UnsupportedOperationException("A path parameter has to be a whole path segment like {name}, found '" + embeddedParam + "' in " + declaredUri + " @ " + info);
+        }
         this.pathParamMap = hasPathParam ? Map.copyOf(pathParamMapTemp) : null;
         this.processedDeclaredUri = (hasPathParam || hasMatrixParam) ? sb.toString() : declaredUri;
         this.regexPattern = (hasPathParam || hasMatrixParam) ? Pattern.compile(this.processedDeclaredUri) : null;
@@ -332,6 +343,52 @@ public class JaxRsRequestProcessor implements RequestProcessor {
                 responseHeaderServerTsName = BootConstants.RESPONSE_HEADER_KEY_TS;
             }
             processorSettings.setHttpServiceResponseHeaderName_ServerTimestamp(responseHeaderServerTsName);
+        }
+    }
+
+    /**
+     * REF283-V5-D1: how the callers of the method are checked
+     */
+    public enum Access {
+        ROLES_ALLOWED, PERMIT_ALL, DENY_ALL, ANONYMOUS,
+        /**
+         * none of @RolesAllowed, @PermitAll, @DenyAll and @Anonymous on the method or the class: public, or denied when security.defaultDeny=true
+         */
+        UNANNOTATED
+    }
+
+    private record SecurityAnnotation(Access access, RolesAllowed rolesAllowed) {
+
+        /**
+         * @return null if the element has none of the four annotations
+         */
+        static SecurityAnnotation of(AnnotatedElement element, String info) {
+            RolesAllowed ra = element.getDeclaredAnnotation(RolesAllowed.class);
+            PermitAll pa = element.getDeclaredAnnotation(PermitAll.class);
+            DenyAll da = element.getDeclaredAnnotation(DenyAll.class);
+            Anonymous an = element.getDeclaredAnnotation(Anonymous.class);
+            int count = (ra == null ? 0 : 1) + (pa == null ? 0 : 1) + (da == null ? 0 : 1) + (an == null ? 0 : 1);
+            if (count > 1) {
+                throw new UnsupportedOperationException("Only one security role is allowed: either @RolesAllowed, @PermitAll, @DenyAll or @Anonymous @ " + info);
+            }
+            if (count == 0) {
+                return null;
+            }
+            return new SecurityAnnotation(pa != null ? Access.PERMIT_ALL : da != null ? Access.DENY_ALL : an != null ? Access.ANONYMOUS : Access.ROLES_ALLOWED, ra);
+        }
+
+        /**
+         * The annotation of the class itself, otherwise the one of the nearest superclass that has one: these annotations are not @Inherited, and a controller
+         * that Guice enhanced (AOP) is a subclass of the annotated class.
+         */
+        static SecurityAnnotation ofClassHierarchy(Class<?> controllerClass, String info) {
+            for (Class<?> c = controllerClass; c != null && c != Object.class; c = c.getSuperclass()) {
+                SecurityAnnotation sa = of(c, info + " (annotations of the class " + c.getName() + ")");
+                if (sa != null) {
+                    return sa;
+                }
+            }
+            return null;
         }
     }
 
@@ -426,13 +483,43 @@ public class JaxRsRequestProcessor implements RequestProcessor {
         return roleBased;
     }
 
+    /**
+     * REF283-V5-D1
+     */
+    public Access getAccess() {
+        return access;
+    }
+
+    /**
+     * REF283-V5-D1: tells in the log why nobody is allowed
+     */
+    private String deniedBy() {
+        return switch (access) {
+            case DENY_ALL -> " (@DenyAll)";
+            case UNANNOTATED -> " (security.defaultDeny=true and none of @RolesAllowed, @PermitAll, @DenyAll and @Anonymous)";
+            default -> "";
+        };
+    }
+
     @Override
     public boolean matches(String path) {
         if (regexPattern != null) {
-            return regexPattern.matcher(path).matches();
+            return regexPattern.matcher(normalizePath(path)).matches();
         } else {
             return processedDeclaredUri.equals(path);
         }
+    }
+
+    /**
+     * REF283-V5-D2: the path the way buildServiceRequest reads the path parameters (by the position of the segment), so that what matches is what is read
+     */
+    private static String normalizePath(String path) {
+        for (int i = 0; i < path.length(); i++) {
+            if (path.charAt(i) <= ' ') { // the normalization changes nothing in a path that has no white space
+                return FormatterUtil.normalizeURL(path);
+            }
+        }
+        return path;
     }
 
     @Override
@@ -455,7 +542,7 @@ public class JaxRsRequestProcessor implements RequestProcessor {
 
             if (!isAuthorized) {
                 context.status(HttpResponseStatus.FORBIDDEN)
-                        .error(new Err(BootErrorCode.AUTH_NO_PERMISSION, null, "Authorization Failed - Caller is not in role", null, "Authorization Failed - Caller is not in role: " + rolesAllowed));
+                        .error(new Err(BootErrorCode.AUTH_NO_PERMISSION, null, "Authorization Failed - Caller is not in role", null, "Authorization Failed - Caller is not in role: " + rolesAllowed + deniedBy()));
                 return false;
             }
         }

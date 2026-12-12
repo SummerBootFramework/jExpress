@@ -35,6 +35,14 @@ public interface Caller {
 
     String getUid();
 
+    /**
+     * REF283-V5-02: the issuer (iss) of the token of a caller that was authenticated by another issuer (a channel of jwt.issuers.file).
+     * null for the callers of this service (own tokens, LDAP login).
+     * A caller without a numeric id (id 0) is identified by issuer + uid, the same sub of two issuers are two different callers.
+     */
+    default String getIssuer() {
+        return null;
+    }
     String getDisplayName();
 
     @JsonIgnore
