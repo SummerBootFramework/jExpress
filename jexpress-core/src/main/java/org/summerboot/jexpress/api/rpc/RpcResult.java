@@ -53,6 +53,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public class RpcResult<T> implements AutoCloseable {
 
+    protected final long timeCostMs; // time cost in milliseconds, set by HttpRpcClient
     protected final Long requestSeq;
     protected final HttpRequest originRequest;
     protected final String originRequestBody;
@@ -104,12 +105,17 @@ public class RpcResult<T> implements AutoCloseable {
 
     @Deprecated(since = "2.7.4", forRemoval = false)
     public RpcResult(HttpRequest originRequest, String originRequestBody, HttpResponse<?> httpResponse, boolean remoteSuccess) {
-        this(null, originRequest, originRequestBody, httpResponse, remoteSuccess, null, null);
+        this(null, originRequest, originRequestBody, httpResponse, remoteSuccess, -1, null, null);
     }
 
     public RpcResult(Long requestSeq, HttpRequest originRequest, String originRequestBody, HttpResponse<?> httpResponse, boolean remoteSuccess, HttpClientConfig httpClientConfig, SessionContext context) {
+        this(requestSeq, originRequest, originRequestBody, httpResponse, remoteSuccess, -1, httpClientConfig, context);
+    }
+
+    public RpcResult(Long requestSeq, HttpRequest originRequest, String originRequestBody, HttpResponse<?> httpResponse, boolean remoteSuccess, long timeCostMs, HttpClientConfig httpClientConfig, SessionContext context) {
         Objects.requireNonNull(httpResponse, "httpResponse must not be null");
         this.requestSeq = requestSeq;
+        this.timeCostMs = timeCostMs;
         this.originRequest = originRequest;
         this.originRequestBody = originRequestBody;
         this.httpResponse = httpResponse;
@@ -202,6 +208,10 @@ public class RpcResult<T> implements AutoCloseable {
 
     public T successResponse() {
         return successResponse;
+    }
+
+    public long timeCostMs() {
+        return timeCostMs;
     }
 
     public ContentType contentType() {

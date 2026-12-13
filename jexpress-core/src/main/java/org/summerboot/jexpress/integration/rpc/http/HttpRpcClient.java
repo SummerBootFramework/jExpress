@@ -124,6 +124,7 @@ public abstract class HttpRpcClient implements RpcClient, IdleEventMonitor.IdleE
 
         URI uri = httpRequest.uri();
         String candidateIps = "n/a";
+        long requestStartTime = 0, timeCost = 0;
         try {
             HttpClient sharedHttpClient = httpCfg.getHttpClient();
             if (context != null) {
@@ -133,6 +134,7 @@ public abstract class HttpRpcClient implements RpcClient, IdleEventMonitor.IdleE
 
             // WARNING#1 - streaming: response body is not logged unless an error occurs; caller must consume or close RpcResult
             // WARNING#2 - streaming: concurrentRequestLimiter is released once headers/initial response arrive
+            requestStartTime = System.currentTimeMillis();
             httpResponse = sharedHttpClient.send(httpRequest, responseBodyHandler);
             String accessedBy = (context == null ? "" : context.txId()) + " " + uri + " @HttpClient#" + requestSeq;
             idleEventMonitor.resetIdleTimer(accessedBy);
@@ -161,6 +163,7 @@ public abstract class HttpRpcClient implements RpcClient, IdleEventMonitor.IdleE
             }
             throw new IOException(msg, ex);
         } finally {
+            timeCost = System.currentTimeMillis() - requestStartTime;
             if (context != null) {
                 context.poi(requestId + BootPoi.RPC_END);
                 context.memo(requestId + RpcMemo.MEMO_RPC_RESPONSE_IPS, candidateIps);
@@ -187,13 +190,13 @@ public abstract class HttpRpcClient implements RpcClient, IdleEventMonitor.IdleE
         // 5. Build RpcResult and return
         if (context != null) {
             try {
-                context.memo(requestId + RpcMemo.MEMO_RPC_RESPONSE, HttpResponseStatus.valueOf(statusCode) + " " + maskSensitiveHeaders(httpResponse.headers()));
+                context.memo(requestId + RpcMemo.MEMO_RPC_RESPONSE, HttpResponseStatus.valueOf(statusCode) + " (" + timeCost + "ms) " + maskSensitiveHeaders(httpResponse.headers()));
             } catch (Exception e) {
                 context.memo(requestId + RpcMemo.MEMO_RPC_RESPONSE, statusCode + " " + maskSensitiveHeaders(httpResponse.headers()));
             }
         }
         try {
-            RpcResult<T> rpcResult = new RpcResult<>(requestSeq, httpRequest, originRequestBody, httpResponse, isRemoteSuccess, httpCfg, context);
+            RpcResult<T> rpcResult = new RpcResult<>(requestSeq, httpRequest, originRequestBody, httpResponse, isRemoteSuccess, timeCost, httpCfg, context);
             if (context != null) {
                 context.memo(requestId + RpcMemo.MEMO_RPC_RESPONSE_DATA, rpcResult.httpResponseBody(), Level.DEBUG); // REF283-v4
             }
