@@ -22,7 +22,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.summerboot.jexpress.boot.config.ConfigUtil;
 import org.summerboot.jexpress.boot.config.JExpressConfig;
-import org.summerboot.jexpress.security.EncryptorUtil;
+import org.summerboot.jexpress.security.EncryptionUtil;
 import org.summerboot.jexpress.util.lang.BeanUtil;
 import redis.clients.jedis.Jedis;
 import redis.clients.jedis.JedisPool;
@@ -128,7 +128,7 @@ public class RedisConfig implements JExpressConfig {
                 if (StringUtils.isNotBlank(encPwd)) {
                     try {
                         if (encPwd.startsWith(ENCRYPTED_WARPER_PREFIX + "(") && encPwd.endsWith(")")) {
-                            pwd = EncryptorUtil.decrypt(encPwd, true);
+                            pwd = EncryptionUtil.decrypt(encPwd, true);
                         }
                     } catch (GeneralSecurityException ex) {
 

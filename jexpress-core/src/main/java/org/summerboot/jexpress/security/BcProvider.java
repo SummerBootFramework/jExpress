@@ -17,13 +17,12 @@
 
 package org.summerboot.jexpress.security;
 
-
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 
 import java.security.Provider;
 
 /**
- * REF283-5: Single lazily-created BouncyCastle provider shared by {@link EncryptorUtil}, {@link PqcKemUtil} and the JWT ML-DSA support,
+ * REF283-5: Single lazily-created BouncyCastle provider shared by {@link EncryptionUtil}, {@link PqcKemUtil} and the JWT ML-DSA support,
  * it is not registered in the global provider list by itself.
  *
  * @author Changski Tie Zheng Zhang 张铁铮, 魏泽北, 杜旺财, 杜富贵

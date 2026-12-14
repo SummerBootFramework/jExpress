@@ -57,7 +57,7 @@ import java.util.Arrays;
  * the AES key is HKDF-SHA256(ML-KEM secret || X25519 secret, salt = header).
  * <p>
  * Signed envelope (sender authentication): SIGNED_MAGIC(4) | SIG_LEN(4) | SIGNATURE | envelope, signed with ML-DSA, EdDSA or ECDSA (SHA-384).
- * Uses the shared {@link BcProvider} and does not depend on {@link EncryptorUtil} static configuration.
+ * Uses the shared {@link BcProvider} and does not depend on {@link EncryptionUtil} static configuration.
  *
  * @author Changski Tie Zheng Zhang 张铁铮, 魏泽北, 杜旺财, 杜富贵
  */
@@ -347,7 +347,6 @@ public class PqcKemUtil {
                 .put(SIGNED_MAGIC).putInt(sig.length).put(sig).put(envelope).array();
     }
 
-
     /**
      * @return the verified inner envelope
      * @throws GeneralSecurityException if the signature is invalid
@@ -395,7 +394,6 @@ public class PqcKemUtil {
         java.security.MessageDigest sha256 = java.security.MessageDigest.getInstance("SHA-256");
         return concat(concat(AUTH_CONTEXT, sha256.digest(sender.getEncoded())), sha256.digest(recipient.getEncoded()));
     }
-
 
     private static PrivateKey toBcDsa(PrivateKey key) throws GeneralSecurityException {
         if (key.getAlgorithm() == null || !key.getAlgorithm().toUpperCase().startsWith("ML-DSA")

@@ -21,7 +21,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.summerboot.jexpress.boot.BootConstants;
-import org.summerboot.jexpress.security.EncryptorUtil;
+import org.summerboot.jexpress.security.EncryptionUtil;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
@@ -261,7 +261,6 @@ public class FormatterUtil {
         }
     }
 
-
     public static <T extends Object> String toCSV(Collection<T> a) {
         return a.stream().map(String::valueOf).collect(Collectors.joining(", "));
     }
@@ -301,10 +300,10 @@ public class FormatterUtil {
             String match = matcher.group();
             String converted;
             if (encrypt) {
-                converted = EncryptorUtil.encrypt(match, true);
+                converted = EncryptionUtil.encrypt(match, true);
                 return line.replace(match, ENCRYPTED_WARPER_PREFIX + "(" + converted + ")");
             } else {
-                converted = EncryptorUtil.decrypt(match, true);
+                converted = EncryptionUtil.decrypt(match, true);
                 return line.replace(match, DECRYPTED_WARPER_PREFIX + "(" + converted + ")");
             }
         }
@@ -321,10 +320,10 @@ public class FormatterUtil {
         String key = line.substring(0, eq).trim();
         String value = line.substring(++eq).trim();
         if (encrypt && value.startsWith(DECRYPTED_WARPER_PREFIX + "(") && value.endsWith(")")) {
-            String encrypted = EncryptorUtil.encrypt(value, true);
+            String encrypted = EncryptionUtil.encrypt(value, true);
             ret = key + "=" + ENCRYPTED_WARPER_PREFIX + "(" + encrypted + ")";
         } else if (!encrypt && value.startsWith(ENCRYPTED_WARPER_PREFIX + "(") && value.endsWith(")")) {
-            String decrypted = EncryptorUtil.decrypt(value, true);
+            String decrypted = EncryptionUtil.decrypt(value, true);
             ret = key + "=" + DECRYPTED_WARPER_PREFIX + "(" + decrypted + ")";
         }
         return ret;
@@ -700,7 +699,6 @@ public class FormatterUtil {
         final String regex = "(\"" + key + "\\\\\"\\s*:\\s*\\\\\")[^\"]*(\")";
         return json.replaceAll(regex, "$1" + replaceWith + "$2");
     }
-
 
     public static String replaceJsonNumber_InString(String json, String key, String replaceWith) {
         String regex = "(\"" + key + "\\\\\"\\s*:\\s*)(\\d+)";

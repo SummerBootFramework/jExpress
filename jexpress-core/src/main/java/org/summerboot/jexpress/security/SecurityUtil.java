@@ -107,7 +107,6 @@ public class SecurityUtil {
     public static final SecureRandom RNG = new SecureRandom();
     public static final String DEFAULT_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
 
-
     /**
      * Removes all unprintable characters from a string and replaces with
      * substitute (i.e. a space).
@@ -150,11 +149,10 @@ public class SecurityUtil {
         return true;
     }
 
-
     public static String randomAlphanumeric(int count) {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < count; i++) {
-            int randomIndex = EncryptorUtil.RANDOM.nextInt(33, 126);
+            int randomIndex = EncryptionUtil.RANDOM.nextInt(33, 126);
             sb.append((char) (randomIndex));
         }
         return sb.toString();
@@ -260,7 +258,6 @@ public class SecurityUtil {
         }
         return true;
     }
-
 
     public static final Pattern INSECURE_URI = Pattern.compile(".*[<>&\"].*");
 
@@ -418,7 +415,6 @@ public class SecurityUtil {
                 || cp >= 0x180B && cp <= 0x180D || cp >= 0xFE00 && cp <= 0xFE0F || cp >= 0xE0100 && cp <= 0xE01EF; // variation selectors
     }
 
-
     /**
      * REF283-18.1: RFC 4515 escaping of a search filter assertion value. Unlike {@link #escapeLDAPSearchFilter(String)}, which removes the special characters,
      * nothing is lost: {@literal \ * ( )} and NUL become \5c \2a \28 \29 \00, so the filter still matches a value that contains them,
@@ -456,7 +452,6 @@ public class SecurityUtil {
         }
         return sb.toString();
     }
-
 
     /**
      * Performance Optimizations:
@@ -599,7 +594,6 @@ public class SecurityUtil {
         return result.toString();
     }
 
-
     private static String removeHtmlTags(String s) {
         StringBuilder result = new StringBuilder(s.length());
         int i = 0;
@@ -663,7 +657,6 @@ public class SecurityUtil {
         }
         return decoded;
     }
-
 
     public static Map<String, Pattern> REGEX_CACHE = new ConcurrentHashMap<>();
 
@@ -758,7 +751,6 @@ public class SecurityUtil {
             return password;
         }
     }
-
 
     /**
      * filter target against whitelist and blacklist

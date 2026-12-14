@@ -42,7 +42,7 @@ import org.summerboot.jexpress.boot.ioc.ScannedGuiceModule;
 import org.summerboot.jexpress.boot.lifecycle.app.AppInitializer;
 import org.summerboot.jexpress.integration.HealthMonitor;
 import org.summerboot.jexpress.integration.scheduling.quartz.QuartzUtil;
-import org.summerboot.jexpress.security.EncryptorUtil;
+import org.summerboot.jexpress.security.EncryptionUtil;
 import org.summerboot.jexpress.security.SecurityUtil;
 import org.summerboot.jexpress.security.auth.config.AuthConfig;
 import org.summerboot.jexpress.util.format.FormatterUtil;
@@ -381,7 +381,7 @@ abstract public class SummerBigBang extends SummerSingularity {
                 MasterPassword.cfg.load(masterPasswordFile, true);
                 masterPassword = MasterPassword.cfg.getMasterPassword();
             }
-            EncryptorUtil.setMasterPassword(masterPassword);
+            EncryptionUtil.setMasterPassword(masterPassword);
         } catch (Exception ex) {
             ApplicationUtil.RTO(BootErrorCode.RTO_CFG_LOADING_ERROR, "Failed to load master password: " + ex.toString(), null);
         }
@@ -424,7 +424,7 @@ abstract public class SummerBigBang extends SummerSingularity {
             // REF269-3
             if (!cli.hasOption(BootConstants.CLI_ADMIN_PWD_FILE)) {
                 masterPassword = SecurityUtil.promptPassword("Enter new application root password: ", "Enter again to confirm: ");
-                EncryptorUtil.setMasterPassword(masterPassword);
+                EncryptionUtil.setMasterPassword(masterPassword);
             }
             int updated = loadBootConfigFiles(ConfigUtil.ConfigLoadMode.cli_encrypt);
             String msg = BootConstants.BR + "\t " + updated + " config items have been encrypted in " + userSpecifiedConfigDir.getAbsolutePath();
@@ -436,7 +436,7 @@ abstract public class SummerBigBang extends SummerSingularity {
             }
             // REF269-3
             masterPassword = SecurityUtil.promptPassword("Enter current application root password: ", null);
-            EncryptorUtil.setMasterPassword(masterPassword);
+            EncryptionUtil.setMasterPassword(masterPassword);
 
             int updated = loadBootConfigFiles(ConfigUtil.ConfigLoadMode.cli_decrypt);
             String msg = BootConstants.BR + "\t " + updated + " config items have been decrypted in " + userSpecifiedConfigDir.getAbsolutePath();

@@ -96,9 +96,9 @@ public class BackOffice extends BootConfig {
      */
     public java.util.List<String> findLegacyCrypto() {
         java.util.List<String> ret = new java.util.ArrayList<>();
-        String digest = algorithmMessagedigest == null ? "" : algorithmMessagedigest.toUpperCase();
+        String digest = algorithmMessageDigest == null ? "" : algorithmMessageDigest.toUpperCase();
         if (digest.equals("MD5") || digest.equals("SHA-1") || digest.equals("SHA1")) {
-            ret.add("algorithm.Messagedigest=" + algorithmMessagedigest + " (broken hash)");
+            ret.add("algorithm.Messagedigest=" + algorithmMessageDigest + " (broken hash)");
         }
         String sym = algorithmSymmetricKey == null ? "" : algorithmSymmetricKey.toUpperCase();
         if (sym.equals("DES") || sym.equals("DESEDE") || sym.equals("BLOWFISH") || sym.equals("ARCFOUR") || sym.equals("RC2") || sym.equals("HMACMD5") || sym.equals("HMACSHA1")) {
@@ -312,7 +312,6 @@ public class BackOffice extends BootConfig {
     @Config(key = "backoffice.IdleMonotor.Config0.Reload.IntervalSec", defaultValue = "30")
     private int idleConfig0ReloadIntervalSec = 30;
 
-
     @ConfigHeader(title = "4.1 Default Path/File Naming")
     @Config(key = "naming.file.defaultMasterPasswordFile", defaultValue = "master.password")
     private String defaultMasterPasswordFile = "master.password";
@@ -433,7 +432,6 @@ public class BackOffice extends BootConfig {
     @Config(key = "naming.memo.delimiter", defaultValue = ": ", trim = false)
     private String memoDelimiter = ": ";
 
-
     @ConfigHeader(title = "5.1 Security Settings: keystore type and provider")
     @Config(key = "keystore.type", defaultValue = "PKCS12",
             desc = "keystore type for SSL/TLS, valid values: PKCS12 (default), PKCS11, JCEKS , JKS, BCFKS")
@@ -445,10 +443,17 @@ public class BackOffice extends BootConfig {
     private String keystoreSecurityProvider = null;
 
     @ConfigHeader(title = "5.2 Security Settings: message digest")
-    @Config(key = "algorithm.Messagedigest", defaultValue = "SHA3-256",
+    @Config(key = "algorithm.MessageDigest", defaultValue = "SHA3-256",
             desc = "SHA3-224, SHA3-256 (default), SHA3-384, SHA3-512, SHA-256, SHA-384, SHA-512, etc. "
                     + "\nMD5 and SHA-1 is a broken or risky cryptographic algorithm, see https://en.wikipedia.org/wiki/SHA-3 (section Comparison of SHA functions)")
-    private String algorithmMessagedigest = "SHA3-256";
+    private String algorithmMessageDigest = "SHA3-256";
+
+    @Config(key = "algorithm.PasswordDigest", defaultValue = "PBKDF2-SHA256",
+            desc = "Default password digest algorithm: the scheme of the LDAP userPassword that an LdapAgent writes (createUser/changePassword/generateSSHA) when it is not given its own, the directory server must support it. "
+                    + "The password algorithm of LdapAgent.build() is ldap.PasswordAlgorithm of the auth cfg file, it comes from here when that is blank."
+                    + "\nValid values: PBKDF2-SHA256 (default, OpenLDAP pw-pbkdf2 format), PBKDF2-SHA512, SSHA512, SSHA384, SSHA256 (salted SHA-2, one round). "
+                    + "SSHA (SHA-1), SMD5 (MD5) and a digest of the JDK such as SHA3-256 (labelled {SSHA}, which no directory server verifies) are legacy and weak, a WARN is logged. Read once at startup.")
+    private String algorithmPasswordDigest = "PBKDF2-SHA256";
 
     @ConfigHeader(title = "5.3 Security Settings: asymmetric key (public/private key pair)")
     @Config(key = "algorithm.Asymmetric", defaultValue = "ML-KEM-1024",
@@ -500,7 +505,6 @@ public class BackOffice extends BootConfig {
                     + "\nDefault 600000 must stay unchanged to decrypt existing ENC(...) values; changing it requires re-encrypting them. OWASP currently recommends 600000 for PBKDF2-HMAC-SHA256.")
     private int algorithmSecretKeyIterationCount = 600_000;
 
-
     @Config(key = "algorithm.RejectLegacy", defaultValue = "false",
             desc = "true: refuse to start when a legacy or weak algorithm is configured in section 5 (MD5/SHA-1 digest, DES/3DES/Blowfish/RC4/RC2, ECB/CBC modes, RSA PKCS1Padding or SHA-1 OAEP, PBKDF2WithHmacSHA1). false (default): only log a warning.")
     private boolean rejectLegacyCrypto = false;
@@ -534,7 +538,6 @@ public class BackOffice extends BootConfig {
                     + "The login, logout and one-time token methods of BootController are marked @Anonymous, an application that overrides them has to mark the override too. "
                     + "Read at startup. Either way the methods without any of these annotations are listed in a warning at startup.")
     private boolean securityDefaultDeny = false;
-
 
     public int getBootErrorCodeBase() {
         return bootErrorCodeBase;
@@ -775,8 +778,12 @@ public class BackOffice extends BootConfig {
         return keystoreSecurityProvider;
     }
 
-    public String getAlgorithmMessagedigest() {
-        return algorithmMessagedigest;
+    public String getAlgorithmMessageDigest() {
+        return algorithmMessageDigest;
+    }
+
+    public String getAlgorithmPasswordDigest() {
+        return algorithmPasswordDigest;
     }
 
     public String getAlgorithmAsymmetricKey() {

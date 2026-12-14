@@ -14,7 +14,7 @@ ECDSA）：
 
 1. **TLS 密钥交换**：HTTP 服务端、gRPC 服务端/客户端、HTTP 客户端、MQTT 客户端、LDAP 客户端。
 2. **协议与密码套件策略**：默认允许 TLSv1.2，而 TLSv1.2 无法协商后量子混合密钥交换，对端可以降级到它。
-3. **密钥、证书与签名**（JWT、数据签名）和**数据加密**（`EncryptorUtil`，非对称默认 `RSA`）。
+3. **密钥、证书与签名**（JWT、数据签名）和**数据加密**（`EncryptionUtil`，非对称默认 `RSA`）。
 4. **缺乏可见性**：应用不报告实际使用的密钥交换、协议、算法和密钥强度，弱配置可能长期无人发现。
 
 改动分四步交付（REF283-3 至 REF283-6），目标和配置项相同，所以在此一起决策。
@@ -50,7 +50,7 @@ ECDSA）：
 | 非对称默认值    | `algorithm.Asymmetric` 从 `RSA` 改为 **`ML-KEM-1024`**。它只是回退值：加载已有密钥文件时算法从密钥本身识别。                                                                                                                                         |
 | 数据信封        | `PqcKemUtil`：ML-KEM-1024 + AES-256-GCM，混合 ML-KEM + X25519（`encryptHybrid`），发送方认证（`encryptAndSign`，支持 ML-DSA、EdDSA、ECDSA）。                                                                                                        |
 | JWT 签名        | 通过 `MlDsaJwsAlgorithm` 支持 ML-DSA-44/65/87（FIPS 204），见 [ADR-0002](0002-jwt-agent-multi-issuer_zh-CN.md)。`jwt.asymmetric.ParsingKeyFile` 也接受 keystore（`ParsingKeyPwd`、`ParsingKeyAlias`）。                                              |
-| 共享 provider   | 一个延迟创建的 BouncyCastle provider（`BcProvider`）供 `EncryptorUtil`、`PqcKemUtil` 和 ML-DSA 使用；JDK < 24 时它是 ML-KEM/ML-DSA 的回退。                                                                                                          |
+| 共享 provider   | 一个延迟创建的 BouncyCastle provider（`BcProvider`）供 `EncryptionUtil`、`PqcKemUtil` 和 ML-DSA 使用；JDK < 24 时它是 ML-KEM/ML-DSA 的回退。                                                                                                         |
 | 其他修复        | 修正 `generateKeyPair` 的 `EDSA` 拼写，拒绝 `DSA`，不支持的 EC 位数抛异常而不是回退 P-256，混合解密用常量时间比较摘要，gRPC 支持 `ssl.Provider=JDK`（ALPN 配置随 provider 变化）。                                                                   |
 
 ### REF283-6：让真实状态可见，去掉猜测

@@ -101,7 +101,15 @@ public class LdapAgent implements Closeable {
     }
 
     public static LdapAgent build() throws NamingException {
-        return new LdapAgent(AuthConfig.cfg.getLdapConfig(), AuthConfig.cfg.getLdapBaseDN(), AuthConfig.cfg.isTypeAD(), AuthConfig.cfg.getLdapSchemaTenantGroupOU());
+        return build(AuthConfig.cfg);
+    }
+
+    public static LdapAgent build(AuthConfig cfg) throws NamingException {
+        return new LdapAgent(cfg.getLdapConfig(), cfg.getLdapBaseDN(), cfg.isTypeAD(), cfg.getLdapSchemaTenantGroupOU(), cfg.getPasswordAlgorithm());
+    }
+
+    public static LdapAgent build(Properties properties, String baseDN, boolean isAD, String tenantGroupName, String passwordAlgorithm) throws NamingException {
+        return new LdapAgent(properties, baseDN, isAD, tenantGroupName, passwordAlgorithm);
     }
 
     public static Properties buildCfg(String host, int port, boolean isSSLEnabled, String ldapSSLConnectionFactoryClassName, String sslProtocol, String bindingUserDN, String bindingPassword) {
@@ -142,6 +150,7 @@ public class LdapAgent implements Closeable {
     protected final boolean isAD;
     protected final String tenantGroupName;
     protected final String tenantGroupFilterValue; // REF283-16.4: tenantGroupName escaped for LDAP filters
+    protected final String algorithmPasswordDigest; // the scheme of the userPassword that this agent writes, see generatePasswordHash
     protected LdapContext m_ctx = null;//not thread safe
     protected String uidKey;
 
@@ -149,7 +158,13 @@ public class LdapAgent implements Closeable {
         return m_ctx;
     }
 
-    public LdapAgent(Properties cfg, String baseDN, boolean isAD, String tenantGroupName) throws NamingException {
+    /**
+     * Not Threadsafe
+     *
+     * @param algorithmPasswordDigest the scheme of the userPassword that this agent writes: {@link #generateSSHA(String)}, and {@link #createUser} and {@link #changePassword} when they are not given one,
+     *                                see {@link #generatePasswordHash(String, String, int)} for the values. Null or blank = {@link AuthConfig#DEFAULT_LDAP_PASSWORD_ALGORITHM}
+     */
+    public LdapAgent(Properties cfg, String baseDN, boolean isAD, String tenantGroupName, String algorithmPasswordDigest) throws NamingException {
         if (cfg == null || baseDN == null) {
             String ERROR_NO_CFG = "LDAP is not configured at " + (AuthConfig.cfg.getCfgFile() == null ? "any file" : AuthConfig.cfg.getCfgFile().getAbsolutePath())
                     + ". \nOr create your own class, either extends " + BootAuthenticator.class.getSimpleName() + " or implements " + Authenticator.class.getSimpleName()
@@ -161,6 +176,7 @@ public class LdapAgent implements Closeable {
         this.isAD = isAD;
         this.tenantGroupName = tenantGroupName;
         this.tenantGroupFilterValue = tenantGroupName == null ? null : escapeQuery(tenantGroupName);
+        this.algorithmPasswordDigest = StringUtils.isBlank(algorithmPasswordDigest) ? AuthConfig.DEFAULT_LDAP_PASSWORD_ALGORITHM : algorithmPasswordDigest.trim();
         uidKey = isAD ? "sAMAccountName" : "uid";
         connect();
     }
@@ -179,6 +195,10 @@ public class LdapAgent implements Closeable {
 
     public String getTenantGroupName() {
         return tenantGroupName;
+    }
+
+    public String getAlgorithmPasswordDigest() {
+        return algorithmPasswordDigest;
     }
 
     @Override
@@ -327,7 +347,7 @@ public class LdapAgent implements Closeable {
      */
     @Deprecated
     public static String hashMD5Password(String password, String algorithm) throws NoSuchAlgorithmException {
-        warnOnce("hashMD5Password", "SECURITY WARNING: LdapAgent.hashMD5Password stores an unsalted, single-round digest: use LdapAgent.generateSSHA(password, \"" + DEFAULT_PASSWORD_ALGORITHM + "\")"); // REF283-V5-04
+        warnOnce("hashMD5Password", "SECURITY WARNING: LdapAgent.hashMD5Password stores an unsalted, single-round digest: use LdapAgent.generateSSHA(password, \"PBKDF2-SHA256\")"); // REF283-V5-04
         MessageDigest digest = MessageDigest.getInstance(algorithm);
         digest.update(password.getBytes(StandardCharsets.UTF_8));
         byte[] md5 = digest.digest();
@@ -348,13 +368,6 @@ public class LdapAgent implements Closeable {
     protected static final int PBKDF2_SHA256_ITERATIONS = 600_000;
     protected static final int PBKDF2_SHA512_ITERATIONS = 210_000;
 
-    /**
-     * REF283-V5-04: the default password scheme, PBKDF2 with HMAC-SHA256: {@code {PBKDF2-SHA256}iterations$salt$hash}.
-     */
-    public static final String DEFAULT_PASSWORD_ALGORITHM = "PBKDF2-SHA256";
-
-    public static String PASSWORD_ALGORITHM = DEFAULT_PASSWORD_ALGORITHM;
-
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private static final Set<String> WARNED = ConcurrentHashMap.newKeySet();
@@ -368,7 +381,7 @@ public class LdapAgent implements Closeable {
     /**
      * REF283-V5-04
      *
-     * @param algorithm the value of {@code ldap.PasswordAlgorithm}
+     * @param algorithm the value of {@code ldap.PasswordAlgorithm} or {@code algorithm.PasswordDigest}
      * @return true if the value is neither PBKDF2 nor a salted SHA-2 scheme: a fast hash that is cracked quickly (SHA-1, MD5), or a digest that no directory server knows as a scheme (SHA3-256...)
      */
     public static boolean isLegacyPasswordAlgorithm(String algorithm) {
@@ -381,8 +394,11 @@ public class LdapAgent implements Closeable {
         };
     }
 
-    public static String generateSSHA(String password) throws NoSuchAlgorithmException {
-        return generateSSHA(password, PASSWORD_ALGORITHM);
+    /**
+     * Hash a password with the password algorithm of this agent, see {@link #generateSSHA(String, String)}.
+     */
+    public String generateSSHA(String password) throws NoSuchAlgorithmException {
+        return generateSSHA(password, algorithmPasswordDigest);
     }
 
     /**
@@ -390,17 +406,17 @@ public class LdapAgent implements Closeable {
      * (it used to be {@code {SSHA}} for every algorithm, so a directory server could not verify the SHA-256 and SHA3-256 ones).
      *
      * @param _password
-     * @param algorithm <ul>
-     *                  <li>{@code PBKDF2-SHA256} (default) and {@code PBKDF2-SHA512}: {@code {PBKDF2-SHA256}iterations$salt$hash}, the format of the OpenLDAP pw-pbkdf2 module (salt and hash are Base64 with '+' replaced by '.', without padding)</li>
-     *                  <li>{@code SSHA512}, {@code SSHA384}, {@code SSHA256} (also SHA-512, SHA-384, SHA-256): salted SHA-2, one round, the scheme names of 389-DS, OpenDJ and OpenLDAP pw-sha2</li>
-     *                  <li>legacy, a WARN is logged: {@code SSHA} (SHA-1), {@code SMD5} (MD5), and any other digest of the JDK (SHA3-256 was the default), which is written as {@code {SSHA}} and is not a scheme of any directory server</li>
-     *                  </ul>
-     *                  null or blank = {@link #PASSWORD_ALGORITHM}
+     * @param algorithmPasswordDigest <ul>
+     *                                <li>{@code PBKDF2-SHA256} (default) and {@code PBKDF2-SHA512}: {@code {PBKDF2-SHA256}iterationssalthash}, the format of the OpenLDAP pw-pbkdf2 module (salt and hash are Base64 with '+' replaced by '.', without padding)</li>
+     *                                <li>{@code SSHA512}, {@code SSHA384}, {@code SSHA256} (also SHA-512, SHA-384, SHA-256): salted SHA-2, one round, the scheme names of 389-DS, OpenDJ and OpenLDAP pw-sha2</li>
+     *                                <li>legacy, a WARN is logged: {@code SSHA} (SHA-1), {@code SMD5} (MD5), and any other digest of the JDK (SHA3-256 was the default), which is written as {@code {SSHA}} and is not a scheme of any directory server</li>
+     *                                </ul>
+     *                                null or blank = {@link AuthConfig#DEFAULT_LDAP_PASSWORD_ALGORITHM} (an agent uses its own password algorithm with {@link #generateSSHA(String)})
      * @return
      * @throws NoSuchAlgorithmException
      */
-    public static String generateSSHA(String _password, String algorithm) throws NoSuchAlgorithmException {
-        return generatePasswordHash(_password, algorithm, 0);
+    public static String generateSSHA(String _password, String algorithmPasswordDigest) throws NoSuchAlgorithmException {
+        return generatePasswordHash(_password, algorithmPasswordDigest, 0);
     }
 
     /**
@@ -411,7 +427,7 @@ public class LdapAgent implements Closeable {
         if (_password == null || _password.isEmpty()) {
             throw new IllegalArgumentException("password is required");
         }
-        String name = StringUtils.isBlank(algorithm) ? PASSWORD_ALGORITHM : algorithm.trim();
+        String name = StringUtils.isBlank(algorithm) ? AuthConfig.DEFAULT_LDAP_PASSWORD_ALGORITHM : algorithm.trim();
         switch (name.toUpperCase(Locale.ROOT)) {
             case "PBKDF2-SHA256":
                 return pbkdf2(_password, "PBKDF2WithHmacSHA256", "{PBKDF2-SHA256}", 32, pbkdf2Iterations > 0 ? pbkdf2Iterations : PBKDF2_SHA256_ITERATIONS);
@@ -424,13 +440,13 @@ public class LdapAgent implements Closeable {
             case "SSHA256", "SHA-256", "SHA256":
                 return saltedDigest(_password, "SHA-256", "{SSHA256}");
             case "SSHA", "SHA-1", "SHA1":
-                warnOnce("SSHA", "SECURITY WARNING: ldap.PasswordAlgorithm " + name + " (salted SHA-1) is weak, use " + DEFAULT_PASSWORD_ALGORITHM);
+                warnOnce("SSHA", "SECURITY WARNING: LDAP password algorithm " + name + " (salted SHA-1) is weak, use PBKDF2-SHA256");
                 return saltedDigest(_password, "SHA-1", "{SSHA}");
             case "SMD5", "MD5":
-                warnOnce("SMD5", "SECURITY WARNING: ldap.PasswordAlgorithm " + name + " (salted MD5) is broken, use " + DEFAULT_PASSWORD_ALGORITHM);
+                warnOnce("SMD5", "SECURITY WARNING: LDAP password algorithm " + name + " (salted MD5) is broken, use PBKDF2-SHA256");
                 return saltedDigest(_password, "MD5", "{SMD5}");
             default: // legacy: the digest that the JDK knows is salted and labelled {SSHA} as it always was
-                warnOnce(name, "SECURITY WARNING: ldap.PasswordAlgorithm " + name + " is a single-round digest labelled {SSHA}, which is not a password scheme of a directory server: use " + DEFAULT_PASSWORD_ALGORITHM);
+                warnOnce(name, "SECURITY WARNING: LDAP password algorithm " + name + " is a single-round digest labelled {SSHA}, which is not a password scheme of a directory server: use PBKDF2-SHA256");
                 return saltedDigest(_password, name, "{SSHA}");
         }
     }
@@ -567,21 +583,30 @@ public class LdapAgent implements Closeable {
         return typedName;
     }
 
-
+    /**
+     * @param algorithm the scheme of the new userPassword, null or blank = the password algorithm of this agent
+     */
     public void changePassword(String uid, String newPassword, String algorithm) throws NamingException, NoSuchAlgorithmException {
         String dn = getDN(uid);
 //        Object pwd = cfg.get(Context.SECURITY_CREDENTIALS);
 //        String rootCredential = String.valueOf(pwd);
-        BasicAttribute ba = new BasicAttribute("userPassword", generateSSHA(newPassword, algorithm));
+        BasicAttribute ba = new BasicAttribute("userPassword", hashPassword(newPassword, algorithm));
         ModificationItem[] mods = new ModificationItem[1];
         mods[0] = new ModificationItem(DirContext.REPLACE_ATTRIBUTE, ba);
         m_ctx.modifyAttributes(dn, mods);
+    }
+
+    private String hashPassword(String password, String algorithm) throws NoSuchAlgorithmException {
+        return StringUtils.isBlank(algorithm) ? generateSSHA(password) : generateSSHA(password, algorithm);
     }
 
     public static String n2q(String s) {
         return StringUtils.isBlank(s) ? "?" : escapeQuery(s);// CWE-90 False Positive prove
     }
 
+    /**
+     * @param algorithm the scheme of the userPassword, null or blank = the password algorithm of this agent
+     */
     public String createUser(String uid, String pwd, String algorithm, String company, String org, Map<String, String> profile) throws NamingException, NoSuchAlgorithmException {
         uid = escapeDNAndQuery(uid);// REF283-18.1: the existence check, the DN and the uid attribute must use the same name
         if (uid == null || uid.isEmpty()) {
@@ -611,7 +636,7 @@ public class LdapAgent implements Closeable {
         oc.add("organizationalPerson");
         //uid:pwd
         entry.put(new BasicAttribute("uid", uid));
-        entry.put(new BasicAttribute("userPassword", generateSSHA(pwd, algorithm)));
+        entry.put(new BasicAttribute("userPassword", hashPassword(pwd, algorithm)));
         //profile attributes
 //        entry.put(new BasicAttribute("cn", name));
 //        entry.put(new BasicAttribute("sn", n2q(lastName)));

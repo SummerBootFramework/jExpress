@@ -65,6 +65,10 @@ public class AuthConfig extends BootConfig {
         System.out.println(t);
     }
 
+    /**
+     * REF283-V5-04: the password algorithm of an LdapAgent that is not given one, {@code algorithm.PasswordDigest} of boot.conf (read once at startup)
+     */
+    public static final String DEFAULT_LDAP_PASSWORD_ALGORITHM = BackOffice.agent.getAlgorithmPasswordDigest();
 
     public static final AuthConfig cfg = new AuthConfig();
 
@@ -127,14 +131,13 @@ public class AuthConfig extends BootConfig {
     @Config(key = "ldap.bindingPassword", validate = Config.Validate.Encrypted)
     protected volatile String bindingPassword;
 
-
     // REF283-V5-04
-    @Config(key = "ldap.PasswordAlgorithm", defaultValue = LdapAgent.DEFAULT_PASSWORD_ALGORITHM,
-            desc = "The scheme of the userPassword that LdapAgent.createUser/changePassword/generateSSHA write, the directory server must support it. Valid values: "
-                    + "PBKDF2-SHA256 (default, OpenLDAP pw-pbkdf2 format), PBKDF2-SHA512, SSHA512, SSHA384, SSHA256 (salted SHA-2, one round); "
+    @Config(key = "ldap.PasswordAlgorithm",
+            desc = "The scheme of the userPassword that the LdapAgent of LdapAgent.build() writes (createUser/changePassword/generateSSHA), the directory server must support it. "
+                    + "Blank (default) = algorithm.PasswordDigest of boot.conf (PBKDF2-SHA256 by default). Valid values: "
+                    + "PBKDF2-SHA256 (OpenLDAP pw-pbkdf2 format), PBKDF2-SHA512, SSHA512, SSHA384, SSHA256 (salted SHA-2, one round); "
                     + "legacy and weak (a WARN is logged): SSHA (SHA-1), SMD5 (MD5), and a digest of the JDK such as SHA3-256 (the old default, labelled {SSHA}, which no directory server verifies)")
     protected volatile String passwordAlgorithm;
-
 
     @Config(key = "ldap.schema.TenantGroup.ou")
     protected volatile String ldapSchemaTenantGroupOU;
@@ -403,14 +406,16 @@ public class AuthConfig extends BootConfig {
 
     @Override
     protected void loadCustomizedConfigs(File cfgFile, boolean isReal, ConfigUtil helper, Properties props) throws IOException, OperatorCreationException, GeneralSecurityException {
-        // 0. REF283-V5-04: LdapAgent.generateSSHA(String) follows ldap.PasswordAlgorithm
-        if (!StringUtils.isBlank(passwordAlgorithm)) {
-            passwordAlgorithm = passwordAlgorithm.trim();
-            LdapAgent.PASSWORD_ALGORITHM = passwordAlgorithm;
-            if (LdapAgent.isLegacyPasswordAlgorithm(passwordAlgorithm)) {
-                warnAfterLoad("SECURITY WARNING: ldap.PasswordAlgorithm={} is a fast or non-standard hash, use {}", passwordAlgorithm, LdapAgent.DEFAULT_PASSWORD_ALGORITHM);
-            }
+        // 0. REF283-V5-04: ldap.PasswordAlgorithm is the password algorithm of LdapAgent.build(), blank = algorithm.PasswordDigest of boot.conf
+        boolean inherited = StringUtils.isBlank(passwordAlgorithm);
+        String effectivePasswordAlgorithm = inherited ? DEFAULT_LDAP_PASSWORD_ALGORITHM : passwordAlgorithm.trim();
+        if (!inherited) {
+            passwordAlgorithm = effectivePasswordAlgorithm;
         }
+        if (LdapAgent.isLegacyPasswordAlgorithm(effectivePasswordAlgorithm)) {
+            warnAfterLoad("SECURITY WARNING: {}={} is a fast or non-standard hash, use PBKDF2-SHA256", inherited ? "algorithm.PasswordDigest" : "ldap.PasswordAlgorithm", effectivePasswordAlgorithm);
+        }
+
         // 0.1 REF283-V5-03: login throttling
         if (loginMaxFailuresPerUser < 0 || loginMaxFailuresPerAddress < 0 || loginThrottleWindowSeconds < 1 || loginThrottleLockSeconds < 1 || loginThrottleLockMaxSeconds < loginThrottleLockSeconds || loginThrottleMaxEntries < 1 || loginFailureMinDurationMs < 0) {
             helper.addError("Invalid login.throttle.* / login.failure.*: the limits and login.failure.minDuration.milliseconds must not be negative, login.throttle.window.seconds, login.throttle.lock.seconds and login.throttle.maxEntries must be positive, "
@@ -586,12 +591,6 @@ public class AuthConfig extends BootConfig {
     public int getLoginFailureMinDurationMs() {
         return loginFailureMinDurationMs;
     }
-
-
-    public void setPasswordAlgorithm(String passwordAlgorithm) {
-        this.passwordAlgorithm = passwordAlgorithm;
-    }
-
 
     public String getLdapSSLConnectionFactoryClassName() {
         return ldapSSLConnectionFactoryClassName;

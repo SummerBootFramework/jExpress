@@ -17,7 +17,9 @@
   max TTL as the 5th parameter of `init(...)` and call `JwtClaims.check(...)` in `parse(...)`, see [ADR-0002](adr/0002-jwt-agent-multi-issuer.md).
 
 
-- **Expired / not yet valid X.509 certificate files are rejected at load time** (`EncryptorUtil.loadPublicKey`, used for JWT public keys and `jwt.issuers.file` channels):
+
+
+- **Expired / not yet valid X.509 certificate files are rejected at load time** (`EncryptionUtil.loadPublicKey`, used for JWT public keys and `jwt.issuers.file` channels):
   startup fails with `CertificateExpiredException` / `CertificateNotYetValidException`. Renew the certificate, or use a `-----BEGIN PUBLIC KEY-----` file instead.
 - **JWKS / JWT hardening**: JWKS keys that are RSA < 2048 or > 8192 bits, have an even / < 3 / > 32-bit exponent, or EC points not on the curve are skipped; the Nimbus ML-DSA
   verifier rejects tokens with an unknown `crit` header; `JwtAgentFactory` no longer runs static initializers of configured classes that are not a `JwtAgent`.
@@ -28,8 +30,10 @@
   are parsed from `jti` only for own tokens.
 
 
+
+
 - **`count.algorithm.SecretKey.iteration` default `310000` → `600000`** (PBKDF2-HMAC-SHA256, OWASP). The value feeds the AES key derivation of
-  `EncryptorUtil.encrypt/decrypt(password, ...)` and of
+  `EncryptionUtil.encrypt/decrypt(password, ...)` and of
   every `ENC(...)` config value, so anything encrypted with the old default can no longer be decrypted and fails with `javax.crypto.AEADBadTagException: Tag mismatch`.
     - Keep existing data working: set `count.algorithm.SecretKey.iteration=310000` in `boot.conf` (any explicitly configured value is unaffected), or
     - re-encrypt all `ENC(...)` values and encrypted files with the new default. Values encrypted with 600000 cannot be decrypted by older versions.
@@ -39,6 +43,15 @@
   `algorithm.Asymmetric=RSA`
   explicitly to keep using existing RSA key pairs (`transformation.Asymmetric` only applies to RSA). Loading existing key files auto-detects the algorithm from the key itself and
   is not affected.
+- **`LdapAgent` password algorithm is per instance (REF283-V5-04)**: the static `LdapAgent.PASSWORD_ALGORITHM` (2.8.2: `SHA3-256`) is removed and `LdapAgent.generateSSHA(String)` is an instance method
+  now, it uses the
+  algorithm of the agent. Give the algorithm to the new constructor `LdapAgent(cfg, baseDN, isAD, tenantGroupName, passwordAlgorithm)`, or call the static
+  `LdapAgent.generateSSHA(password, algorithm)`. Without an
+  algorithm the new `boot.conf` key `algorithm.PasswordDigest` (section 5.2, default `PBKDF2-SHA256`) is used, and `ldap.PasswordAlgorithm` of the auth cfg file (the algorithm of `LdapAgent.build()`)
+  is blank by default now.
+- **`boot.conf` key `algorithm.Messagedigest` is renamed to `algorithm.MessageDigest`** (section 5.2, default `SHA3-256`). The keys are case-sensitive, the old name is not read any more: if you set
+  it, rename it, otherwise the
+  default `SHA3-256` is used for `EncryptionUtil.md5(...)` and the digest of the hybrid encryption.
 - **Runtime requires JDK 25.0.5+** for the post-quantum TLS group `X25519MLKEM768` (see REF283-3).
 - **JWT API no longer exposes jjwt types** (`JwtAgent` replaces direct `JwtUtil` use; `JwtUtil` is kept only as a deprecated reference and is no longer initialized by
   `AuthConfig`):
@@ -97,10 +110,12 @@
 - 🔧 **New config `tls.RequirePostQuantumGroup`** (BackOffice, default `false`): when `true`, startup fails if `X25519MLKEM768` is not effective for a JDK-TLS component (HTTP/gRPC
   server with
   `ssl.Provider=JDK`, HTTP/MQTT/LDAP clients), e.g. JDK < 25.0.5 or `ssl.Groups` without it. Not checked for the OPENSSL provider.
-- 🔒 `EncryptorUtil` hybrid decrypt compares the message digest with `MessageDigest.isEqual` (constant time).
+- 🔒 `EncryptionUtil` hybrid decrypt compares the message digest with `MessageDigest.isEqual` (constant time).
 - 🔧 **`jwt.asymmetric.ParsingKeyPwd` / `ParsingKeyAlias`** (AuthConfig, both optional): keystore password and alias for a `.p12`/`.pfx`/`.jks` `ParsingKeyFile`; the password falls
   back to
   `SigningKeyPwd` when blank, and a missing password now fails with a clear message.
+
+
 
 
 - 🔒 **`PqcKemUtil.encrypt`**: the ML-KEM secret now goes through HKDF-SHA256 (salt = header) before it becomes the AES key (envelope VERSION 2); VERSION 1 envelopes are still
@@ -111,6 +126,8 @@
   ⚠️ The old 3-argument `encryptAndSign` / `decryptAndVerify` were replaced; envelopes made with them cannot be verified by the new methods.
 
 
+
+
 - 🔧 **Native ML-KEM / ML-DSA**: `PqcKemUtil` (KEM, key generation, sender signature) and `MlDsaJwsAlgorithm` now use the JDK 24+ provider when available and keep BouncyCastle as
   the fallback for older
   JDKs; envelopes and signatures stay interoperable between both. The ML-KEM / ML-DSA parameter set is read from the key OID.
@@ -118,12 +135,16 @@
   size.
 
 
+
+
 - 🔧 **Default `algorithm.Asymmetric` changed from `RSA` to `ML-KEM-1024`** (fallback when a key's algorithm cannot be detected). ⚠️ To keep RSA key pairs for encryption set
   `algorithm.Asymmetric=RSA`;
   `transformation.Asymmetric` (RSA-OAEP) applies to RSA only.
-- ✨ **Key algorithm auto-detection**: `EncryptorUtil.loadPublicKey/loadPrivateKey` without an explicit algorithm now detect RSA/EC/Ed25519/ML-KEM/ML-DSA from the key's own OID (`detectKeyAlgorithm`);
+- ✨ **Key algorithm auto-detection**: `EncryptionUtil.loadPublicKey/loadPrivateKey` without an explicit algorithm now detect RSA/EC/Ed25519/ML-KEM/ML-DSA from the key's own OID (`detectKeyAlgorithm`);
   `algorithm.Asymmetric` is only the fallback, so ML-DSA JWT keys no longer need it. New `loadPublicKey(PKCS12|JKS, file, password, alias)` reads the certificate public key from a
   real keystore.
+
+
 
 
 - 🐛 **ML-KEM / ML-DSA keys loaded from files**: on JDK 24+ the JDK provider returns keys named just `ML-KEM`/`ML-DSA`, which caused `InvalidKeyException` (e.g.
@@ -132,12 +153,12 @@
   ⚠️ Peers that only support TLSv1.2 can no longer connect; to restore legacy compatibility explicitly set `ssl.Protocols=TLSv1.2, TLSv1.3`.
 - ✨ **Key strength check**: a warning is logged for keystore entries with RSA < 3072 bits or EC < 384 bits (quantum-vulnerable); plan migration to ML-DSA (FIPS 204) when the TLS
   stack supports it.
-- 🔧 `EncryptorUtil.generateKeyPair`: fixed typo `EDSA`, now supports `Ed25519`, `Ed448`, `EdDSA`; `DSA` is rejected; unsupported EC sizes throw instead of silently falling back to
+- 🔧 `EncryptionUtil.generateKeyPair`: fixed typo `EDSA`, now supports `Ed25519`, `Ed448`, `EdDSA`; `DSA` is rejected; unsupported EC sizes throw instead of silently falling back to
   P-256; `generateKeyPairEC()` defaults to P-384.
 - 🔧 `SslUtil` uses `KeyManagerFactory.getDefaultAlgorithm()` instead of the legacy `SunX509`; trust managers now use `PKIX` (verified by `TlsLoopbackTest`).
 - ✨ **JWT ML-DSA**: `MlDsaJwsAlgorithm` (ML-DSA-44/65/87), `JwtUtil.buildParser(Key)`; `createJWT` auto-selects ML-DSA for ML-DSA keys; `AuthConfig` builds its parser with it.
 - ✨ `PqcKemUtil`: defaults to ML-KEM-1024, hybrid ML-KEM + X25519 (`encryptHybrid`/`decryptHybrid`), sender authentication (`encryptAndSign`/`decryptAndVerify`).
-- 🔧 Shared `BcProvider`; `EncryptorUtil` falls back to BouncyCastle `KeyFactory` for ML-DSA/ML-KEM keys on JDK < 24; one-time warning when RSA is used for asymmetric encryption.
+- 🔧 Shared `BcProvider`; `EncryptionUtil` falls back to BouncyCastle `KeyFactory` for ML-DSA/ML-KEM keys on JDK < 24; one-time warning when RSA is used for asymmetric encryption.
 - 🔧 Default `ssl.Provider` changed from `OPENSSL` to `JDK` (NIO server, gRPC server/client); `OPENSSL` stays optional (needs netty-tcnative). `ssl.Groups` is now also applied by
   the NIO server with the JDK provider (gRPC still needs `OPENSSL`).
 - 🔧 TLS uniformity: LDAP now has `ldap.ssl.Groups` (applied to all LDAP socket factories); requesting `ssl.Provider=OPENSSL` without netty-tcnative now fails fast instead of an
@@ -166,7 +187,7 @@
 
 ### REF283-10: `SecureRandom.getInstanceStrong()` removed (it may block at startup on low-entropy hosts such as containers/VMs)
 
-- `SslUtil.buildSSLContext` and `HttpClientConfig` now call `SSLContext.init(..., null)` (JDK default CSPRNG); `EncryptorUtil.generateSymmetricKey` uses the shared `new SecureRandom()`.
+- `SslUtil.buildSSLContext` and `HttpClientConfig` now call `SSLContext.init(..., null)` (JDK default CSPRNG); `EncryptionUtil.generateSymmetricKey` uses the shared `new SecureRandom()`.
   The strength is the same, no configuration change is needed.
 
 ### REF283-11: `SecurityUtil.CIPHER_SUITES` is now really applied (it was defined but never used) - TLS 1.3 + TLS 1.2 forward-secret AEAD suites only
@@ -206,10 +227,12 @@ Authorization per JWT issuer channel (`jwt.issuers.file`), see ADR-0002.
   (`AuthConfig.getJwtGroupsClaim()`; `JwtIssuerConfig.DEFAULT_GROUPS_CLAIM` is only its default value).
 - BREAKING: the `aud` of a token of another issuer is no longer used as groups. Groups come from `groupsClaim` and only the `allowedGroups` / `groupMapping` ones are granted, so configure them or the
   caller has no group.
-- BREAKING: the groups granted by `allowedGroups` get the channel `groupPrefix` (default `<name>.`, `""` for none): `Reader` of channel `partnerA` is `partnerA.Reader` in `roles.<role>.groups`, so it cannot
+- BREAKING: the groups granted by `allowedGroups` get the channel `groupPrefix` (default `<name>.`, `""` for none): `Reader` of channel `partnerA` is `partnerA.Reader` in `roles.<role>.groups`, so it
+  cannot
   collide with a local group or with another channel. `groupMapping` targets are used as they are, own tokens are not prefixed. With the default prefix the channel `name` must not contain `.`, and a
   non-empty `groupPrefix` must be unique among the channels, otherwise the loader fails.
-- Own tokens: `toJwt` writes the groups to the `groups` claim only (never to `aud`), `fromJwt` reads it. The temporary read-only switch `jwt.copyAudToGroupsClaim` (in `AuthConfig`, `isJwtCopyAudToGroupsClaim()`,
+- Own tokens: `toJwt` writes the groups to the `groups` claim only (never to `aud`), `fromJwt` reads it. The temporary read-only switch `jwt.copyAudToGroupsClaim` (in `AuthConfig`,
+  `isJwtCopyAudToGroupsClaim()`,
   default `false`) makes `fromJwt` also read the groups from `aud`, turn it on only until the old tokens have expired.
 - BREAKING: `jwt.groupsClaim` and `jwt.copyAudToGroupsClaim` moved from `BackOffice` (section 5.7, removed) to `AuthConfig`; `BootAuthenticator.COPY_AUD_TO_GROUPS_CLAIM` is removed and
   `JwtIssuerConfigLoader.load/parse` and `MultiIssuerJwtAgent.create(JwtAgent, String, File)` take the default groups claim.
@@ -262,7 +285,7 @@ logging of the whole framework. Code added by REF283-9 to REF283-16 was doing th
   after the logger is initialized; later messages are logged directly. Use it instead of a static `Logger` in classes that are used while the configs are loading.
 - New `BootConfig.warnAfterLoad(message, params...)`: log a warning from `loadCustomizedConfigs` (never use `logger` there). Applied to the `jwt.acceptedMaxTtl=0` warning (`AuthConfig`), the proxy
   warnings (`HttpClientConfig`) and the `TrustAll` warning (`GrpcClientConfig`).
-- Switched to `DeferredLog`: `SslUtil`, `LdapAgent`, `MultiIssuerJwtAgent`, `JwtIssuerConfigLoader`, `JwksKeyProvider` and the REF283-5 quantum warning of `EncryptorUtil`.
+- Switched to `DeferredLog`: `SslUtil`, `LdapAgent`, `MultiIssuerJwtAgent`, `JwtIssuerConfigLoader`, `JwksKeyProvider` and the REF283-5 quantum warning of `EncryptionUtil`.
 - Known remaining: `RedisConfig` still creates its static `Logger` eagerly (not introduced by REF283-9 to REF283-16).
 - If `SummerSingularity` is not used (library or unit test usage), the queued messages are not logged unless `DeferredLog.enableAll()` is called.
 
@@ -271,127 +294,204 @@ logging of the whole framework. Code added by REF283-9 to REF283-16 was doing th
 Security review v3 fixes.
 
 - REF283-18.1 `LdapAgent.createUser`, `replaceO` and `replaceOU` build a DN, the values are now escaped with `escapeDN` instead of the search-filter `escapeQuery`.
-  Follow-up (security review v4): `SecurityUtil.escapeDN` no longer adds a backslash for a leading `#` or a trailing space (the final `trim()` left it dangling, so it escaped the next comma and merged the RDNs)
-  and removes NUL too, its result never contains a backslash. `createUser` sanitizes the `uid` once (`escapeDN` + `escapeQuery`) and uses it for the existence check, the DN and the `uid` attribute (the check used to
-  look for another name than the one that was created), rejects an empty `uid`, and no longer ignores `NameAlreadyBoundException` (it returned the DN of an entry that exists and was not created with the given
+  Follow-up (security review v4): `SecurityUtil.escapeDN` no longer adds a backslash for a leading `#` or a trailing space (the final `trim()` left it dangling, so it escaped the next comma and merged
+  the RDNs)
+  and removes NUL too, its result never contains a backslash. `createUser` sanitizes the `uid` once (`escapeDN` + `escapeQuery`) and uses it for the existence check, the DN and the `uid` attribute
+  (the check used to
+  look for another name than the one that was created), rejects an empty `uid`, and no longer ignores `NameAlreadyBoundException` (it returned the DN of an entry that exists and was not created with
+  the given
   password). `replaceO` / `replaceOU` take the new value literally (a `$` threw `IllegalArgumentException`). New `SecurityUtil.escapeLDAPFilterValue` (RFC 4515, nothing is removed) is used by
   `getUserRoleGroups`, so the groups of a DN with an escaped comma (`CN=Smith\, John,...`) are found again instead of being dropped.
 - REF283-18.2 `NioServerHttpRequestHandler`: the request and response headers listed in the new `BackOffice` setting `logging.http.sensitiveHeaders` (section 5.7, default `Authorization`,
   `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `X-API-KEY`, `X-AuthToken`; `BootConstants.SENSITIVE_HEADERS`) are masked in the access log even when
   `verboseReqHeader` / `verboseRespHeader` is on (also in the FATAL error logs); the original headers are not changed. Debug mode still logs everything.
-  Follow-up (security review v4): `X-AuthToken` (the JWT of the login response) is in the default list; the response headers of the `HttpRpcClient` calls (`rpc.3resp` memo) are masked with the same list
-  (the request and response bodies of the RPC memos are logged as before); an empty value, which was loaded as null and caused a `NullPointerException` while logging, now means that no header is masked
+  Follow-up (security review v4): `X-AuthToken` (the JWT of the login response) is in the default list; the response headers of the `HttpRpcClient` calls (`rpc.3resp` memo) are masked with the same
+  list (the request and response bodies of the RPC memos are logged as before); an empty value, which was loaded as null and caused a `NullPointerException` while logging, now means that no header is
+  masked
   and logs a warning at startup.
-- REF283-18.3 `BootHttpFileUploadHandler`: `reset()` also clears `params`, `caller` and `originalFileName`, and it runs at the start of every request, so nothing of the previous request on a keep-alive
+- REF283-18.3 `BootHttpFileUploadHandler`: `reset()` also clears `params`, `caller` and `originalFileName`, and it runs at the start of every request, so nothing of the previous request on a
+  keep-alive
   connection is passed to `onFileUploaded`.
 - REF283-18.4 BREAKING: `UrlSanitizer.cleanPathTraversal` decoded the path up to 5 times and `NioServerHttpRequestHandler` then decoded it once more (`QueryStringDecoder.path()`) after the
-  traversal check, so a path encoded 6 times (`%25252525252e`) passed the check and became `..` afterwards. Now the path is decoded exactly once, a path that still contains `%` afterwards
-  (double encoding, invalid escape, a literal `%` must be sent as `%25` and is rejected too) is rejected with `400`, and the handler uses the checked `cleanPath` as it is, only the query string is
+  traversal check, so a path encoded 6 times (`%25252525252e`) passed the check and became `..` afterwards. Now the path is decoded exactly once, a path that still contains `%` afterwards (double
+  encoding, invalid escape, a literal `%` must be sent as `%25` and is rejected too) is rejected with `400`, and the handler uses the checked `cleanPath` as it is, only the query string is
   decoded by `QueryStringDecoder` (an encoded `?` in the path can no longer move the query boundary). New `BackOffice` setting `url.allowEncodedPercentInPath` (section 5.7, default `false`,
   `BootConstants.ALLOW_ENCODED_PERCENT_IN_PATH`): `true` accepts a literal `%` sent as `%25` in the path (kept literal, never decoded again).
 - REF283-18.5 `MultiIssuerJwtAgent.create(...)` only logged a warning for a channel without `audience`, so a config built in code could accept tokens issued for other services. Now it throws
-  `IllegalArgumentException` unless the new `JwtIssuerConfig.audienceRequired` is `false` (default `true`, the 6-arg constructor too; the explicit opt-out still logs a warning). `JwtIssuerConfigLoader` passes
+  `IllegalArgumentException` unless the new `JwtIssuerConfig.audienceRequired` is `false` (default `true`, the 6-arg constructor too; the explicit opt-out still logs a warning).
+  `JwtIssuerConfigLoader` passes
   its `audienceRequired` key into this field. The canonical constructor of the record `JwtIssuerConfig` gains `boolean audienceRequired` after `audience` (2.8.3 is not released, no migration needed).
-- REF283-18.6 BREAKING: the tokens issued by this service had no `aud`, so services sharing a key accepted each other's tokens. New `AuthConfig` key `jwt.audience` (default: the value of `jwt.issuer`; startup fails
-  if both are blank): `BootAuthenticator.toJwt` writes it as `aud`, and `MultiIssuerJwtAgent.parse` rejects an own token (no `iss`, or `iss` = `jwt.issuer`) whose `aud` does not contain it. `AuthConfig` now always
-  wraps the agent with `MultiIssuerJwtAgent`, also without `jwt.issuers.file`. Tokens issued before the upgrade have no `aud` and are rejected, callers must log in again; an override of `Authenticator.toJwt`
+- REF283-18.6 BREAKING: the tokens issued by this service had no `aud`, so services sharing a key accepted each other's tokens. New `AuthConfig` key `jwt.audience` (default: the value of `jwt.issuer`;
+  startup fails
+  if both are blank): `BootAuthenticator.toJwt` writes it as `aud`, and `MultiIssuerJwtAgent.parse` rejects an own token (no `iss`, or `iss` = `jwt.issuer`) whose `aud` does not contain it.
+  `AuthConfig` now always
+  wraps the agent with `MultiIssuerJwtAgent`, also without `jwt.issuers.file`. Tokens issued before the upgrade have no `aud` and are rejected, callers must log in again; an override of
+  `Authenticator.toJwt`
   must keep the `aud`.
-- REF283-18.7 BREAKING: a WebSocket one-time token was not bound to the `wsURI` it was authorized for (`oneTimeTokenAuthorize(wsURI, ...)`), so a caller allowed at `/ws/public` could redeem it at `/ws/admin`.
+- REF283-18.7 BREAKING: a WebSocket one-time token was not bound to the `wsURI` it was authorized for (`oneTimeTokenAuthorize(wsURI, ...)`), so a caller allowed at `/ws/public` could redeem it at
+  `/ws/admin`.
   The cache key is now `ws:token:` + SHA-256(`wsURI`, trailing `/` ignored) + `:` + token, `wsURI` is required (`400` if blank), and `Authenticator.oneTimeTokenVerifyAndDestroy` takes the
-  registered `wsURI` as the first argument (`WebSocketAuthHandlerOtt` passes the matched endpoint). Custom `Authenticator` implementations must adopt the new signature; tokens issued before the upgrade expire by themselves.
+  registered `wsURI` as the first argument (`WebSocketAuthHandlerOtt` passes the matched endpoint). Custom `Authenticator` implementations must adopt the new signature; tokens issued before the
+  upgrade expire by themselves.
 
 ### REF283-19
 
 Security review v4 fixes (security review v4 finding numbers: 19.1 = #1, 19.2 = #4, 19.3 = #5, 19.4 = #6, 19.5 = #7).
 
 - REF283-19.1 `NioConfig` never sent the `nio.server.DefaultResponseHttpHeaders.<name>` headers under their own name: the name was taken as the third dot-separated part of the key, which is always
-  `DefaultResponseHttpHeaders` (the prefix has two dots), so CSP, HSTS, X-Frame-Options, X-Content-Type-Options and the CORS headers were never sent (the prefix changed from `server.` to `nio.server.`, the index did not).
+  `DefaultResponseHttpHeaders` (the prefix has two dots), so CSP, HSTS, X-Frame-Options, X-Content-Type-Options and the CORS headers were never sent (the prefix changed from `server.` to
+  `nio.server.`, the index did not).
   The name is now everything after the prefix (`NioConfig.parseDefaultResponseHeaders`), a blank name or value is skipped. Behavior change: the headers that are already in your cfg file are sent now,
   review them before the upgrade (e.g. a `Content-Security-Policy` or `Access-Control-Allow-Origin` copied from the template example takes effect).
-- REF283-19.2 BREAKING: the SMTP session was built from the cfg file as it is, so a server without STARTTLS received the SMTP AUTH credentials and the alerts in clear text (STARTTLS was off, and when on it was
+- REF283-19.2 BREAKING: the SMTP session was built from the cfg file as it is, so a server without STARTTLS received the SMTP AUTH credentials and the alerts in clear text (STARTTLS was off, and when
+  on it was
   optional and could be stripped), and the certificate of any host was accepted (`mail.smtp.ssl.checkserveridentity` is `false` in JavaMail). A missing or blank key now gets the secure value
   (`SmtpClientConfig.applySecureDefaults`): `mail.smtp.starttls.enable=true`, `mail.smtp.starttls.required=true` (not when `mail.smtp.ssl.enable=true`) and `mail.smtp.ssl.checkserveridentity=true`.
   A server without STARTTLS (a plain relay) fails to send until TLS is enabled on it or `mail.smtp.starttls.enable=false` is set explicitly. A security warning is logged at startup for an explicit
-  `starttls.enable=false`, `starttls.required=false`, `ssl.checkserveridentity=false` and for `ssl.trust=*`. New documented keys: `mail.smtp.starttls.required`, `mail.smtp.ssl.enable`, `mail.smtp.ssl.checkserveridentity`.
-- REF283-19.3 BREAKING: `SecurityUtil.whitelistbalcklistilter` (the caller address, request `Method+Path` and JWT claim filters of NioServer, gRPC and `jwt.filter.*`) found a whitelist regex anywhere in the target, so the
-  entry `10.0.0.5` also accepted `110.0.0.5` and `10.0.0.57`, `/service1/action1/` accepted `GET/admin/service1/action1/x` and `acme` accepted `evilacme`. A whitelist entry now has to equal the target or match
-  all of it (new `SecurityUtil.matchesEntirely`), a prefix needs an explicit `.*` (`192\\.168\\.1\\..*`, `GET/service1/.*`). Review your whitelist entries before the upgrade, an entry that does not match any more
-  blocks the request (fail closed). The blacklist still finds an entry anywhere in the target (a partial match can only block more). A target that matched a whitelist regex also skipped the blacklist, now the
-  blacklist is always applied. The default of `nio.server.filter.CallerAddress.option` and `gRpc.server.CallerAddressFilter.option` is `HostAddress` (the plain IP, `10.0.0.5`) instead of `String` (`/10.0.0.5:54321`);
+  `starttls.enable=false`, `starttls.required=false`, `ssl.checkserveridentity=false` and for `ssl.trust=*`. New documented keys: `mail.smtp.starttls.required`, `mail.smtp.ssl.enable`,
+  `mail.smtp.ssl.checkserveridentity`.
+- REF283-19.3 BREAKING: `SecurityUtil.whitelistbalcklistilter` (the caller address, request `Method+Path` and JWT claim filters of NioServer, gRPC and `jwt.filter.*`) found a whitelist regex anywhere
+  in the target, so the
+  entry `10.0.0.5` also accepted `110.0.0.5` and `10.0.0.57`, `/service1/action1/` accepted `GET/admin/service1/action1/x` and `acme` accepted `evilacme`. A whitelist entry now has to equal the target
+  or match
+  all of it (new `SecurityUtil.matchesEntirely`), a prefix needs an explicit `.*` (`192\\.168\\.1\\..*`, `GET/service1/.*`). Review your whitelist entries before the upgrade, an entry that does not
+  match any more
+  blocks the request (fail closed). The blacklist still finds an entry anywhere in the target (a partial match can only block more). A target that matched a whitelist regex also skipped the blacklist,
+  now the
+  blacklist is always applied. The default of `nio.server.filter.CallerAddress.option` and `gRpc.server.CallerAddressFilter.option` is `HostAddress` (the plain IP, `10.0.0.5`) instead of `String`
+  (`/10.0.0.5:54321`);
   an existing cfg file keeps the `String` it contains, then the whitelist entries must match `/ip:port` as a whole.
-- REF283-19.4 `UrlSanitizer`: a path that decodes to a control character (`%0d%0a`, NUL, ESC, DEL, NEL, U+2028, U+2029, ...) is rejected with `400`. The decoded path is written to the access log (`URLSanitized` and
+- REF283-19.4 `UrlSanitizer`: a path that decodes to a control character (`%0d%0a`, NUL, ESC, DEL, NEL, U+2028, U+2029, ...) is rejected with `400`. The decoded path is written to the access log
+  (`URLSanitized` and
   `URLQueryPath` memos), so `GET /a%0d%0a2026-...%20INFO%20...` could forge a log line (CWE-117). `%enc{%m}{CRLF}` was not added to the Log4j2 template: the access log is multi-line by design.
-- REF283-19.5 `GrpcServerInterceptor`: the status descriptions sent to the client no longer contain internal data. The blocked caller IP says `Blocked caller IP` (it contained the matching blacklist regex), the
-  unexpected authentication failure says `Authentication failed` (it contained the exception message), and the paused and health-check-failed statuses use the fixed text of the HTTP response (they contained the
+- REF283-19.5 `GrpcServerInterceptor`: the status descriptions sent to the client no longer contain internal data. The blocked caller IP says `Blocked caller IP` (it contained the matching blacklist
+  regex), the
+  unexpected authentication failure says `Authentication failed` (it contained the exception message), and the paused and health-check-failed statuses use the fixed text of the HTTP response (they
+  contained the
   `User` JSON of the admin who paused the service, and the names of the failed health checks). The details are logged: warn for the blocked IP and the authentication failure, debug for the other two.
-- REF283-19.6 (finding #3 of the review): the first start generates the cfg files with `nio.server.ssl.KeyStore=keystore.p12`, `jwt.asymmetric.SigningKeyFile=jwt_private.key` and so on, and copied the sample
-  key stores, trust stores and JWT keys of the template folder (password `changeit`) next to them. Those private keys were published with jExpress, so a service that kept using them could be impersonated (TLS) or have its JWTs
-  forged by anyone. The key files are no longer part of the template folder. New class `TemplateKeys` generates them with a new key pair when `ApplicationUtil.createIfNotExist` needs one, so every deployment has its own private key.
+- REF283-19.6 (finding #3 of the review): the first start generates the cfg files with `nio.server.ssl.KeyStore=keystore.p12`, `jwt.asymmetric.SigningKeyFile=jwt_private.key` and so on, and copied the
+  sample
+  key stores, trust stores and JWT keys of the template folder (password `changeit`) next to them. Those private keys were published with jExpress, so a service that kept using them could be
+  impersonated (TLS) or have its JWTs
+  forged by anyone. The key files are no longer part of the template folder. New class `TemplateKeys` generates them with a new key pair when `ApplicationUtil.createIfNotExist` needs one, so every
+  deployment has its own private key.
   Aliases and the password `changeit` are unchanged, the generated cfg files work as before:
   `keystore.p12` (server1/2/3 x 2048/4096, `server{n}_{bits}.jexpress.org`, self-signed RSA, every certificate has the SAN DNS `localhost` and IP `127.0.0.1`),
   `truststore.p12` / `truststore_empty.p12` (the certificates of the `keystore.p12` in the same folder, all / server1 only, whatever the file name is, e.g. `truststore_httpclient.p12`),
   `jwt_private.key` / `jwt_public.key` (RSA 4096, created as a pair, one is derived from the other if only one is missing),
-  and the four `*_ml-kem-1024` files (ML-KEM-1024 key issued by a new ML-DSA-87 CA, consistent with each other). An existing file is never replaced; the files are restricted to the owner where the file system supports it.
+  and the four `*_ml-kem-1024` files (ML-KEM-1024 key issued by a new ML-DSA-87 CA, consistent with each other). An existing file is never replaced; the files are restricted to the owner where the
+  file system supports it.
   Also fixed: `GrpcServerConfig` copied the trust store template to `keystore.p12`, it creates the key store now.
-  The `SampleKeys` check and the `security.allowSampleKeys` switch of the first version of this item are removed, they are not needed any more. A deployment that still has the old sample files in its config folder
-  is not detected, replace them by deleting `keystore*.p12`, `truststore*.p12`, `jwt_*.key` and restarting (the cfg files then need the new keys, so also re-import the public keys of your peers if any).
+  The `SampleKeys` check and the `security.allowSampleKeys` switch of the first version of this item are removed, they are not needed any more. A deployment that still has the old sample files in its
+  config folder
+  is not detected, replace them by deleting `keystore*.p12`, `truststore*.p12`, `jwt_*.key` and restarting (the cfg files then need the new keys, so also re-import the public keys of your peers if
+  any).
 
 ### REF283-V5
 
-Security review v5 fixes (`SECURITY-REVIEW.md`). The tag is the number of the finding of the review: `REF283-D7` is finding D7, `REF283-V5-01` is finding V5-01, `REF283-V5-D1` is finding D1. Still open in the review (not fixed here):
+Security review v5 fixes (`SECURITY-REVIEW.md`). The tag is the number of the finding of the review: `REF283-D7` is finding D7, `REF283-V5-01` is finding V5-01, `REF283-V5-D1` is finding D1. Still
+open in the review (not fixed here):
 M1, M2, Redis, gRPC, D3, v4#2, D4, D5 and the informational items.
 
-- REF283-D7 BREAKING: `UrlSanitizer` HTML-encoded the query string while it was still percent-encoded. That blocked nothing (`%3Cscript%3E` passed and was decoded afterwards by `QueryStringDecoder`) and changed valid values
-  (a raw `'` became `&#39;`, whose `&` split the parameter). The query string is now passed on unchanged: a value read from it is plain data, encode it where you write it into HTML
-  (e.g. `org.owasp.encoder.Encode.forHtml`). A malformed escape (`%zz`) is still rejected with `400` by the `QueryStringDecoder` of `NioServerHttpRequestHandler`. The path rules (decoded once,
+- REF283-D7 BREAKING: `UrlSanitizer` HTML-encoded the query string while it was still percent-encoded. That blocked nothing (`%3Cscript%3E` passed and was decoded afterwards by `QueryStringDecoder`)
+  and changed valid values (a raw `'` became `&#39;`, whose `&` split the parameter). The query string is now passed on unchanged: a value read from it is plain data, encode it where you write it into
+  HTML (e.g. `org.owasp.encoder.Encode.forHtml`). A malformed escape (`%zz`) is still rejected with `400` by the `QueryStringDecoder` of `NioServerHttpRequestHandler`. The path rules (decoded once,
   REF283-18.4, control characters, REF283-19.4) and `UrlSanitizer.cleanUrlAggressive` are not changed.
-- REF283-V5-01 `NioHttpUtil.sendWebResource` cached the `File` of every requested path for `default.web.resource.ttl.sec` (also a path that does not exist), and `SimpleLocalCacheImpl.get` scanned the whole map on every call,
-  so anonymous requests with many different paths used up the memory and the CPU. Now only an existing file is cached, and the cache is limited by the new `BackOffice` key `default.web.resource.cache.maxEntries`
-  (default `10000`, `0` = unlimited): when it is full a new file is served without being cached, nothing is evicted. `SimpleLocalCacheImpl` removes the expired entries by a full scan at most once per second,
-  the entry that is read is checked on its own, so `get` and `getWithEvicted` return what they returned before. New constructor `SimpleLocalCacheImpl(int maxEntries)`; the default constructor is unlimited as before
-  (the logout blacklist and the one-time tokens must not be dropped).
-- REF283-V5-02 BREAKING for callers without a numeric id: `User.equals/hashCode/compareTo` compared only `tenantId` and `id`, so all the callers of the external issuers (tenantId 0, id 0) and all the users of the LDAP login
-  (`new User(0L, uid)`) were equal, and the same `sub` of two issuers was one caller (an application that keys data by the caller mixed them up). A caller with id 0 is now identified by issuer + uid as well.
+- REF283-V5-01 `NioHttpUtil.sendWebResource` cached the `File` of every requested path for `default.web.resource.ttl.sec` (also a path that does not exist), and `SimpleLocalCacheImpl.get` scanned the
+  whole map on every call,
+  so anonymous requests with many different paths used up the memory and the CPU. Now only an existing file is cached, and the cache is limited by the new `BackOffice` key
+  `default.web.resource.cache.maxEntries`
+  (default `10000`, `0` = unlimited): when it is full a new file is served without being cached, nothing is evicted. `SimpleLocalCacheImpl` removes the expired entries by a full scan at most once per
+  second,
+  the entry that is read is checked on its own, so `get` and `getWithEvicted` return what they returned before. New constructor `SimpleLocalCacheImpl(int maxEntries)`; the default constructor is
+  unlimited as before (the logout blacklist and the one-time tokens must not be dropped).
+- REF283-V5-02 BREAKING for callers without a numeric id: `User.equals/hashCode/compareTo` compared only `tenantId` and `id`, so all the callers of the external issuers (tenantId 0, id 0) and all the
+  users of the LDAP login (`new User(0L, uid)`) were equal, and the same `sub` of two issuers was one caller (an application that keys data by the caller mixed them up). A caller with id 0 is now
+  identified by issuer + uid as well.
   New `Caller.getIssuer()` (default method, `null`) and `User.issuer`: `BootAuthenticator.fromJwt` sets it to the `iss` of a token of another issuer, own tokens and the LDAP login have none.
   It is part of the JSON of the one-time token (a node of an older version cannot read it, a one-time token lives 10 seconds). A caller with a numeric id is compared as before.
-- REF283-V5-03 `BootAuthenticator.signJWT(username, pwd, ...)` (the login of `BootController`) had no limit, so a password could be guessed online without end, and the directory answered an unknown user name faster than a wrong password.
-  New `LoginThrottle`: the failed logins are counted per user name + address and per address (the TCP peer) within a window. A counter that reaches its limit locks its key, the lock doubles for every following lock
+- REF283-V5-03 `BootAuthenticator.signJWT(username, pwd, ...)` (the login of `BootController`) had no limit, so a password could be guessed online without end, and the directory answered an unknown
+  user name faster than a wrong password.
+  New `LoginThrottle`: the failed logins are counted per user name + address and per address (the TCP peer) within a window. A counter that reaches its limit locks its key, the lock doubles for every
+  following lock
   up to a maximum, and a locked login is answered with `429 Too Many Requests` and `Retry-After` without asking the directory (also for the right password, and the same for an unknown user name).
-  A successful login clears the counter of the user name + address. A failed login is answered after at least `login.failure.minDuration.milliseconds`, so its duration does not tell a wrong password from an unknown user name.
-  New `AuthConfig` keys (section 1.4): `login.throttle.maxFailures.perUser` (`5`), `login.throttle.maxFailures.perAddress` (`100`), `login.throttle.window.seconds` (`300`), `login.throttle.lock.seconds` (`60`),
-  `login.throttle.lock.max.seconds` (`900`), `login.failure.minDuration.milliseconds` (`300`); `0` turns a limit off (a warning is logged at startup when both limits are `0`). The counters are in the memory of the node,
-  override `BootAuthenticator.loginThrottle()` to share them. Behind a reverse proxy the address is the one of the proxy (`X-Forwarded-For` is never trusted): raise the per-address limit or set it to `0` there.
-  `BootController.login` keeps the `429` (it set `401` for every login without a token). The group lookup of `LdapAgent.authenticateUser` stays before the bind on purpose (the connection is bound as the user after it).
-- REF283-V5-04 `LdapAgent.generateSSHA` (used by `createUser` and `changePassword`) wrote a single round of the digest with a 4 byte salt, and labelled every algorithm `{SSHA}`, so a directory server read a SHA-256 or SHA3-256 value as SHA-1
-  and could not verify it. Now the value is labelled with its real scheme and the default is `PBKDF2-SHA256`: `{PBKDF2-SHA256}iterations$salt$hash` (600000 iterations, 16 byte salt; the format of the OpenLDAP `pw-pbkdf2` module,
-  `PBKDF2-SHA512` has 210000), the salted SHA-2 schemes are `SSHA512`, `SSHA384` and `SSHA256` (also `SHA-512`, `SHA-384`, `SHA-256`), all with a 16 byte salt. The directory server has to support the scheme you choose
-  (389-DS and OpenDJ support the SSHA2 ones, OpenLDAP needs `pw-pbkdf2` or `pw-sha2`). `SSHA` (SHA-1), `SMD5` (MD5) and any other JDK digest (`SHA3-256` was the default, it is written as `{SSHA}` as before) still work and log a warning.
-  The default of `ldap.PasswordAlgorithm` is `PBKDF2-SHA256` now (a cfg file that has `SHA3-256` keeps it, and gets a warning at startup), and `LdapAgent.PASSWORD_ALGORITHM`, the algorithm of `generateSSHA(String)`,
-  follows `ldap.PasswordAlgorithm` (it was a constant that ignored the setting). New `LdapAgent.generatePasswordHash(password, algorithm, pbkdf2Iterations)`; an empty password is rejected;
+  A successful login clears the counter of the user name + address. A failed login is answered after at least `login.failure.minDuration.milliseconds`, so its duration does not tell a wrong password
+  from an unknown user name.
+  New `AuthConfig` keys (section 1.4): `login.throttle.maxFailures.perUser` (`5`), `login.throttle.maxFailures.perAddress` (`100`), `login.throttle.window.seconds` (`300`),
+  `login.throttle.lock.seconds` (`60`),
+  `login.throttle.lock.max.seconds` (`900`), `login.failure.minDuration.milliseconds` (`300`); `0` turns a limit off (a warning is logged at startup when both limits are `0`). The counters are in the
+  memory of the node,
+  override `BootAuthenticator.loginThrottle()` to share them. Behind a reverse proxy the address is the one of the proxy (`X-Forwarded-For` is never trusted): raise the per-address limit or set it to
+  `0` there.
+  `BootController.login` keeps the `429` (it set `401` for every login without a token). The group lookup of `LdapAgent.authenticateUser` stays before the bind on purpose (the connection is bound as
+  the user after it).
+- REF283-V5-04 `LdapAgent.generateSSHA` (used by `createUser` and `changePassword`) wrote a single round of the digest with a 4 byte salt, and labelled every algorithm `{SSHA}`, so a directory server
+  read a SHA-256 or SHA3-256 value as SHA-1
+  and could not verify it. Now the value is labelled with its real scheme and the default is `PBKDF2-SHA256`: `{PBKDF2-SHA256}iterationssalthash` (600000 iterations, 16 byte salt; the format of the
+  OpenLDAP `pw-pbkdf2` module,
+  `PBKDF2-SHA512` has 210000), the salted SHA-2 schemes are `SSHA512`, `SSHA384` and `SSHA256` (also `SHA-512`, `SHA-384`, `SHA-256`), all with a 16 byte salt. The directory server has to support the
+  scheme you choose (389-DS and OpenDJ support the SSHA2 ones, OpenLDAP needs `pw-pbkdf2` or `pw-sha2`). `SSHA` (SHA-1), `SMD5` (MD5) and any other JDK digest (`SHA3-256` was the default, it is
+  written as `{SSHA}` as before) still work and log a warning.
+  The default is `PBKDF2-SHA256` now (a cfg file that has `ldap.PasswordAlgorithm=SHA3-256` keeps it, and gets a warning at startup), and the algorithm is a setting of the `LdapAgent` instance (new
+  constructor
+  `LdapAgent(cfg, baseDN, isAD, tenantGroupName, passwordAlgorithm)`, `getPasswordAlgorithm()`) instead of the static `LdapAgent.PASSWORD_ALGORITHM`, which was shared by all the instances and ignored
+  `ldap.PasswordAlgorithm`.
+  The constructor without it, a blank value and a blank `algorithm` of `createUser/changePassword` use `AuthConfig.DEFAULT_LDAP_PASSWORD_ALGORITHM`, the new `boot.conf` key `algorithm.PasswordDigest`
+  (section 5.2, default `PBKDF2-SHA256`,
+  read once at startup); `LdapAgent.build()` passes `ldap.PasswordAlgorithm`, which is blank by default now (= the `boot.conf` value). New
+  `LdapAgent.generatePasswordHash(password, algorithm, pbkdf2Iterations)`; an empty password is rejected;
   `hashMD5Password` (unsalted) is deprecated. The hashes that are already in the directory are not changed.
-- REF283-V5-07 `nio.server.WebSocket.Compress.maxAllocation=0` means unlimited in Netty, so a compressed frame (up to `nio.server.WebSocket.maxFrameSize`, 5MB) could be inflated to gigabytes by a client that has a one-time token.
-  `0` (the default, and the value of the existing cfg files) now means the same size as `nio.server.WebSocket.maxFrameSize`, `NioConfig.getMaxCompressAllocation()` never returns an unlimited value, and a frame that
+- REF283-V5-07 `nio.server.WebSocket.Compress.maxAllocation=0` means unlimited in Netty, so a compressed frame (up to `nio.server.WebSocket.maxFrameSize`, 5MB) could be inflated to gigabytes by a
+  client that has a one-time token.
+  `0` (the default, and the value of the existing cfg files) now means the same size as `nio.server.WebSocket.maxFrameSize`, `NioConfig.getMaxCompressAllocation()` never returns an unlimited value,
+  and a frame that
   inflates beyond it closes the connection. Set a larger value if your frames inflate more than that.
-- REF283-V5-08 (a) no connection was closed when it was idle or stalled (`nio.server.ReaderIdleSeconds` and `WriterIdleSeconds` are `0`). New `nio.server.HttpIdleTimeoutSeconds` (default `60`, `0` = never): `HttpIdleStateHandler` closes an HTTP connection that
-  has had no read, no write and no request in progress for that time, so an idle keep-alive connection, a client that sends nothing and a client that stops reading the response are closed, while a request that is being processed
-  (it can take longer) and a response that is being sent keep the connection open. WebSocket connections are not affected. `ReaderIdleSeconds` and `WriterIdleSeconds` are unchanged (default `0`): they are the heartbeat of non-HTTP socket clients,
-  the reader idle closes a connection that did not receive a byte even if its request is still being processed, and the writer idle writes the raw text `ping`, neither is right as an HTTP default.
-  (b) `nio.server.BizExecutor.QueueSize` was `Integer.MAX_VALUE`, an overload piled up the requests and their bodies in memory; the default is `1000`, a request that does not fit in is answered with `429 Too Many Requests`.
-  It is not used with `nio.server.BizExecutor.mode=VirtualThread` (default). A cfg file that was generated by an earlier version has `QueueSize=2147483647` and keeps it (a warning is logged for the other modes), set `1000` there.
-- REF283-V5-09 `BootHttpFileUploadHandler` sent a response for every completed file part (several responses for one request, which a client on a keep-alive connection pairs with its next requests), and none when the request had no file
-  (the client waited for its timeout); an `IOException` while reading the file or serializing the result was swallowed too. BREAKING for an application that uploads several files in one request: every multipart request gets exactly one response now.
-  `onFileUploaded` is called once, for the only file, when the whole request is received (so `params` also has the attributes that come after the file part). A request with more than one file part is answered with `400` without calling it,
-  a request without a file with `400` (`NIO_FILE_UPLOAD_BAD_REQUEST`), and an `IOException` with `500`; send several files in separate requests. `MultipartUtil.isMultipart` compared the media type case-sensitively, so `Multipart/Form-Data` was
-  not taken as an upload (it passed to the next handler as a normal request, and `BootHttpFileUploadRejector` did not reject it). It is case-insensitive now, and the new `MultipartUtil.normalizeMediaType` writes the media type in lower case
+- REF283-V5-08 (a) no connection was closed when it was idle or stalled (`nio.server.ReaderIdleSeconds` and `WriterIdleSeconds` are `0`). New `nio.server.HttpIdleTimeoutSeconds` (default `60`, `0` =
+  never): `HttpIdleStateHandler` closes an HTTP connection that
+  has had no read, no write and no request in progress for that time, so an idle keep-alive connection, a client that sends nothing and a client that stops reading the response are closed, while a
+  request that is being processed (it can take longer) and a response that is being sent keep the connection open. WebSocket connections are not affected. `ReaderIdleSeconds` and `WriterIdleSeconds`
+  are unchanged (default `0`): they are the heartbeat of non-HTTP socket clients,
+  the reader idle closes a connection that did not receive a byte even if its request is still being processed, and the writer idle writes the raw text `ping`, neither is right as an HTTP default. (b)
+  `nio.server.BizExecutor.QueueSize` was `Integer.MAX_VALUE`, an overload piled up the requests and their bodies in memory; the default is `1000`, a request that does not fit in is answered with
+  `429 Too Many Requests`.
+  It is not used with `nio.server.BizExecutor.mode=VirtualThread` (default). A cfg file that was generated by an earlier version has `QueueSize=2147483647` and keeps it (a warning is logged for the
+  other modes), set `1000` there.
+- REF283-V5-09 `BootHttpFileUploadHandler` sent a response for every completed file part (several responses for one request, which a client on a keep-alive connection pairs with its next requests),
+  and none when the request had no file (the client waited for its timeout); an `IOException` while reading the file or serializing the result was swallowed too. BREAKING for an application that
+  uploads several files in one request: every multipart request gets exactly one response now.
+  `onFileUploaded` is called once, for the only file, when the whole request is received (so `params` also has the attributes that come after the file part). A request with more than one file part is
+  answered with `400` without calling it,
+  a request without a file with `400` (`NIO_FILE_UPLOAD_BAD_REQUEST`), and an `IOException` with `500`; send several files in separate requests. `MultipartUtil.isMultipart` compared the media type
+  case-sensitively, so `Multipart/Form-Data` was
+  not taken as an upload (it passed to the next handler as a normal request, and `BootHttpFileUploadRejector` did not reject it). It is case-insensitive now, and the new
+  `MultipartUtil.normalizeMediaType` writes the media type in lower case
   before the `HttpPostRequestDecoder` of Netty (which compares it case-sensitively as well) reads the request.
-- REF283-V5-D1 BREAKING: `JaxRsRequestProcessor` read the method-level `@PermitAll`, `@DenyAll` and `@RolesAllowed` but, at the class level, only `@RolesAllowed`, so a `@DenyAll` or `@PermitAll` on a controller class was ignored and every method without its own
-  annotation was public (no token needed). Now `@RolesAllowed`, `@PermitAll`, `@DenyAll` and the new `org.summerboot.jexpress.annotation.rest.Anonymous` (public on purpose) all work on the method and on the class: the annotation of the method wins over the annotation
-  of the class, and only one of the four is allowed on the same method or class (the class level was not checked before), otherwise the application does not start. A class-level `@PermitAll` means the same as on a method (a logged-in caller who has any declared role),
-  a class-level `@DenyAll` answers 401 without a valid token and 403 with one. The class-level annotation is looked up on the controller class and then on its superclasses (the nearest wins): these annotations are not `@Inherited`, so the annotation of a base controller,
-  and of a controller that Guice enhanced with an interceptor, was ignored too. New boot.conf key `security.defaultDeny` (section 5.8, default `false`, read at startup): `true` denies a method that has none of the four, like `@DenyAll`. The login, logout and one-time token
-  methods of `BootController` are marked `@Anonymous`, so they stay reachable with `security.defaultDeny=true` (an application that overrides them has to mark the override); `loadtest/{delayMilsec}` (M1) is not changed here. At startup the methods without any of the four
-  are listed in a warning (they are public, or denied with `security.defaultDeny=true`) and counted in the startup memo. Upgrade: a controller class that has `@PermitAll` now needs a token and one that has `@DenyAll` is locked (both were public), the class-level `@RolesAllowed`
-  of a base controller now also applies to its subclasses, a method without any annotation is public as before. `JaxRsRequestProcessor` has a constructor with the `defaultDeny` flag (the old one reads `security.defaultDeny`) and `getAccess()`.
+- REF283-V5-D1 BREAKING: `JaxRsRequestProcessor` read the method-level `@PermitAll`, `@DenyAll` and `@RolesAllowed` but, at the class level, only `@RolesAllowed`, so a `@DenyAll` or `@PermitAll` on a
+  controller class was ignored and every method without its own
+  annotation was public (no token needed). Now `@RolesAllowed`, `@PermitAll`, `@DenyAll` and the new `org.summerboot.jexpress.annotation.rest.Anonymous` (public on purpose) all work on the method and
+  on the class: the annotation of the method wins over the annotation
+  of the class, and only one of the four is allowed on the same method or class (the class level was not checked before), otherwise the application does not start. A class-level `@PermitAll` means the
+  same as on a method (a logged-in caller who has any declared role),
+  a class-level `@DenyAll` answers 401 without a valid token and 403 with one. The class-level annotation is looked up on the controller class and then on its superclasses (the nearest wins): these
+  annotations are not `@Inherited`, so the annotation of a base controller,
+  and of a controller that Guice enhanced with an interceptor, was ignored too. New boot.conf key `security.defaultDeny` (section 5.8, default `false`, read at startup): `true` denies a method that
+  has none of the four, like `@DenyAll`. The login, logout and one-time token
+  methods of `BootController` are marked `@Anonymous`, so they stay reachable with `security.defaultDeny=true` (an application that overrides them has to mark the override); `loadtest/{delayMilsec}`
+  (M1) is not changed here. At startup the methods without any of the four
+  are listed in a warning (they are public, or denied with `security.defaultDeny=true`) and counted in the startup memo. Upgrade: a controller class that has `@PermitAll` now needs a token and one
+  that has `@DenyAll` is locked (both were public), the class-level `@RolesAllowed`
+  of a base controller now also applies to its subclasses, a method without any annotation is public as before. `JaxRsRequestProcessor` has a constructor with the `defaultDeny` flag (the old one reads
+  `security.defaultDeny`) and `getAccess()`.
+
+### ✨ `EncryptionUtil`: encrypt and decrypt a file with a password
+
+- New `EncryptionUtil.encrypt(password, plainDataFileName, encryptedFileName)` and `decrypt(password, encryptedFileName, plainDataFileName)` (`char[]` or `String` password).
+  PBKDF2 (`algorithm.SecretKey`, `count.algorithm.SecretKey.iteration`, ...) derives an AES-256 key from the password and a random salt, AES-256-GCM encrypts the file as a stream.
+  The file is `salt | iv | ciphertext + GCM tag`, the same package as `encrypt(char[], byte[])`, so the password is all that is needed to decrypt it.
+  The output is written to a temp file next to the target and moved over it only after success (`decrypt`: after the GCM tag is verified), so a wrong password, a modified file or an I/O error
+  leaves no partial output, an existing target stays intact, and encrypting a file onto itself is safe. An empty password is rejected.
+  To check the original against the restored file, compare `EncryptionUtil.md5(File)` (`algorithm.MessageDigest`, `SHA3-256` by default).
+  The JDK releases GCM plaintext only after it has read the whole ciphertext, so `decrypt` holds the file in memory.
 
 ### ♻️ ADR-0001: Architecture & Dependency Governance
 
@@ -867,7 +967,7 @@ New configuration items have been added to set the server-specific idle connecti
 - Enhanced security: Replaced `secpr5121` with `secp256r1` for default `ECGenParameterSpec`.
 - Enhanced security: Fixed the use of a cryptographic algorithm with insufficient key size - Threw `InvalidAlgorithmParameterException` when using a cryptographic algorithm with
   insufficient key size
-  to call `EncryptorUtil.generateKeyPair()`.
+  to call `EncryptionUtil.generateKeyPair()`.
 - Enhanced security: Fixed polynomial regular expression used on uncontrolled data (`FormatterUtil`).
 - Enhanced error handling: `PathParm` with regex inside URL will return `400 Bad Request` when regex does not match.
 - Enhanced logging: Logged detailed information and stack trace for health check failure.

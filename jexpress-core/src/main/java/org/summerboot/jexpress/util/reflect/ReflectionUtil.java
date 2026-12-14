@@ -27,7 +27,7 @@ import org.reflections.util.FilterBuilder;
 import org.summerboot.jexpress.annotation.config.Config;
 import org.summerboot.jexpress.annotation.validation.EnumConvert;
 import org.summerboot.jexpress.annotation.validation.UniqueIgnore;
-import org.summerboot.jexpress.security.EncryptorUtil;
+import org.summerboot.jexpress.security.EncryptionUtil;
 import org.summerboot.jexpress.util.format.FormatterUtil;
 import org.summerboot.jexpress.util.lang.BeanUtil;
 import org.summerboot.jexpress.util.time.TimeUtil;
@@ -81,7 +81,6 @@ import static org.summerboot.jexpress.boot.config.ConfigUtil.ENCRYPTED_WARPER_PR
 public class ReflectionUtil {
 
     protected static final Set<Class<?>> PluginClasses = new HashSet();
-
 
     public static void setPluginClasses(Set<Class<?>> pluginClasses) {
         PluginClasses.clear();
@@ -426,7 +425,7 @@ public class ReflectionUtil {
         }
         if (autoDecrypt && value.startsWith(ENCRYPTED_WARPER_PREFIX + "(") && value.endsWith(")")) {
             try {
-                value = EncryptorUtil.decrypt(value, true);
+                value = EncryptionUtil.decrypt(value, true);
             } catch (GeneralSecurityException ex) {
                 throw new IllegalArgumentException("Failed to decrypt", ex);
             }
@@ -766,7 +765,6 @@ public class ReflectionUtil {
         }
         return false;
     }
-
 
     /**
      * Core entry point: resolves the Nth generic type argument declared on a target

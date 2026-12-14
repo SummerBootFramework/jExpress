@@ -28,7 +28,7 @@ import io.jsonwebtoken.security.Jwks;
 import io.jsonwebtoken.security.Keys;
 import org.bouncycastle.operator.OperatorCreationException;
 import org.summerboot.jexpress.boot.BackOffice;
-import org.summerboot.jexpress.security.EncryptorUtil;
+import org.summerboot.jexpress.security.EncryptionUtil;
 import org.summerboot.jexpress.security.token.jwt.JwtAgent;
 import org.summerboot.jexpress.security.token.jwt.JwtAuthException;
 import org.summerboot.jexpress.security.token.jwt.JwtClaims;
@@ -80,13 +80,13 @@ public class JwtAgentJjwtImpl implements JwtAgent {
         }
         // 2. try asymmetric signing (private) key, overrides symmetric signing key if both are provided
         if (privateKeyFile != null) {
-            signingKey = EncryptorUtil.loadPrivateKey(privateKeyFile, privateKeyPwd == null ? null : privateKeyPwd.toCharArray()); // null or empty: unencrypted key
+            signingKey = EncryptionUtil.loadPrivateKey(privateKeyFile, privateKeyPwd == null ? null : privateKeyPwd.toCharArray()); // null or empty: unencrypted key
         }
         // 3. try asymmetric parser (public) key, overrides symmetric parser key if both are provided
         if (publicKeyFile != null) {
             // REF283-6: only a "-----BEGIN PUBLIC KEY-----" PEM or an X.509 certificate (PEM/DER) is accepted, algorithm auto-detected
-            EncryptorUtil.KeyFileType type = EncryptorUtil.detectPublicKeyFileType(publicKeyFile);
-            PublicKey publicKey = EncryptorUtil.loadPublicKey(type, publicKeyFile);
+            EncryptionUtil.KeyFileType type = EncryptionUtil.detectPublicKeyFileType(publicKeyFile);
+            PublicKey publicKey = EncryptionUtil.loadPublicKey(type, publicKeyFile);
             parser = buildParser(publicKey); // REF283-5: RSA, EC or ML-DSA (post-quantum)
             kid = generateKid(publicKey);
         }
@@ -116,7 +116,7 @@ public class JwtAgentJjwtImpl implements JwtAgent {
             case "HS512" -> Jwts.SIG.HS512.key().build();
             default -> throw new IllegalArgumentException("invalid algorithm: " + algorithm + ", valid values: <HS256, HS384, HS512>");
         };
-        return EncryptorUtil.keyToString(key);
+        return EncryptionUtil.keyToString(key);
     }
 
     @Override
