@@ -72,9 +72,9 @@
         <jakarta.annotation.version>3.0.0</jakarta.annotation.version>
         <reflections.version>0.10.2</reflections.version>
         <!-- JSON/XML/Bean Validation -->
-        <jackson.version>3.3.0</jackson.version>
+        <jackson.version>3.3.1</jackson.version>
         <jackson.annotations.version>2.23</jackson.annotations.version>
-        <jackson2.version>2.23.0</jackson2.version>
+        <jackson2.version>2.23.1</jackson2.version>
         <!-- Bean Validation -->
         <jakarta.el.version>6.0.1</jakarta.el.version>
         <tomcat-embed-el.version>11.0.30</tomcat-embed-el.version>
@@ -98,7 +98,7 @@
         <!-- PDF - PDFBox -->
         <pdfbox.version>3.0.8</pdfbox.version>
         <!-- PDF - io.github.openhtmltopdf -->
-        <openhtml.version>1.2.5</openhtml.version>
+        <openhtml.version>1.2.6</openhtml.version>
         <batik.version>1.20</batik.version>
         <!-- PDF - iText -->
         <itext-core.version>9.8.1</itext-core.version>
@@ -612,7 +612,7 @@
             <dependency>
                 <groupId>com.google.errorprone</groupId>
                 <artifactId>error_prone_annotations</artifactId>
-                <version>2.53.0</version>
+                <version>2.54.0</version>
             </dependency>
 
             <!-- 5. Unify Hibernate / Logging / HikariCP / JAXB-API -->

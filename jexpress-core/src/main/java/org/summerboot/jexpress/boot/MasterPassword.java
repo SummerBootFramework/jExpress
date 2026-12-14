@@ -21,7 +21,7 @@ import org.summerboot.jexpress.annotation.config.Config;
 import org.summerboot.jexpress.annotation.config.ConfigHeader;
 import org.summerboot.jexpress.boot.config.BootConfig;
 import org.summerboot.jexpress.boot.config.ConfigUtil;
-import org.summerboot.jexpress.security.EncryptorUtil;
+import org.summerboot.jexpress.security.EncryptionUtil;
 
 import java.io.File;
 import java.util.Properties;
@@ -42,7 +42,7 @@ class MasterPassword extends BootConfig {
 
     @Override
     protected void loadCustomizedConfigs(File cfgFile, boolean isReal, ConfigUtil helper, Properties props) throws Exception {
-        masterPassword = EncryptorUtil.base64Decode(base64EncodedAdminPwd);
+        masterPassword = EncryptionUtil.base64Decode(base64EncodedAdminPwd);
     }
 
     @Override

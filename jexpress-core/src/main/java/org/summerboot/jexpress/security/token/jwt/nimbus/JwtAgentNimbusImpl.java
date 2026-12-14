@@ -38,7 +38,7 @@ import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import org.bouncycastle.operator.OperatorCreationException;
 import org.summerboot.jexpress.boot.BackOffice;
-import org.summerboot.jexpress.security.EncryptorUtil;
+import org.summerboot.jexpress.security.EncryptionUtil;
 import org.summerboot.jexpress.security.token.jwt.JwtAgent;
 import org.summerboot.jexpress.security.token.jwt.JwtAuthException;
 import org.summerboot.jexpress.security.token.jwt.JwtClaims;
@@ -110,14 +110,14 @@ public class JwtAgentNimbusImpl implements JwtAgent {
         }
         // 2. try asymmetric signing (private) key, overrides symmetric signing key if both are provided
         if (privateKeyFile != null) {
-            Key key = EncryptorUtil.loadPrivateKey(privateKeyFile, privateKeyPwd == null ? null : privateKeyPwd.toCharArray()); // null or empty: unencrypted key
+            Key key = EncryptionUtil.loadPrivateKey(privateKeyFile, privateKeyPwd == null ? null : privateKeyPwd.toCharArray()); // null or empty: unencrypted key
             signingKey = key;
         }
         // 3. try asymmetric parser (public) key, overrides symmetric parser key if both are provided
         if (publicKeyFile != null) {
             // only a "-----BEGIN PUBLIC KEY-----" PEM or an X.509 certificate (PEM/DER) is accepted, algorithm auto-detected
-            EncryptorUtil.KeyFileType type = EncryptorUtil.detectPublicKeyFileType(publicKeyFile);
-            PublicKey publicKey = EncryptorUtil.loadPublicKey(type, publicKeyFile);
+            EncryptionUtil.KeyFileType type = EncryptionUtil.detectPublicKeyFileType(publicKeyFile);
+            PublicKey publicKey = EncryptionUtil.loadPublicKey(type, publicKeyFile);
             verifyKey = publicKey;
             kid = generateKid(publicKey);
         }

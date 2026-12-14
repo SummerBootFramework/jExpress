@@ -14,7 +14,7 @@ of them classical (RSA / ECDH / ECDSA) before this change:
 
 1. **TLS key exchange** of the HTTP server, gRPC server/client, HTTP client, MQTT client and LDAP client.
 2. **Protocol and cipher policy:** TLSv1.2 is allowed by default, and TLSv1.2 cannot negotiate a post-quantum hybrid key exchange, so a peer can downgrade to it.
-3. **Keys, certificates and signatures** (JWT, data signatures) and **data encryption** (`EncryptorUtil`, asymmetric default `RSA`).
+3. **Keys, certificates and signatures** (JWT, data signatures) and **data encryption** (`EncryptionUtil`, asymmetric default `RSA`).
 4. **No visibility:** the application did not report which key exchange, protocol, algorithm or key strength was really in use, so a weak setting could stay unnoticed.
 
 The change was delivered in four steps, REF283-3 to REF283-6. They share one goal and one set of settings, so they are decided together here.
@@ -52,7 +52,7 @@ log tells the operator which clients block switching to TLSv1.3 only.
 | Asymmetric default | `algorithm.Asymmetric` changes from `RSA` to **`ML-KEM-1024`**. It is only a fallback: loading existing key files detects the algorithm from the key itself.                                                                                                                    |
 | Data envelope      | `PqcKemUtil`: ML-KEM-1024 + AES-256-GCM, hybrid ML-KEM + X25519 (`encryptHybrid`), sender authentication (`encryptAndSign`) with ML-DSA, EdDSA or ECDSA.                                                                                                                        |
 | JWT signatures     | ML-DSA-44/65/87 (FIPS 204) through `MlDsaJwsAlgorithm`; see [ADR-0002](0002-jwt-agent-multi-issuer.md). `jwt.asymmetric.ParsingKeyFile` also accepts a keystore (`ParsingKeyPwd`, `ParsingKeyAlias`).                                                                           |
-| Shared provider    | One lazily created BouncyCastle provider (`BcProvider`) serves `EncryptorUtil`, `PqcKemUtil` and ML-DSA; it is the fallback for ML-KEM/ML-DSA on JDK < 24.                                                                                                                      |
+| Shared provider    | One lazily created BouncyCastle provider (`BcProvider`) serves `EncryptionUtil`, `PqcKemUtil` and ML-DSA; it is the fallback for ML-KEM/ML-DSA on JDK < 24.                                                                                                                     |
 | Other fixes        | `generateKeyPair` typo `EDSA` fixed, `DSA` rejected, unsupported EC sizes throw instead of falling back to P-256, hybrid decrypt compares the digest in constant time, gRPC works with `ssl.Provider=JDK` (ALPN config follows the provider).                                   |
 
 ### REF283-6: Make the real state visible and remove guesswork

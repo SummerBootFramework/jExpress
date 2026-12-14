@@ -143,7 +143,6 @@ public class HealthMonitor {
         }
     }
 
-
     private static SummerApplication.AppContext appContext;
 
     public static String start(SummerApplication.AppContext context, boolean returnRsult, Injector guiceInjector) {
@@ -275,7 +274,6 @@ public class HealthMonitor {
                                     allHealthCheckPassed = false;
                                     failedHealthChecks.put(triggeredHealthCheckerName, errs);
                                 }
-
 
                             }
                         }
@@ -447,7 +445,6 @@ public class HealthMonitor {
          */
         REQUIRE_NONE
     }
-
 
     public static boolean isRequiredHealthChecksFailed(String[] requiredHealthChecks, EmptyHealthCheckPolicy emptyHealthCheckPolicy, final Set<String> returnFailedHealthChecks) {
         Set<String> set = null;

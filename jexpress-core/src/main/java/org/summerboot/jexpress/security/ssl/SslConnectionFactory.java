@@ -16,7 +16,6 @@
  */
 package org.summerboot.jexpress.security.ssl;
 
-
 import javax.net.ssl.KeyManager;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
@@ -89,7 +88,6 @@ public class SslConnectionFactory extends SSLSocketFactory {
         namedGroupsParameters = SslUtil.buildNamedGroupsParameters(groups); // REF283-3.P1
         this.cipherSuites = applyCipherSuites ? SslUtil.supportedCipherSuites(cipherSuites, sf.getSupportedCipherSuites()) : null; // REF283-11
     }
-
 
     /**
      * REF283-5: Creates an SslConnectionFactory with the specified SSLSocketFactory.

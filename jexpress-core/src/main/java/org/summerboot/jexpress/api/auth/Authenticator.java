@@ -59,7 +59,6 @@ public interface Authenticator {
      */
     String signJWT(String username, String pwd, Object metaData, int validForMinutes, final SessionContext context) throws NamingException;
 
-
     /**
      * Success HTTP Status: 201 Created
      *
@@ -129,7 +128,6 @@ public interface Authenticator {
      * @param context
      */
     void logoutToken(String authToken, AuthTokenCache cache, final SessionContext context);
-
 
     /**
      * Generate a one-time token for WebSocket authentication, the token will be stored in Redis with a short TTL (e.g., 10 seconds)

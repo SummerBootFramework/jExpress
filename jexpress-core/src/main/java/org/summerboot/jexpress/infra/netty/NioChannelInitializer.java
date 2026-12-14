@@ -113,7 +113,6 @@ abstract public class NioChannelInitializer extends ChannelInitializer<SocketCha
         initChannelPipeline(channelPipeline, nioCfg);
     }
 
-
     protected void initSSL_OpenSSL(SocketChannel socketChannel, ChannelPipeline pipeline) {
         SslHandler sslHandler = nettySslContext.newHandler(socketChannel.alloc());
         SSLEngine sslEngine = sslHandler.engine(); // REF283-5

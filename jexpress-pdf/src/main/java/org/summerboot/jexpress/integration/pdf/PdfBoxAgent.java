@@ -130,7 +130,6 @@ public class PdfBoxAgent {
         return fontFiles.length;
     }
 
-
     public byte[] html2PDF(String html, File baseDir, ProtectionPolicy protectionPolicy, PDDocumentInformation info, float pdfVersion) throws IOException {
         return html2PDF(html, baseDir, protectionPolicy, info, pdfVersion, 0, 0, null);
     }

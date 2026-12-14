@@ -90,7 +90,6 @@ public class WebSocketAuthHandlerOtt extends ChannelInboundHandlerAdapter {
                 return;
             }
 
-
             Caller caller = verifyAndDestroyOneTimeToken(uriRequested, oneTimeToken); // verify and consume one-time token, REF283-18.7: bound to this WebSocket URI
             if (caller == null) {
                 sendHttpResponse(ctx, request, new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.UNAUTHORIZED));

@@ -26,7 +26,7 @@ import io.grpc.netty.shaded.io.netty.handler.ssl.SupportedCipherSuiteFilter;
 import org.apache.commons.lang3.StringUtils;
 import org.summerboot.jexpress.boot.BackOffice;
 import org.summerboot.jexpress.boot.config.DeferredLog;
-import org.summerboot.jexpress.security.EncryptorUtil;
+import org.summerboot.jexpress.security.EncryptionUtil;
 import org.summerboot.jexpress.security.SecurityUtil;
 
 import javax.net.ssl.KeyManager;
@@ -55,7 +55,6 @@ public class SslUtil {
 
     // REF283-17: used while the configs are loading, see DeferredLog
     protected static final DeferredLog log = DeferredLog.of(SslUtil.class);
-
 
     public static final String DEFAULT_PROTOCOL = "TLSv1.3";
     //public static final String DEFAULT_PROTOCOLS = "TLSv1.2, TLSv1.3";
@@ -159,7 +158,6 @@ public class SslUtil {
         return params;
     }
 
-
     // Create all-trusting host name verifier
 
     /**
@@ -254,14 +252,13 @@ public class SslUtil {
         }
     }
 
-
     public static KeyManagerFactory buildKeyManagerFactory(String keyStorePath, char[] keyStorePwd, String keyAlias, char[] keyPwd) throws GeneralSecurityException, IOException {
         if (StringUtils.isBlank(keyStorePath)) {
             return null;
         }
         KeyManagerFactory kmf = null;
         try (InputStream keystoreIn = new FileInputStream(keyStorePath.trim());) {
-            KeyStore originalKeyStore = EncryptorUtil.getKeystoreInstance();
+            KeyStore originalKeyStore = EncryptionUtil.getKeystoreInstance();
             originalKeyStore.load(keystoreIn, keyStorePwd);
             // If keyAlias is not specified, use the first alias in the keystore
             if (StringUtils.isNotBlank(keyAlias)) {
@@ -282,7 +279,7 @@ public class SslUtil {
                     throw new IllegalArgumentException("Alias '" + keyAlias + "' is not a key entry in keystore: " + keyStorePath);
                 }
                 // Create a new KeyStore instance to hold the single entry
-                KeyStore singleEntryKeyStore = EncryptorUtil.getKeystoreInstance();
+                KeyStore singleEntryKeyStore = EncryptionUtil.getKeystoreInstance();
                 singleEntryKeyStore.load(null, null); // init a new empty keystore with no password
                 // Set the target private key and certificate chain into the new keystore
                 singleEntryKeyStore.setKeyEntry(
@@ -329,7 +326,7 @@ public class SslUtil {
         }
         TrustManagerFactory tf = null;
         try (InputStream truststoreIn = new FileInputStream(trustStorePath);) {
-            KeyStore tks = EncryptorUtil.getKeystoreInstance();
+            KeyStore tks = EncryptionUtil.getKeystoreInstance();
             tks.load(truststoreIn, trustStorePwd);
             tf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()); // REF283-5 PKIX: validates chain, validity, constrains
             tf.init(tks);
@@ -368,7 +365,6 @@ public class SslUtil {
         ret.init(kms, tms, null); // REF283-10: JDK default CSPRNG, getInstanceStrong() may block on low-entropy hosts
         return ret;
     }
-
 
     /**
      * REF283-5: Fail fast instead of silently downgrading when OPENSSL is requested but netty-tcnative is not loadable.
@@ -642,6 +638,5 @@ public class SslUtil {
             }
         };
     }
-
 
 }

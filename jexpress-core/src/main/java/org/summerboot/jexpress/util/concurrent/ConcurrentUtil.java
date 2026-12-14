@@ -35,7 +35,6 @@ public class ConcurrentUtil {
         return new Timeout(processName, timeoutMilliseconds, null, null);
     }
 
-
     /**
      * Use multi-virtual-threaded concurrent calls and wait for all calls to complete before summarizing and returning.
      * The results keep the same order as tasks, if any task throws exception, the result of that task will be null,

@@ -25,7 +25,7 @@ import org.summerboot.jexpress.annotation.config.ConfigFilename;
 import org.summerboot.jexpress.boot.BackOffice;
 import org.summerboot.jexpress.boot.BootConstants;
 import org.summerboot.jexpress.boot.lifecycle.app.AppLifecycleListener;
-import org.summerboot.jexpress.security.EncryptorUtil;
+import org.summerboot.jexpress.security.EncryptionUtil;
 import org.summerboot.jexpress.security.ssl.SslUtil;
 import org.summerboot.jexpress.util.concurrent.Timeout;
 import org.summerboot.jexpress.util.format.FormatterUtil;
@@ -120,7 +120,6 @@ public class ConfigUtil {
             }
             return updated;
         }
-
 
         for (String fileName : configs.keySet()) {
             File configFile = Paths.get(configFolder.toString(), fileName).toFile();
@@ -493,7 +492,7 @@ public class ConfigUtil {
         try {
             String value = v.trim();
             if (value.startsWith(ENCRYPTED_WARPER_PREFIX + "(") && value.endsWith(")")) {
-                pwd = EncryptorUtil.decrypt(value, true);
+                pwd = EncryptionUtil.decrypt(value, true);
             } else {
                 addError("invalid format, expected:  \"" + key + "\"=ENC(encrypted value)", null);
             }

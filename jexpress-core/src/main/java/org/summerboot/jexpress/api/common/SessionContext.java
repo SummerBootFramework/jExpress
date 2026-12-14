@@ -61,7 +61,6 @@ public class SessionContext {
 //        return SESSION_CONTEXT.get();
 //    }
 
-
     //protected ChannelHandlerContext ctx;
     protected final SocketAddress localIP;
     protected final SocketAddress remoteIP;
@@ -250,7 +249,6 @@ public class SessionContext {
     public OffsetDateTime startDateTime() {
         return startDateTime;
     }
-
 
     //@JsonInclude(JsonInclude.Include.NON_NULL)
     public String txId() {
@@ -465,7 +463,6 @@ public class SessionContext {
         return txt;
     }
 
-
     public SessionContext response(String txt) {
         resetResponse(false);
         this.txt = txt;
@@ -495,7 +492,6 @@ public class SessionContext {
         this.downloadMode = downloadMode;
         return this;
     }
-
 
     public synchronized SessionContext resetResponse(boolean resetError) {
         // 1. data

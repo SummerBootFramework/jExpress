@@ -42,7 +42,6 @@ public class Err extends AdditionalJsonFields {
     @JsonProperty(index = 3)
     protected String errorDesc;
 
-
     @JsonIgnore
     protected Throwable cause;
 
@@ -117,7 +116,6 @@ public class Err extends AdditionalJsonFields {
         return "{" + "\"errorCode\":\"" + errorCode + "\", \"errorTag\":\"" + errorTag + "\", \"errorDesc\":\"" + errorDesc + "\", \"internalInfo\":\"" + internalInfo + "\", \"cause\":\"" + rootCause + "\"}\n\t" + trace + "\n\n";
     }
 
-
     @JsonIgnore
     public int getErrorCodeInt() {
         return Integer.parseInt(errorCode);
@@ -126,7 +124,6 @@ public class Err extends AdditionalJsonFields {
 //    public void setErrorCode(int errorCode) {
 //        this.errorCode = "" + errorCode;
 //    }
-
 
     public String getErrorCode() {
         return errorCode;

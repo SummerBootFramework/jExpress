@@ -16,7 +16,6 @@
  */
 package org.summerboot.jexpress.security.auth;
 
-
 import org.summerboot.jexpress.boot.config.DeferredLog;
 import org.summerboot.jexpress.security.SecurityUtil;
 
@@ -27,7 +26,6 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
-
 
 /**
  * REF283-V5-03: throttles the failed logins, in the memory of this node (override
@@ -54,39 +52,31 @@ import java.util.function.LongSupplier;
  */
 public class LoginThrottle {
 
-
     protected static final DeferredLog log = DeferredLog.of(LoginThrottle.class);
-
 
     /**
      * a longer user name is cut, the key of a counter must not be as long as the attacker likes
      */
     protected static final int MAX_NAME_LENGTH = 128;
 
-
     protected static final long SWEEP_INTERVAL_MS = 10_000;
-
 
     /**
      * REF283-V6-01: the Retry-After of an attempt that is refused only because the attempts of its key that are still running use up the limit
      */
     protected static final long IN_FLIGHT_RETRY_MS = 1000;
 
-
     /**
      * REF283-V6-02: a full table drops 1/EVICT_FRACTION of its size at once, so the table is not scanned for every new key
      */
     protected static final int EVICT_FRACTION = 16;
 
-
     protected static final long FULL_WARN_INTERVAL_MS = 60_000;
-
 
     /**
      * REF283-V6-02: added to the eviction order of a locked entry, so that it comes after every entry that is not locked
      */
     private static final long LOCKED_ORDER = Long.MAX_VALUE / 2;
-
 
     protected final int maxFailuresPerUser;
     protected final int maxFailuresPerAddress;
@@ -96,16 +86,13 @@ public class LoginThrottle {
     protected final int maxEntries;
     protected final LongSupplier clock;
 
-
     private final ConcurrentHashMap<String, Entry> entries = new ConcurrentHashMap<>();
     private final AtomicLong nextSweepTs = new AtomicLong(0);
     private final AtomicLong nextFullWarnTs = new AtomicLong(0);
     private final Object evictionLock = new Object();
 
-
     private record Candidate(String key, long order) {
     }
-
 
     private static final class Entry {
         private int failures;
@@ -115,11 +102,9 @@ public class LoginThrottle {
         private int locks;
         private long lastTouch;
 
-
         private synchronized long remainingLockMs(long now) {
             return lockedUntil > now ? lockedUntil - now : 0;
         }
-
 
         /**
          * REF283-V6-02: the order in which the entries are given up when the table is full, the smallest first: the entries that are not locked, the one that was not used for the longest time first,
@@ -133,7 +118,6 @@ public class LoginThrottle {
             }
             return lockedUntil > now ? LOCKED_ORDER + lockedUntil : lastTouch;
         }
-
 
         /**
          * REF283-V6-01: reserves an attempt. The attempts that are still running count like the failures that may still come, so the failures and the running attempts never exceed max.
@@ -156,7 +140,6 @@ public class LoginThrottle {
             return 0;
         }
 
-
         /**
          * the attempt ended without a verdict (the directory is down, an error): nothing is counted, its reservation is given back
          *
@@ -169,7 +152,6 @@ public class LoginThrottle {
             }
             return isUsed(now);
         }
-
 
         /**
          * a successful login: the failures of the key start again, the attempts that are still running keep their reservation
@@ -188,11 +170,9 @@ public class LoginThrottle {
             return isUsed(now);
         }
 
-
         private boolean isUsed(long now) {
             return inFlight > 0 || failures > 0 || locks > 0 || lockedUntil > now;
         }
-
 
         /**
          * @return the lock time in ms when this failure starts a lock, otherwise 0
@@ -221,12 +201,10 @@ public class LoginThrottle {
             return lock;
         }
 
-
         private synchronized boolean isIdle(long now, long idleMs) {
             return lockedUntil <= now && now - lastTouch > idleMs;
         }
     }
-
 
     /**
      * @param maxFailuresPerUser    the failures of one user name from one address within the window that lock them, 0 = no limit
@@ -240,7 +218,6 @@ public class LoginThrottle {
         this(maxFailuresPerUser, maxFailuresPerAddress, windowMs, lockMs, maxLockMs, maxEntries, System::currentTimeMillis);
     }
 
-
     protected LoginThrottle(int maxFailuresPerUser, int maxFailuresPerAddress, long windowMs, long lockMs, long maxLockMs, int maxEntries, LongSupplier clock) {
         this.maxFailuresPerUser = Math.max(maxFailuresPerUser, 0);
         this.maxFailuresPerAddress = Math.max(maxFailuresPerAddress, 0);
@@ -251,11 +228,9 @@ public class LoginThrottle {
         this.clock = clock;
     }
 
-
     public boolean isEnabled() {
         return maxFailuresPerUser > 0 || maxFailuresPerAddress > 0;
     }
-
 
     /**
      * Only looks, it does not reserve an attempt, so it cannot decide on a login: use {@link #begin(String, String)} for that.
@@ -276,7 +251,6 @@ public class LoginThrottle {
         }
         return wait;
     }
-
 
     /**
      * REF283-V6-01: a login attempt starts. The attempt reserves its place at the counter of the user name + address and at the counter of the address, so the failures that are counted
@@ -310,7 +284,6 @@ public class LoginThrottle {
         return 0;
     }
 
-
     /**
      * REF283-V6-01: the attempt ended without a verdict (the directory is down, an error): nothing is counted, its reservation is given back
      */
@@ -327,7 +300,6 @@ public class LoginThrottle {
         }
     }
 
-
     /**
      * count a failed login (a wrong password or an unknown user name), it also ends the attempt that was started with {@link #begin}
      */
@@ -343,7 +315,6 @@ public class LoginThrottle {
             countFailure(addressKey(address), maxFailuresPerAddress, now, "address", null, address);
         }
     }
-
 
     /**
      * a successful login clears the counter of the user name and the address, the counter of the address stays (a valid account of the attacker must not reset it);
@@ -362,7 +333,6 @@ public class LoginThrottle {
         }
     }
 
-
     /**
      * @return the number of the tracked keys
      */
@@ -370,12 +340,10 @@ public class LoginThrottle {
         return entries.size();
     }
 
-
     private long remaining(String key, long now) {
         Entry e = entries.get(key);
         return e == null ? 0 : e.remainingLockMs(now);
     }
-
 
     private void countFailure(String key, int max, long now, String type, String username, String address) {
         long[] started = new long[1];
@@ -395,7 +363,6 @@ public class LoginThrottle {
         sweep(now, false);
     }
 
-
     private void sweep(long now, boolean force) {
         long next = nextSweepTs.get();
         if (!force && (now < next || !nextSweepTs.compareAndSet(next, now + SWEEP_INTERVAL_MS))) {
@@ -406,7 +373,6 @@ public class LoginThrottle {
             entries.computeIfPresent(key, (k, e) -> e.isIdle(now, idleMs) ? null : e); // atomic: an entry that was just reserved is not removed
         }
     }
-
 
     /**
      * REF283-V6-01
@@ -426,11 +392,9 @@ public class LoginThrottle {
         return wait[0];
     }
 
-
     private void giveBack(String key, long now) {
         entries.computeIfPresent(key, (k, e) -> e.release(now) ? e : null);
     }
-
 
     /**
      * REF283-V6-02: the table is full. A new key is never left untracked (an attacker could fill the table, and then guess without being counted): the entries that have no attempt running are dropped,
@@ -451,7 +415,6 @@ public class LoginThrottle {
             return entries.size() < maxEntries || evict(now);
         }
     }
-
 
     private boolean evict(long now) {
         List<Candidate> candidates = new ArrayList<>(entries.size());
@@ -495,7 +458,6 @@ public class LoginThrottle {
         return dropped > 0;
     }
 
-
     private void warnTableFull(long now, String message) {
         long next = nextFullWarnTs.get();
         if (now >= next && nextFullWarnTs.compareAndSet(next, now + FULL_WARN_INTERVAL_MS)) {
@@ -503,16 +465,13 @@ public class LoginThrottle {
         }
     }
 
-
     private static String truncate(String s) {
         return s.length() > MAX_NAME_LENGTH ? s.substring(0, MAX_NAME_LENGTH) : s;
     }
 
-
     private static String userKey(String username, String address) {
         return "u\u0000" + truncate(SecurityUtil.normalizeLoginName(username)) + "\u0000" + address; // REF283-V6-02
     }
-
 
     private static String addressKey(String address) {
         return "a\u0000" + address;

@@ -146,7 +146,6 @@ public class ConfigurationMonitor implements FileAlterationListener {
         BackOffice.execute(configFolderWatcher);
     }
 
-
     protected void initPauseStatus(Path folderPath) {
         File folder = folderPath.toFile();
         File pauseFile = Paths.get(folder.getAbsolutePath(), BootConstants.FILE_PAUSE).toFile();
@@ -163,7 +162,6 @@ public class ConfigurationMonitor implements FileAlterationListener {
     private boolean isPauseFile(File file) {
         return BootConstants.FILE_PAUSE.equals(file.getName());
     }
-
 
     @Override
     public void onStart(FileAlterationObserver fao) {

@@ -27,7 +27,6 @@ import java.util.List;
  */
 public interface HealthChecker<T extends Object> extends Comparable<Object> {
 
-
     List<Err> ping(T... param);
 
     default InspectionType inspectionType() {

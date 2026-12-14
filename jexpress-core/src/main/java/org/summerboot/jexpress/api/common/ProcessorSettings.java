@@ -76,7 +76,6 @@ public class ProcessorSettings {
 
         protected List<String> protectDataFieldsFromLogging;
 
-
         public void removeDuplicates() {
             if (protectDataFieldsFromLogging != null) {
                 protectDataFieldsFromLogging = protectDataFieldsFromLogging.stream().distinct().collect(Collectors.toList());

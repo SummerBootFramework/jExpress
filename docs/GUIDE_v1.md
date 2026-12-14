@@ -327,7 +327,8 @@ public class MyController extends BootController {
 }
 ```
 
-> REF283-V5-D1: `@PermitAll` and `@DenyAll` also work on the controller class (the annotation of the method wins), `@Anonymous` marks a method that is public on purpose, and `security.defaultDeny=true` denies a method that has none of them. See `GUIDE.md` section 8.4.
+> REF283-V5-D1: `@PermitAll` and `@DenyAll` also work on the controller class (the annotation of the method wins), `@Anonymous` marks a method that is public on purpose, and
+> `security.defaultDeny=true` denies a method that has none of them. See `GUIDE.md` section 8.4.
 
 **step 2 — implement an Authenticator:**
 
@@ -449,7 +450,7 @@ Key new sections in `etc/boot.ini`:
 # 5.2 Security Settings: message digest #
 #########################################
 ## SHA3-256 (default), SHA3-384, SHA3-512, SHA-256, SHA-384, SHA-512
-#algorithm.Messagedigest=SHA3-256
+#algorithm.MessageDigest=SHA3-256
 ###################################################################
 # 5.3 Security Settings: asymmetric key                          #
 ###################################################################
@@ -709,12 +710,12 @@ No code changes required — just update `cfg_smtp.properties`.
 
 The SMTP AUTH credentials and the alerts (they can contain configuration dumps) must not travel in clear text. A key that is missing or blank gets the secure value (REF283-19.2):
 
-| Key                                 | Default | Meaning                                                                                              |
-|-------------------------------------|---------|------------------------------------------------------------------------------------------------------|
-| `mail.smtp.starttls.enable`         | `true`  | Upgrade the connection with STARTTLS (not needed when `mail.smtp.ssl.enable=true`)                    |
-| `mail.smtp.starttls.required`       | `true`  | Refuse to send when the server does not offer STARTTLS, so a man in the middle cannot strip it       |
-| `mail.smtp.ssl.enable`              | off     | `true`: TLS from the first byte (implicit TLS, usually port 465)                                     |
-| `mail.smtp.ssl.checkserveridentity` | `true`  | The server certificate must match `mail.smtp.host` (the JavaMail default is `false`)                 |
+| Key                                 | Default | Meaning                                                                                        |
+|-------------------------------------|---------|------------------------------------------------------------------------------------------------|
+| `mail.smtp.starttls.enable`         | `true`  | Upgrade the connection with STARTTLS (not needed when `mail.smtp.ssl.enable=true`)             |
+| `mail.smtp.starttls.required`       | `true`  | Refuse to send when the server does not offer STARTTLS, so a man in the middle cannot strip it |
+| `mail.smtp.ssl.enable`              | off     | `true`: TLS from the first byte (implicit TLS, usually port 465)                               |
+| `mail.smtp.ssl.checkserveridentity` | `true`  | The server certificate must match `mail.smtp.host` (the JavaMail default is `false`)           |
 
 - A server without STARTTLS (e.g. a plain relay on port 25) fails to send. Enable TLS on the server, or set `mail.smtp.starttls.enable=false` explicitly, which logs a security warning at startup.
 - A warning is also logged for `mail.smtp.starttls.required=false`, `mail.smtp.ssl.checkserveridentity=false` and `mail.smtp.ssl.trust=*`.
@@ -1006,14 +1007,16 @@ Jedis (Redis) is a provided dependency. Add it to your app's dependencies if nee
 
 ### 18.1 URL Sanitizer
 
-Requests with illegal characters or path traversal in the URL are automatically rejected with **400 Bad Request** (a path that decodes to a control character, such as `%0d%0a` which would forge access-log lines, is rejected too, REF283-19.4):
+Requests with illegal characters or path traversal in the URL are automatically rejected with **400 Bad Request** (a path that decodes to a control character, such as `%0d%0a` which would forge
+access-log lines, is rejected too, REF283-19.4):
 
 ```
 /../../../../windows/win.ini?q=<script>alert(1)</script>   → 400
 /?action:%{(new java.lang.ProcessBuilder(...)).start()}    → 400
 ```
 
-Only the path is sanitized. The query string is passed on as it is (it is not HTML-encoded, REF283-D7): a parameter value is plain data, encode it where you write it into HTML. A malformed escape such as `%zz` is rejected with `400`.
+Only the path is sanitized. The query string is passed on as it is (it is not HTML-encoded, REF283-D7): a parameter value is plain data, encode it where you write it into HTML. A malformed escape such
+as `%zz` is rejected with `400`.
 
 `UrlSanitizer.cleanUrl(String url)` returns:
 
@@ -1024,13 +1027,15 @@ public record UrlSanitized(String cleanPath, String cleanQuery, String cleanedUR
 
 ### 18.2 Caller Address Filter
 
-Whitelist/blacklist of the caller address (HTTP and gRPC), of the request (`Method+Path`, e.g. `GET/service1/action1/x`) and of a JWT claim (`jwt.filter.*`). An entry is a fixed value or a regex (REF283-19.3):
+Whitelist/blacklist of the caller address (HTTP and gRPC), of the request (`Method+Path`, e.g. `GET/service1/action1/x`) and of a JWT claim (`jwt.filter.*`). An entry is a fixed value or a regex
+(REF283-19.3):
 
-- **Whitelist**: the target must equal an entry or match an entry **entirely**. `10\\.0\\.0\\.5` accepts only 10.0.0.5, write `192\\.168\\.1\\..*` for a prefix and `GET/service1/.*` for a method and path prefix. `acme` does not accept `evilacme`.
+- **Whitelist**: the target must equal an entry or match an entry **entirely**. `10\\.0\\.0\\.5` accepts only 10.0.0.5, write `192\\.168\\.1\\..*` for a prefix and `GET/service1/.*` for a method and
+  path prefix. `acme` does not accept `evilacme`.
 - **Blacklist**: the target is blocked when it equals an entry or an entry is found anywhere in it (`/admin` blocks `GET/x/admin/y`), a partial match can only block more.
 - A whitelisted target is still checked against the blacklist.
-- `CallerAddress.option` selects the address that is filtered: `HostAddress` (default) is the plain IP such as `10.0.0.5`; `String` is `InetSocketAddress.toString()` such as `/10.0.0.5:54321`, then a whitelist entry must match all of it
-  (e.g. `/10\\.0\\.0\\.5:\\d+`). The other values are `HostString`, `HostName`, `AddressString`, `AddrHostName` and `CanonicalHostName`.
+- `CallerAddress.option` selects the address that is filtered: `HostAddress` (default) is the plain IP such as `10.0.0.5`; `String` is `InetSocketAddress.toString()` such as `/10.0.0.5:54321`, then a
+  whitelist entry must match all of it (e.g. `/10\\.0\\.0\\.5:\\d+`). The other values are `HostString`, `HostName`, `AddressString`, `AddrHostName` and `CanonicalHostName`.
 
 ```properties
 # cfg_nio.properties
@@ -1113,11 +1118,14 @@ with JDK the groups are applied per engine).
 
 ### 18.7 Sensitive Headers in the Request Log (`logging.http.sensitiveHeaders`)
 
-When verbose header logging is on (`nio.server.verbose.aspect.ReqHeader` / `nio.server.verbose.aspect.RespHeader`), the values of the headers listed in `logging.http.sensitiveHeaders` (boot.conf, section 5.7 "Security Settings: logging
-and data protection") are replaced with `naming.logging.protectedContentReplaceWith` (default `***`) in `1.client_req.headers` and `3.server_resp.headers`, in the FATAL error log, and in the response headers of
+When verbose header logging is on (`nio.server.verbose.aspect.ReqHeader` / `nio.server.verbose.aspect.RespHeader`), the values of the headers listed in `logging.http.sensitiveHeaders` (boot.conf,
+section 5.7 "Security Settings: logging
+and data protection") are replaced with `naming.logging.protectedContentReplaceWith` (default `***`) in `1.client_req.headers` and `3.server_resp.headers`, in the FATAL error log, and in the response
+headers of
 the HTTP RPC calls (`rpc.3resp` memo).
 
-- Default: `Authorization, Proxy-Authorization, Cookie, Set-Cookie, X-API-KEY, X-AuthToken`; CSV of header names, case-insensitive. `X-AuthToken` carries the JWT of the login response. Add the custom credential headers of your application.
+- Default: `Authorization, Proxy-Authorization, Cookie, Set-Cookie, X-API-KEY, X-AuthToken`; CSV of header names, case-insensitive. `X-AuthToken` carries the JWT of the login response. Add the custom
+  credential headers of your application.
 - Empty (`logging.http.sensitiveHeaders=`): no header is masked, a warning is logged at startup.
 - The original headers are not changed. Debug mode (`BootConstants.isDebugMode()`) still logs everything.
 - The request and response bodies of the RPC calls (`rpc.2req.body`, `rpc.4resp.body` memos) are logged as before.
@@ -1134,13 +1142,16 @@ sent as `%25`) is rejected with `400`, the same default as `StrictHttpFirewall` 
 ### 18.9 Generated Keys
 
 The first start generates the key material of the cfg files next to them with a new key pair, so every deployment has its own private key and nothing is published with jExpress:
-`keystore.p12` / `truststore.p12` for TLS and `jwt_private.key` / `jwt_public.key` for JWT, all with the password `changeit` and the same aliases as always (`server1_2048.jexpress.org` ... `server3_4096.jexpress.org`).
+`keystore.p12` / `truststore.p12` for TLS and `jwt_private.key` / `jwt_public.key` for JWT, all with the password `changeit` and the same aliases as always (`server1_2048.jexpress.org` ...
+`server3_4096.jexpress.org`).
 
 - Every certificate of `keystore.p12` has the SAN DNS `localhost` and IP `127.0.0.1`, so local clients verify the host name. They are self-signed and valid for 10 years.
 - A trust store is built from the `keystore.p12` in the same folder, so it trusts exactly the generated certificates. An existing file is never replaced.
-- The password `changeit` is only a default: for production, replace the files with your own (e.g. `keytool -genkeypair -alias server -keyalg RSA -keysize 3072 -validity 365 -storetype PKCS12 -keystore keystore.p12 -dname "CN=localhost" -ext san=dns:localhost`,
+- The password `changeit` is only a default: for production, replace the files with your own (e.g.
+  `keytool -genkeypair -alias server -keyalg RSA -keysize 3072 -validity 365 -storetype PKCS12 -keystore keystore.p12 -dname "CN=localhost" -ext san=dns:localhost`,
   and the `openssl` steps in the comment of `jwt.asymmetric.SigningKeyFile` for the JWT key pair) and change the password.
-- Config folders created by an earlier 2.8.3 snapshot or older may still hold the published sample files: delete `keystore*.p12`, `truststore*.p12` and `jwt_*.key` there, and the next start generates new ones.
+- Config folders created by an earlier 2.8.3 snapshot or older may still hold the published sample files: delete `keystore*.p12`, `truststore*.p12` and `jwt_*.key` there, and the next start generates
+  new ones.
 
 ---
 

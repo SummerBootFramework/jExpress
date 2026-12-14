@@ -17,7 +17,6 @@
 
 package org.summerboot.jexpress.util.format;
 
-
 import org.jspecify.annotations.NonNull;
 import org.summerboot.jexpress.api.common.Err;
 import org.summerboot.jexpress.api.common.ServiceError;

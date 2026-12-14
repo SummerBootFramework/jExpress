@@ -18,7 +18,6 @@
 
 package org.summerboot.jexpress.security.token.jwt.jjwt;
 
-
 import io.jsonwebtoken.security.SecureDigestAlgorithm;
 import io.jsonwebtoken.security.SecureRequest;
 import io.jsonwebtoken.security.SecurityException;

@@ -17,7 +17,7 @@
 
 package org.summerboot.jexpress.security.token.jwt.issuer;
 
-import org.summerboot.jexpress.security.EncryptorUtil;
+import org.summerboot.jexpress.security.EncryptionUtil;
 
 import java.io.File;
 import java.security.PublicKey;
@@ -46,7 +46,7 @@ public class StaticKeyProvider implements JwtKeyProvider {
             File file = c.file();
             PublicKey key;
             try {
-                key = EncryptorUtil.loadPublicKey(EncryptorUtil.detectPublicKeyFileType(file), file);
+                key = EncryptionUtil.loadPublicKey(EncryptionUtil.detectPublicKeyFileType(file), file);
             } catch (Exception ex) {
                 throw new IllegalArgumentException("Invalid public key file " + file + ": " + ex.getMessage(), ex);
             }

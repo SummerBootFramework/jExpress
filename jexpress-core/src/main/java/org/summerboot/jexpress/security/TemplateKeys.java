@@ -16,7 +16,6 @@
  */
 package org.summerboot.jexpress.security;
 
-
 import org.bouncycastle.asn1.x500.X500Name;
 import org.bouncycastle.asn1.x509.BasicConstraints;
 import org.bouncycastle.asn1.x509.ExtendedKeyUsage;
@@ -63,7 +62,6 @@ import java.util.List;
 import java.util.Properties;
 import java.util.Set;
 
-
 /**
  * REF283-19.6: the key material of the template folder is not shipped any more. When the first start needs one of these files, it is generated here with a
  * new key pair, so no two deployments share a private key, and no private key is published with jExpress.
@@ -81,7 +79,6 @@ import java.util.Set;
  */
 public final class TemplateKeys {
 
-
     /**
      * test.p12.password of application-test.properties in the template folder, the file {@code GrpcTestHelper} reads too (default changeit)
      *
@@ -89,13 +86,11 @@ public final class TemplateKeys {
      */
     public static final String PASSWORD = readPassword();
 
-
     public static final String KEYSTORE = "keystore.p12";
     public static final String TRUSTSTORE = "truststore.p12";
     public static final String TRUSTSTORE_SERVER1_ONLY = "truststore_empty.p12";
     public static final String JWT_PRIVATE = "jwt_private.key";
     public static final String JWT_PUBLIC = "jwt_public.key";
-
 
     public static final String KEYSTORE_ML_KEM = "keystore_ml-kem-1024.p12";
     public static final String TRUSTSTORE_ML_KEM = "truststore_ml-kem-1024.p12";
@@ -104,12 +99,10 @@ public final class TemplateKeys {
     public static final String ML_KEM_ALIAS = "server1_ml-kem-1024.jexpress.org";
     public static final String ML_KEM_CA_ALIAS = "mlkem-ca.jexpress.org";
 
-
     private static final Set<String> TEMPLATES = Set.of(KEYSTORE, TRUSTSTORE, TRUSTSTORE_SERVER1_ONLY, JWT_PRIVATE, JWT_PUBLIC,
             KEYSTORE_ML_KEM, TRUSTSTORE_ML_KEM, JWT_PRIVATE_ML_KEM, JWT_PUBLIC_ML_KEM);
     private static final long VALID_DAYS = 3650L;
     private static final SecureRandom RANDOM = new SecureRandom();
-
 
     private TemplateKeys() {
     }
@@ -123,14 +116,12 @@ public final class TemplateKeys {
         return password;
     }
 
-
     /**
      * @return true if the template file is generated here, instead of being copied from the template folder
      */
     public static boolean isKeyTemplate(String srcFileName) {
         return TEMPLATES.contains(srcFileName);
     }
-
 
     /**
      * Generates the file the template stands for. It does nothing if the target exists.
@@ -160,7 +151,6 @@ public final class TemplateKeys {
         return target;
     }
 
-
     private static Path siblingOf(Path target, String name) throws Exception {
         Path sibling = target.resolveSibling(name);
         if (!Files.exists(sibling)) {
@@ -169,9 +159,7 @@ public final class TemplateKeys {
         return sibling;
     }
 
-
     // ---- RSA TLS ----
-
 
     private static KeyStore rsaKeyStore() throws Exception {
         KeyStore ks = newKeyStore();
@@ -186,7 +174,6 @@ public final class TemplateKeys {
         }
         return ks;
     }
-
 
     private static X509Certificate rsaCertificate(KeyPair kp, String alias, String host) throws Exception {
         X500Name name = new X500Name("EMAILADDRESS=admin@jexpress.org, CN=" + alias + ", OU=jExpress.org, O=summerboot.org, L=Toronto, ST=Ontario, C=CA");
@@ -203,7 +190,6 @@ public final class TemplateKeys {
         return new JcaX509CertificateConverter().getCertificate(builder.build(signer));
     }
 
-
     private static KeyStore trustStoreOf(Path keyStoreFile, String aliasPrefix) throws Exception {
         KeyStore source = loadStore(keyStoreFile);
         KeyStore trust = newKeyStore();
@@ -215,16 +201,14 @@ public final class TemplateKeys {
         return trust;
     }
 
-
     // ---- JWT RSA ----
-
 
     private static void createRsaJwtKey(Path target, String srcFileName) throws Exception {
         Path privateFile = target.resolveSibling(JWT_PRIVATE);
         Path publicFile = target.resolveSibling(JWT_PUBLIC);
         boolean wantPrivate = JWT_PRIVATE.equals(srcFileName);
         if (!wantPrivate && Files.exists(privateFile)) {// the key pair is already there, only its public key is missing
-            PrivateKey privateKey = EncryptorUtil.loadPrivateKey(privateFile.toFile(), PASSWORD.toCharArray());
+            PrivateKey privateKey = EncryptionUtil.loadPrivateKey(privateFile.toFile(), PASSWORD.toCharArray());
             if (!(privateKey instanceof RSAPrivateCrtKey rsa)) {
                 throw new IllegalStateException(privateFile + " is not an RSA key, cannot derive " + target);
             }
@@ -248,9 +232,7 @@ public final class TemplateKeys {
         }
     }
 
-
     // ---- ML-KEM ----
-
 
     private static KeyStore mlKemKeyStore() throws Exception {
         Provider bc = new BouncyCastleProvider();
@@ -258,12 +240,10 @@ public final class TemplateKeys {
         kemGenerator.initialize(MLKEMParameterSpec.ml_kem_1024);
         KeyPair kem = kemGenerator.generateKeyPair();
 
-
         // ML-KEM cannot sign, so its certificate is issued by a new ML-DSA-87 CA
         KeyPairGenerator caGenerator = KeyPairGenerator.getInstance("ML-DSA", bc);
         caGenerator.initialize(MLDSAParameterSpec.ml_dsa_87);
         KeyPair ca = caGenerator.generateKeyPair();
-
 
         ContentSigner signer = new JcaContentSignerBuilder("ML-DSA-87").setProvider(bc).build(ca.getPrivate());
         X500Name caName = new X500Name("CN=" + ML_KEM_CA_ALIAS);
@@ -272,12 +252,10 @@ public final class TemplateKeys {
         X509Certificate kemCert = converter.getCertificate(new JcaX509v3CertificateBuilder(caName, serial(), notBefore(), notAfter(),
                 new X500Name("CN=" + ML_KEM_ALIAS), kem.getPublic()).build(signer));
 
-
         KeyStore ks = newKeyStore();
         ks.setKeyEntry(ML_KEM_ALIAS, kem.getPrivate(), PASSWORD.toCharArray(), new Certificate[]{kemCert, caCert});
         return ks;
     }
-
 
     private static KeyStore mlKemTrustStore(Path keyStoreFile) throws Exception {
         Certificate[] chain = loadStore(keyStoreFile).getCertificateChain(ML_KEM_ALIAS);
@@ -287,10 +265,9 @@ public final class TemplateKeys {
         return trust;
     }
 
-
     private static void createMlKemJwtKey(Path target, String srcFileName) throws Exception {
         char[] password = PASSWORD.toCharArray();
-        KeyPair kp = EncryptorUtil.loadKeyPair(EncryptorUtil.KeyFileType.PKCS12, siblingOf(target, KEYSTORE_ML_KEM).toFile(), password, ML_KEM_ALIAS, PASSWORD.toCharArray());
+        KeyPair kp = EncryptionUtil.loadKeyPair(EncryptionUtil.KeyFileType.PKCS12, siblingOf(target, KEYSTORE_ML_KEM).toFile(), password, ML_KEM_ALIAS, PASSWORD.toCharArray());
         if (JWT_PRIVATE_ML_KEM.equals(srcFileName)) {
             writePrivateKey(target, kp.getPrivate());
         } else {
@@ -298,16 +275,13 @@ public final class TemplateKeys {
         }
     }
 
-
     // ---- files ----
-
 
     private static KeyStore newKeyStore() throws Exception {
         KeyStore ks = KeyStore.getInstance("PKCS12");
         ks.load(null, null);
         return ks;
     }
-
 
     private static KeyStore loadStore(Path file) throws Exception {
         KeyStore ks = KeyStore.getInstance("PKCS12");
@@ -317,13 +291,11 @@ public final class TemplateKeys {
         return ks;
     }
 
-
     private static void writeStore(Path target, KeyStore ks) throws Exception {
         try (OutputStream out = Files.newOutputStream(target)) {
             ks.store(out, PASSWORD.toCharArray());
         }
     }
-
 
     private static void writePublicKey(Path target, PublicKey publicKey) throws IOException {
         try (Writer out = Files.newBufferedWriter(target); JcaPEMWriter pem = new JcaPEMWriter(out)) {
@@ -331,14 +303,12 @@ public final class TemplateKeys {
         }
     }
 
-
     private static void writePrivateKey(Path target, PrivateKey privateKey) throws Exception {
         var encryptor = new JceOpenSSLPKCS8EncryptorBuilder(PKCS8Generator.AES_256_CBC).setPassword(PASSWORD.toCharArray()).setProvider(new BouncyCastleProvider()).build();
         try (Writer out = Files.newBufferedWriter(target); JcaPEMWriter pem = new JcaPEMWriter(out)) {
             pem.writeObject(new JcaPKCS8Generator(privateKey, encryptor));
         }
     }
-
 
     /**
      * best effort, the file system may not support it
@@ -351,21 +321,17 @@ public final class TemplateKeys {
         f.setWritable(true, true);
     }
 
-
     private static BigInteger serial() {
         return new BigInteger(127, RANDOM).add(BigInteger.ONE);
     }
-
 
     private static Date notBefore() {
         return new Date(System.currentTimeMillis() - 86_400_000L);
     }
 
-
     private static Date notAfter() {
         return new Date(System.currentTimeMillis() + VALID_DAYS * 86_400_000L);
     }
-
 
     /**
      * @return the names of the files generated here

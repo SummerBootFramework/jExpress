@@ -189,7 +189,7 @@ public final class SampleKeys {
      */
     public static List<String> findInKeyStoreFile(String path, char[] password, String alias) {
         try (InputStream in = new FileInputStream(path)) {
-            KeyStore keyStore = EncryptorUtil.getKeystoreInstance();
+            KeyStore keyStore = EncryptionUtil.getKeystoreInstance();
             keyStore.load(in, password);
             return findInKeyStore(keyStore, alias);
         } catch (Exception ex) {

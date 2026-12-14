@@ -17,7 +17,6 @@
 
 package org.summerboot.jexpress.infra.websocket.stomp;
 
-
 import io.netty.buffer.ByteBuf;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.handler.codec.http.websocketx.TextWebSocketFrame;

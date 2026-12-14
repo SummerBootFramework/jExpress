@@ -42,7 +42,6 @@ public class AdditionalJsonFields {
         additionalFields.computeIfAbsent(key, k -> value);
     }
 
-
     /*@JsonTypeInfo(
             use = JsonTypeInfo.Id.CLASS,
             include = JsonTypeInfo.As.PROPERTY,

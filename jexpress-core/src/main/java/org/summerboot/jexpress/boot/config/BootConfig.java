@@ -27,7 +27,7 @@ import org.summerboot.jexpress.annotation.config.ConfigFilename;
 import org.summerboot.jexpress.annotation.config.ConfigHeader;
 import org.summerboot.jexpress.boot.BootConstants;
 import org.summerboot.jexpress.infra.netty.util.AbortPolicyWithReport;
-import org.summerboot.jexpress.security.EncryptorUtil;
+import org.summerboot.jexpress.security.EncryptionUtil;
 import org.summerboot.jexpress.security.ssl.SslUtil;
 import org.summerboot.jexpress.util.concurrent.EmptyBlockingQueue;
 import org.summerboot.jexpress.util.concurrent.NamedDefaultThreadFactory;
@@ -345,7 +345,7 @@ public abstract class BootConfig implements JExpressConfig {
         if (isEncrypted) {
             if (valueInCfgFile.startsWith(ENCRYPTED_WARPER_PREFIX + "(") && valueInCfgFile.endsWith(")")) {
                 try {
-                    valueInCfgFile = EncryptorUtil.decrypt(valueInCfgFile, true);
+                    valueInCfgFile = EncryptionUtil.decrypt(valueInCfgFile, true);
                 } catch (GeneralSecurityException ex) {
                     throw new IllegalArgumentException("Failed to decrypt", ex);
                 }

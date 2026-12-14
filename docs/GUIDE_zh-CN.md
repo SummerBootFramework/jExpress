@@ -75,7 +75,6 @@ PDF 与模板能力已拆分到 `jexpress-pdf`（见 ADR-0001），仅在需要�
 ```java
 import org.summerboot.jexpress.boot.SummerApplication;
 
-
 public class Main {
     public static void main(String[] args) {
         SummerApplication.run();
@@ -195,18 +194,25 @@ public class Main {
 
 ### 8.3 LDAP 密码方案（REF283-V5-04）
 
-- `ldap.PasswordAlgorithm`（默认 `PBKDF2-SHA256`）是 `LdapAgent.createUser/changePassword/generateSSHA` 写入 `userPassword` 的方案，目录服务必须支持：
-  `PBKDF2-SHA256` / `PBKDF2-SHA512`（`{PBKDF2-SHA256}iterations$salt$hash`，OpenLDAP `pw-pbkdf2` 模块）或 `SSHA512` / `SSHA384` / `SSHA256`（加盐 SHA-2：389-DS、OpenDJ、OpenLDAP `pw-sha2`）
+- `LdapAgent.createUser/changePassword/generateSSHA` 写入 `userPassword` 的方案是每个 `LdapAgent` 实例自己的设置，目录服务必须支持：
+  `PBKDF2-SHA256` / `PBKDF2-SHA512`（`{PBKDF2-SHA256}iterationssalthash`，OpenLDAP `pw-pbkdf2` 模块）或 `SSHA512` / `SSHA384` / `SSHA256`（加盐 SHA-2：389-DS、OpenDJ、OpenLDAP `pw-sha2`）
+    - `new LdapAgent(cfg, baseDN, isAD, tenantGroupName, passwordAlgorithm)` 为该实例指定。没有该参数的构造函数和空值使用 `AuthConfig.DEFAULT_LDAP_PASSWORD_ALGORITHM`，
+      即 `boot.conf` 的 `algorithm.PasswordDigest`（5.2 节，默认 `PBKDF2-SHA256`，启动时读取一次）
+    - `LdapAgent.build()` 使用 auth cfg 文件的 `ldap.PasswordAlgorithm`（默认为空 = 使用 `boot.conf` 的值）
+    - `createUser` / `changePassword` 的 `algorithm` 参数只对本次调用生效，为空则用该实例的算法。`agent.generateSSHA(password)` 使用该实例的算法，
+      静态方法 `LdapAgent.generateSSHA(password, algorithm)` 使用给定的算法（为空 = `boot.conf` 的值）
 - `SSHA`（SHA-1）、`SMD5`（MD5）和其他 JDK 摘要（如以前的默认值 `SHA3-256`，没有目录服务能校验它）仍可使用，并输出告警。目录中已有的哈希不会改变
 
 ### 8.4 接口访问控制（REF283-V5-D1）
 
-- 四个注解决定谁能调用 `@Controller` 方法，可写在方法上或类上：`@RolesAllowed`（拥有其中一个角色的调用方）、`@PermitAll`（已登录且拥有任一已声明角色的调用方）、`@DenyAll`（任何人都不行：没有有效 token 返回 401，有 token 返回 403）、
+- 四个注解决定谁能调用 `@Controller` 方法，可写在方法上或类上：`@RolesAllowed`（拥有其中一个角色的调用方）、`@PermitAll`（已登录且拥有任一已声明角色的调用方）、`@DenyAll`（任何人都不行：没有有效 token 返回
+  401，有 token 返回 403）、
   `@Anonymous`（`org.summerboot.jexpress.annotation.rest.Anonymous`：有意公开，不需要 token）。同一个方法或同一个类上只允许其中一个，否则应用无法启动
 - 方法上的注解优先于类上的注解。类上的注解对该类中没有自己注解的所有方法生效，包括继承来的方法。类级注解取控制器类自身的，没有则取最近一个带注解的父类的。
   例：类上写 `@DenyAll` 整体锁定，某个方法上写 `@RolesAllowed("Admin")` 或 `@Anonymous` 单独开放
 - 方法上和类上都没有这四个注解时，方法是公开的（文档化的默认行为：不检查 token）。启动时会用一条警告列出这类方法，想公开的请标 `@Anonymous`
-- `security.defaultDeny`（boot.conf 第 5.8 节，默认 `false`，启动时读取）：`true` 时，没有这四个注解的方法按 `@DenyAll` 拒绝。`BootController` 的登录、登出和一次性 token 方法已标 `@Anonymous`，覆盖它们的应用要给覆盖的方法也标上。
+- `security.defaultDeny`（boot.conf 第 5.8 节，默认 `false`，启动时读取）：`true` 时，没有这四个注解的方法按 `@DenyAll` 拒绝。`BootController` 的登录、登出和一次性 token 方法已标 `@Anonymous`
+  ，覆盖它们的应用要给覆盖的方法也标上。
   先给启动清单里的每个方法补上注解，再开启
 - 从旧版本升级：控制器类上的 `@PermitAll`、`@DenyAll` 以前被忽略（方法是公开的），现在生效；父类控制器上的类级 `@RolesAllowed` 现在也作用于子类
 

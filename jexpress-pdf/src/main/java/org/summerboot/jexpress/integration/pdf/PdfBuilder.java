@@ -16,7 +16,6 @@
  */
 package org.summerboot.jexpress.integration.pdf;
 
-
 import com.google.protobuf.ByteString;
 import com.openhtmltopdf.util.XRLog;
 import org.apache.logging.log4j.Level;

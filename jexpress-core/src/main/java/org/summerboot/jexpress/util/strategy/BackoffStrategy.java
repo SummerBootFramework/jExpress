@@ -96,7 +96,6 @@ public record BackoffStrategy(
             case LINEAR -> getInitialInterval() + (long) (attempt * getStep());// Linear formula: initial + (attempt * factor)
         };
 
-
         // get upper limit
         long cappedDelay = Math.min(baseDelay, getMaxInterval());
         return applyJitter(cappedDelay, targetTimeUnit);

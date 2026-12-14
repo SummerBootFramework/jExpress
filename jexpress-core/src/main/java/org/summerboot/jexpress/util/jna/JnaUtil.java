@@ -75,7 +75,6 @@ public class JnaUtil {
         int memfd_create(String name, int flags);
     }
 
-
     private static final int MFD_CLOEXEC = 0x0001;   // Automatically close on exec to prevent descriptor leaks to child processes
 
     /**

@@ -46,7 +46,6 @@ import java.util.Objects;
 import java.util.TimeZone;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-
 /**
  * @param <T> Success (JSON) result type
  * @author Changski Tie Zheng Zhang 张铁铮, 魏泽北, 杜旺财, 杜富贵
@@ -97,7 +96,6 @@ public class RpcResult<T> implements AutoCloseable {
         } catch (Exception ignored) {
         }
     }
-
 
     enum ContentType {JSON, XML, OTHER}
 
@@ -413,7 +411,6 @@ public class RpcResult<T> implements AutoCloseable {
                 return null;
             }
 
-
             if (!remoteSuccess && context != null && ret instanceof ServiceErrorConvertible errorResponse) {
                 if (errorResponse.isSingleError()) {
                     context.error(errorResponse.toServiceError(httpStatus));
@@ -430,7 +427,6 @@ public class RpcResult<T> implements AutoCloseable {
         }
         return ret;
     }
-
 
     /**
      * Internal class to handle closing of streaming InputStream when RpcResult is garbage collected.

@@ -67,7 +67,6 @@ import java.util.concurrent.TimeUnit;
 @Singleton
 public abstract class BootAuthenticator implements Authenticator {
 
-
     @Inject(optional = true)
     protected AuthenticatorListener authenticatorListener;
 
@@ -153,7 +152,6 @@ public abstract class BootAuthenticator implements Authenticator {
         }
         return remote == null ? "unknown" : remote.toString();
     }
-
 
     /**
      * REF283-V5-03: a failed login is answered after at least login.failure.minDuration.milliseconds, whatever the reason: the directory answers an unknown user name faster than a wrong password
@@ -573,7 +571,6 @@ public abstract class BootAuthenticator implements Authenticator {
     }
 
     public static final String ERROR = "Bearer Authorization Failed: ";
-
 
     @Override
     public String oneTimeTokenAuthenticate(String wsURI, String jwt, SessionContext context) {

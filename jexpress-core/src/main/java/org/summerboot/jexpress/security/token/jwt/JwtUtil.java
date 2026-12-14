@@ -30,7 +30,7 @@ import io.jsonwebtoken.security.MacAlgorithm;
 import io.jsonwebtoken.security.SignatureAlgorithm;
 import org.bouncycastle.operator.OperatorCreationException;
 import org.summerboot.jexpress.boot.BackOffice;
-import org.summerboot.jexpress.security.EncryptorUtil;
+import org.summerboot.jexpress.security.EncryptionUtil;
 import org.summerboot.jexpress.security.token.jwt.jjwt.Jackson3Deserializer;
 import org.summerboot.jexpress.security.token.jwt.jjwt.Jackson3Serializer;
 import org.summerboot.jexpress.security.token.jwt.jjwt.MlDsaJwsAlgorithm;
@@ -76,14 +76,14 @@ public class JwtUtil {
         //File rootFolder = cfgFile.getParentFile().getParentFile();
         if (privateKeyFile != null) {
             //createIfNotExist(JWT_PRIVATE_KEY_FILE, JWT_PRIVATE_KEY_FILE); throw new UnsupportedOperationException(ERROR_NO_CFG);
-            jwtSigningKey = EncryptorUtil.loadPrivateKey(privateKeyFile, privateKeyPwd == null ? null : privateKeyPwd.toCharArray()); // null or empty: unencrypted key
+            jwtSigningKey = EncryptionUtil.loadPrivateKey(privateKeyFile, privateKeyPwd == null ? null : privateKeyPwd.toCharArray()); // null or empty: unencrypted key
         }
         // 3. try asymmetric parser (public) key, overrides symmetric parser key if both are provided
         if (publicKeyFile != null) {
             //createIfNotExist(JWT_PUBLIC_KEY_FILE, JWT_PUBLIC_KEY_FILE);
             // REF283-6: only a "-----BEGIN PUBLIC KEY-----" PEM or an X.509 certificate (PEM/DER) is accepted, algorithm auto-detected
-            EncryptorUtil.KeyFileType detectedPublicKeyFileType = EncryptorUtil.detectPublicKeyFileType(publicKeyFile);
-            PublicKey publicKey = EncryptorUtil.loadPublicKey(detectedPublicKeyFileType, publicKeyFile);
+            EncryptionUtil.KeyFileType detectedPublicKeyFileType = EncryptionUtil.detectPublicKeyFileType(publicKeyFile);
+            PublicKey publicKey = EncryptionUtil.loadPublicKey(detectedPublicKeyFileType, publicKeyFile);
             /* REF283-5
             jwtParser = Jwts.parser() // (1)
                     .verifyWith(publicKey) // (2)
@@ -111,11 +111,11 @@ public class JwtUtil {
 
     public static String buildSigningKey(MacAlgorithm signatureAlgorithm) {
         SecretKey key = signatureAlgorithm.key().build();
-        return EncryptorUtil.keyToString(key);
+        return EncryptionUtil.keyToString(key);
     }
 
     public static Key parseSigningKey(String encodedKey) {
-        //return EncryptorUtil.keyFromString(sk, signatureAlgorithm.getJcaName()); "HmacSHA256"
+        //return EncryptionUtil.keyFromString(sk, signatureAlgorithm.getJcaName()); "HmacSHA256"
         byte[] decodedKey = Base64.getDecoder().decode(encodedKey);
         return Keys.hmacShaKeyFor(decodedKey);
     }

@@ -16,7 +16,6 @@
  */
 package org.summerboot.jexpress.security.auth.config;
 
-
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import org.apache.tika.utils.StringUtils;
 import org.bouncycastle.operator.OperatorCreationException;
@@ -52,36 +51,34 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.TreeSet;
 
-
 /**
  * @author Changski Tie Zheng Zhang 张铁铮, 魏泽北, 杜旺财, 杜富贵
  */
 //@ImportResource(BootConstant.FILE_CFG_AUTH)
 public class AuthConfig extends BootConfig {
 
-
     public static void main(String[] args) {
         String t = generateTemplate(AuthConfig.class);
         System.out.println(t);
     }
 
+    /**
+     * REF283-V5-04: the password algorithm of an LdapAgent that is not given one, {@code algorithm.PasswordDigest} of boot.conf (read once at startup)
+     */
+    public static final String DEFAULT_LDAP_PASSWORD_ALGORITHM = BackOffice.agent.getAlgorithmPasswordDigest();
 
     public static final AuthConfig cfg = new AuthConfig();
 
-
     private volatile JwtAgent jwtAgent = JwtAgentFactory.create(JwtAgentFactory.DEFAULT);
-
 
     protected AuthConfig() {
         reset();
     }
 
-
     @Override
     protected void reset() {
         ldapSSLConnectionFactoryClassName = LdapSslConnectionFactory1.class.getName();
     }
-
 
     @Override
     public AuthConfig temp() {
@@ -91,11 +88,9 @@ public class AuthConfig extends BootConfig {
         return temp;
     }
 
-
     @Override
     public void shutdown() {
     }
-
 
     //1.1 LDAP settings
     @ConfigHeader(title = "1.1 LDAP connection settings")
@@ -104,41 +99,34 @@ public class AuthConfig extends BootConfig {
                     + "false when use others like Open LDAP, IBM Tivoli, Apache")
     protected volatile boolean typeAD;
 
-
     @Config(key = "ldap.host",
             desc = "LDAP will be disabled when host is not provided")
     protected volatile String ldapHost;
-
 
     @Config(key = "ldap.port",
             desc = "LDAP 389, LDAP over SSL 636, AD global 3268, AD global over SSL 3269")
     protected volatile int ldapPort;
 
-
     @Config(key = "ldap.baseDN")
     protected volatile String ldapBaseDN;
 
-
     @Config(key = "ldap.bindingUserDN")
     protected volatile String bindingUserDN;
-
 
     @JsonIgnore
     @Config(key = "ldap.bindingPassword", validate = Config.Validate.Encrypted)
     protected volatile String bindingPassword;
 
-
     // REF283-V5-04
-    @Config(key = "ldap.PasswordAlgorithm", defaultValue = LdapAgent.DEFAULT_PASSWORD_ALGORITHM,
-            desc = "The scheme of the userPassword that LdapAgent.createUser/changePassword/generateSSHA write, the directory server must support it. Valid values: "
-                    + "PBKDF2-SHA256 (default, OpenLDAP pw-pbkdf2 format), PBKDF2-SHA512, SSHA512, SSHA384, SSHA256 (salted SHA-2, one round); "
+    @Config(key = "ldap.PasswordAlgorithm",
+            desc = "The scheme of the userPassword that the LdapAgent of LdapAgent.build() writes (createUser/changePassword/generateSSHA), the directory server must support it. "
+                    + "Blank (default) = algorithm.PasswordDigest of boot.conf (PBKDF2-SHA256 by default). Valid values: "
+                    + "PBKDF2-SHA256 (OpenLDAP pw-pbkdf2 format), PBKDF2-SHA512, SSHA512, SSHA384, SSHA256 (salted SHA-2, one round); "
                     + "legacy and weak (a WARN is logged): SSHA (SHA-1), SMD5 (MD5), and a digest of the JDK such as SHA3-256 (the old default, labelled {SSHA}, which no directory server verifies)")
     protected volatile String passwordAlgorithm;
 
-
     @Config(key = "ldap.schema.TenantGroup.ou")
     protected volatile String ldapSchemaTenantGroupOU;
-
 
     //1.2 LDAP Client keystore
     protected final static String ID = "ldap";
@@ -153,7 +141,6 @@ public class AuthConfig extends BootConfig {
             desc = DESC_KMF_CLIENT, callbackMethodName4Dump = "generateTemplate_keystore")
     protected volatile KeyManagerFactory kmf;
 
-
     protected void generateTemplate_keystore(StringBuilder sb, Properties currentValues) {
         appendCurrentValue(KEY_kmf_key, currentValues, "", sb, true);
         appendCurrentValue(KEY_kmf_StorePwdKey, currentValues, "DEC(" + DESC_PLAINPWD + ")", sb, true);
@@ -162,23 +149,18 @@ public class AuthConfig extends BootConfig {
         generateTemplate = true;
     }
 
-
     @Config(key = "ldap.ssl.protocol", defaultValue = SslUtil.DEFAULT_PROTOCOL, desc = DESC_TLS_PROTOCOL)
     protected volatile String ldapTLSProtocol = SslUtil.DEFAULT_PROTOCOL;
 
-
     @Config(key = "ldap.ssl.Groups", defaultValue = SslUtil.DEFAULT_TLS_GROUPS, desc = SslUtil.DEFAULT_TLS_GROUPS_DESC)
     protected volatile String[] ldapTLSGroups = SslUtil.DEFAULT_TLS_GROUPS.split(",\\s*"); // REF283-5
-
 
     // REF283-11
     @Config(key = "ldap.ssl.CipherSuites", desc = SslUtil.CIPHER_SUITES_DESC)
     protected volatile String[] ldapTLSCipherSuites;
 
-
     @Config(key = "ldap.SSLConnectionFactoryClass")
     protected volatile String ldapSSLConnectionFactoryClassName;
-
 
     //1.3 LDAP Client truststore
     protected static final String KEY_tmf_key = ID + ".ssl.TrustStore";
@@ -189,16 +171,13 @@ public class AuthConfig extends BootConfig {
     @JsonIgnore
     protected volatile TrustManagerFactory tmf;
 
-
     protected void generateTemplate_truststore(StringBuilder sb, Properties currentValues) {
         appendCurrentValue(KEY_tmf_key, currentValues, "", sb, true);
         appendCurrentValue(KEY_tmf_StorePwdKey, currentValues, "DEC(" + DESC_PLAINPWD + ")", sb, true);
         generateTemplate = true;
     }
 
-
     protected volatile Properties ldapConfig;
-
 
     // 1.4 Login protection, REF283-V5-03
     @ConfigHeader(title = "1.4 Login protection (brute-force throttling)",
@@ -211,51 +190,41 @@ public class AuthConfig extends BootConfig {
                     + "no more than this number of parallel logins is let through, the others get 429 with Retry-After: 1")
     protected volatile int loginMaxFailuresPerUser = 5;
 
-
     @Config(key = "login.throttle.maxFailures.perAddress", defaultValue = "100",
             desc = "failed logins from one address within the window that lock it (password spraying over many user names), 0 = off. The logins from that address that are still running count like failures (REF283-V6-01). "
                     + "Raise it or set 0 when all the clients come through one reverse proxy")
     protected volatile int loginMaxFailuresPerAddress = 100;
 
-
     @Config(key = "login.throttle.window.seconds", defaultValue = "300", desc = "the time in which the failed logins are counted")
     protected volatile int loginThrottleWindowSeconds = 300;
-
 
     @Config(key = "login.throttle.lock.seconds", defaultValue = "60", desc = "the first lock time, it doubles for every following lock of the same key")
     protected volatile int loginThrottleLockSeconds = 60;
 
-
     @Config(key = "login.throttle.lock.max.seconds", defaultValue = "900", desc = "the maximum lock time")
     protected volatile int loginThrottleLockMaxSeconds = 900;
-
 
     @Config(key = "login.throttle.maxEntries", defaultValue = "10000",
             desc = "REF283-V6-02: the number of the keys (user name + address, address) that the throttle keeps in memory. When the table is full the keys that were not used for the longest time are dropped (a lock only when nothing else is left): "
                     + "a flood of failed logins from many addresses pushes the counters of other clients out of the table, a node that warns that the table is full needs a larger one")
     protected volatile int loginThrottleMaxEntries = 10_000;
 
-
     @Config(key = "login.failure.minDuration.milliseconds", defaultValue = "300",
             desc = "A failed login is answered after at least this time, so the time does not tell a wrong password from an unknown user name (the directory answers the second one faster), 0 = off. "
                     + "It holds a thread of the business executor for that time, which is cheap with the default VirtualThread mode")
     protected volatile int loginFailureMinDurationMs = 300;
 
-
     @JsonIgnore
     protected volatile LoginThrottle loginThrottle = new LoginThrottle(5, 100, 300_000L, 60_000L, 900_000L, 10_000);
-
 
     //2. JWT
     protected static final String KEY_privateKeyFile = "jwt.asymmetric.SigningKeyFile";
     protected static final String KEY_privateKeyPwd = "jwt.asymmetric.SigningKeyPwd";
     protected static final String KEY_publicKeyFile = "jwt.asymmetric.ParsingKeyFile";
 
-
     protected static final String JWT_PRIVATE_KEY_FILE = "jwt_private.key";
     protected static final String JWT_PUBLIC_KEY_FILE = "jwt_public.key";
     protected static final String JWT_ISSUERS_SAMPLE_FILE = "jwt_issuers.json.sample";
-
 
     @ConfigHeader(title = "2. JWT",
             example = "To generate the keypair manually:\n"
@@ -271,12 +240,10 @@ public class AuthConfig extends BootConfig {
             callbackMethodName4Dump = "generateTemplate_privateKeyFile")
     protected volatile File privateKeyFile;
 
-
     protected void generateTemplate_privateKeyFile(StringBuilder sb, Properties currentValues) {
         appendCurrentValue(KEY_privateKeyFile, currentValues, JWT_PRIVATE_KEY_FILE, sb);
         generateTemplate = true;
     }
-
 
     @JsonIgnore
     @Config(key = KEY_privateKeyPwd, validate = Config.Validate.Encrypted,
@@ -284,22 +251,18 @@ public class AuthConfig extends BootConfig {
             callbackMethodName4Dump = "generateTemplate_privateKeyPwd")
     protected volatile String privateKeyPwd;
 
-
     protected void generateTemplate_privateKeyPwd(StringBuilder sb, Properties currentValues) {
         appendCurrentValue(KEY_privateKeyPwd, currentValues, DEFAULT_DEC_VALUE, sb);
     }
-
 
     @Config(key = KEY_publicKeyFile,
             desc = "Path to the public key file corresponding to this private key: a \"-----BEGIN PUBLIC KEY-----\" PEM, or an X.509 certificate (PEM or DER). The algorithm is detected automatically.",
             callbackMethodName4Dump = "generateTemplate_publicKeyFile")
     protected volatile File publicKeyFile;
 
-
     protected void generateTemplate_publicKeyFile(StringBuilder sb, Properties currentValues) {
         appendCurrentValue(KEY_publicKeyFile, currentValues, JWT_PUBLIC_KEY_FILE, sb);
     }
-
 
     // REF283-9
     @Config(key = "jwt.impl", defaultValue = "jjwt",
@@ -313,22 +276,18 @@ public class AuthConfig extends BootConfig {
             example = "https://github.com/SummerBootFramework/jExpress/blob/main/docs/adr/0002-jwt-issuers-sample.md")
     protected volatile File jwtIssuersFile;
 
-
     @JsonIgnore
     @Config(key = "jwt.symmetric.key", validate = Config.Validate.Encrypted,
             desc = "HMAC-SHA key for bothe signing and parsing, it will be ignored when asymmetric one is specified.\n"
                     + "Use this command to generate this key: java -jar <app>.jar -jwt <HS256, HS384, HS512>")
     protected volatile String symmetricKey;
 
-
     @Config(key = "jwt.ttl.minutes", defaultValue = "1440")
     protected volatile int jwtTTLMinutes;
-
 
     // REF283-9
     @Config(key = "jwt.issuer", desc = "the iss written into every token issued by this service, and required in every token with iss (a token without it is rejected). Default is the value of @Version of the Main class.")
     protected volatile String jwtIssuer;
-
 
     // REF283-18.6
     @Config(key = "jwt.audience",
@@ -341,19 +300,16 @@ public class AuthConfig extends BootConfig {
                     + "It must not be blank or aud (aud identifies the recipient), otherwise the default groups is used. The aud of another issuer is never used as groups.")
     protected volatile String jwtGroupsClaim = JwtIssuerConfig.DEFAULT_GROUPS_CLAIM;
 
-
     // REF283-14
     @Config(key = "jwt.copyAudToGroupsClaim", defaultValue = "false",
             desc = "REF283-14: temporary switch for the groups of this service's own tokens. true: fromJwt also reads the groups from aud "
                     + "(tokens issued before REF283-14 have the groups only in aud). New tokens never carry the groups in aud. Set it to true only until those old tokens have expired, false (default): aud is never used as groups.")
     protected volatile boolean jwtCopyAudToGroupsClaim = false;
 
-
     @Config(key = JwtClaims.CONFIG_KEY, defaultValue = "21600",
             desc = "Maximum lifetime (exp - iat) in minutes of every JWT that is accepted, including tokens of other issuers. A token without exp, or living longer than this, is rejected with an "
                     + "invalid token error. Default 21600 = 15 days. 0 disables the check (not recommended).")
     protected volatile int jwtAcceptedMaxTtlMinutes;
-
 
     @Config(key = "jwt.filter.by", desc = "filter JWT by attribute key name: " +
             // REF283-9
@@ -365,10 +321,8 @@ public class AuthConfig extends BootConfig {
     @Config(key = "jwt.filter.Blacklist", desc = "Blacklist in CSV format, a regex is found anywhere in the attribute value", format = "fixedvalue1, fixedvalue2, regex1, regex2", example = "abcd.1234.efg, .*1234.*")
     protected volatile Set<String> jwtFilterBlacklist;
 
-
     @Config(key = "OneTimeToken.ttl.seconds", defaultValue = "10", desc = "WebSocket One-Time Token TTL in seconds")
     protected volatile int ottTtlSeconds;
-
 
     //3. Role mapping
     @ConfigHeader(title = "3. Role mapping",
@@ -381,14 +335,12 @@ public class AuthConfig extends BootConfig {
             callbackMethodName4Dump = "generateTemplate_DumpRoleMapping")
     protected Map<String, RoleMapping> roles = new HashMap<>();
 
-
     /**
      * called by @ConfigHeader.callbackMethodName4Dump value
      *
      * @param sb
      */
     protected void generateTemplate_DumpRoleMapping(StringBuilder sb, Properties currentValues) {
-
 
         for (String role : declareRoles) {
             if (!appendCurrentValue("roles." + role + ".groups", currentValues, sb)) {
@@ -400,17 +352,18 @@ public class AuthConfig extends BootConfig {
         }
     }
 
-
     @Override
     protected void loadCustomizedConfigs(File cfgFile, boolean isReal, ConfigUtil helper, Properties props) throws IOException, OperatorCreationException, GeneralSecurityException {
-        // 0. REF283-V5-04: LdapAgent.generateSSHA(String) follows ldap.PasswordAlgorithm
-        if (!StringUtils.isBlank(passwordAlgorithm)) {
-            passwordAlgorithm = passwordAlgorithm.trim();
-            LdapAgent.PASSWORD_ALGORITHM = passwordAlgorithm;
-            if (LdapAgent.isLegacyPasswordAlgorithm(passwordAlgorithm)) {
-                warnAfterLoad("SECURITY WARNING: ldap.PasswordAlgorithm={} is a fast or non-standard hash, use {}", passwordAlgorithm, LdapAgent.DEFAULT_PASSWORD_ALGORITHM);
-            }
+        // 0. REF283-V5-04: ldap.PasswordAlgorithm is the password algorithm of LdapAgent.build(), blank = algorithm.PasswordDigest of boot.conf
+        boolean inherited = StringUtils.isBlank(passwordAlgorithm);
+        String effectivePasswordAlgorithm = inherited ? DEFAULT_LDAP_PASSWORD_ALGORITHM : passwordAlgorithm.trim();
+        if (!inherited) {
+            passwordAlgorithm = effectivePasswordAlgorithm;
         }
+        if (LdapAgent.isLegacyPasswordAlgorithm(effectivePasswordAlgorithm)) {
+            warnAfterLoad("SECURITY WARNING: {}={} is a fast or non-standard hash, use PBKDF2-SHA256", inherited ? "algorithm.PasswordDigest" : "ldap.PasswordAlgorithm", effectivePasswordAlgorithm);
+        }
+
         // 0.1 REF283-V5-03: login throttling
         if (loginMaxFailuresPerUser < 0 || loginMaxFailuresPerAddress < 0 || loginThrottleWindowSeconds < 1 || loginThrottleLockSeconds < 1 || loginThrottleLockMaxSeconds < loginThrottleLockSeconds || loginThrottleMaxEntries < 1 || loginFailureMinDurationMs < 0) {
             helper.addError("Invalid login.throttle.* / login.failure.*: the limits and login.failure.minDuration.milliseconds must not be negative, login.throttle.window.seconds, login.throttle.lock.seconds and login.throttle.maxEntries must be positive, "
@@ -456,7 +409,6 @@ public class AuthConfig extends BootConfig {
             ldapConfig = LdapAgent.buildCfg(ldapHost, ldapPort, isSSLEnabled, ldapSSLConnectionFactoryClassName, ldapTLSProtocol, bindingUserDN, bindingPassword);
         }
 
-
         // 2. --- JWT ---
         if (privateKeyFile != null) {
             createIfNotExist(JWT_PRIVATE_KEY_FILE, JWT_PRIVATE_KEY_FILE);
@@ -468,11 +420,9 @@ public class AuthConfig extends BootConfig {
             createIfNotExist(JWT_ISSUERS_SAMPLE_FILE, JWT_ISSUERS_SAMPLE_FILE);
         }
 
-
         if (jwtIssuer == null || jwtIssuer.isBlank()) {
             jwtIssuer = BackOffice.agent.getVersion();
         }
-
 
         // REF283-9: JWT: added Nimbus JOSE + JWT support (HMAC/RSA/EC/ML-DSA) via `jwt.impl=nimbus` and `com.nimbusds:nimbus-jose-jwt` on the classpath. The default is still `jjwt`.
         if (jwtAcceptedMaxTtlMinutes < 0) {
@@ -497,7 +447,6 @@ public class AuthConfig extends BootConfig {
                 SecurityUtil.matches("", regex);
             }
         }
-
 
         // 3. Cache TTL
         //jwtTTL = TimeUnit.MINUTES.toMillis(jwtTTLMinutes);
@@ -534,43 +483,35 @@ public class AuthConfig extends BootConfig {
         });
         roles = Map.copyOf(rolesTemp);
 
-
         String error = helper.getError();
         if (error != null) {
             throw new IllegalArgumentException(error);
         }
     }
 
-
     public String getLdapHost() {
         return ldapHost;
     }
-
 
     public int getLdapPort() {
         return ldapPort;
     }
 
-
     public String getLdapBaseDN() {
         return ldapBaseDN;
     }
-
 
     public String getBindingUserDN() {
         return bindingUserDN;
     }
 
-
     public String getLdapSchemaTenantGroupOU() {
         return ldapSchemaTenantGroupOU;
     }
 
-
     public String getPasswordAlgorithm() {
         return passwordAlgorithm;
     }
-
 
     /**
      * REF283-V5-03
@@ -579,7 +520,6 @@ public class AuthConfig extends BootConfig {
         return loginThrottle;
     }
 
-
     /**
      * REF283-V5-03
      */
@@ -587,47 +527,34 @@ public class AuthConfig extends BootConfig {
         return loginFailureMinDurationMs;
     }
 
-
-    public void setPasswordAlgorithm(String passwordAlgorithm) {
-        this.passwordAlgorithm = passwordAlgorithm;
-    }
-
-
     public String getLdapSSLConnectionFactoryClassName() {
         return ldapSSLConnectionFactoryClassName;
     }
-
 
     public String getLdapTLSProtocol() {
         return ldapTLSProtocol;
     }
 
-
     public String[] getLdapTLSGroups() {
         return ldapTLSGroups;
     }
-
 
     public String[] getLdapTLSCipherSuites() { // REF283-11
         return ldapTLSCipherSuites;
     }
 
-
     public boolean isTypeAD() {
         return typeAD;
     }
-
 
     @JsonIgnore
     public Properties getLdapConfig() {
         return ldapConfig;
     }
 
-
     public String getJwtIssuer() {
         return jwtIssuer;
     }
-
 
     /**
      * REF283-18.6
@@ -641,21 +568,17 @@ public class AuthConfig extends BootConfig {
         return jwtIssuer == null || jwtIssuer.isBlank() ? null : jwtIssuer.trim();
     }
 
-
     public File getJwtIssuersFile() {
         return jwtIssuersFile;
     }
-
 
     public int getJwtAcceptedMaxTtlMinutes() {
         return jwtAcceptedMaxTtlMinutes;
     }
 
-
     public String getJwtImpl() {
         return jwtImpl;
     }
-
 
     /**
      * REF283-14
@@ -665,14 +588,12 @@ public class AuthConfig extends BootConfig {
         return claim.isEmpty() || JwtClaims.AUDIENCE.equals(claim) ? JwtIssuerConfig.DEFAULT_GROUPS_CLAIM : claim;
     }
 
-
     /**
      * REF283-14
      */
     public boolean isJwtCopyAudToGroupsClaim() {
         return jwtCopyAudToGroupsClaim;
     }
-
 
     /**
      * @return the agent built from this config, an unconfigured jjwt one until the config is loaded
@@ -682,83 +603,68 @@ public class AuthConfig extends BootConfig {
         return jwtAgent;
     }
 
-
     public int getJwtTTLMinutes() {
         return jwtTTLMinutes;
     }
-
 
     public String getJwtFilterKey() {
         return jwtFilterKey;
     }
 
-
     public Set<String> getJwtFilterWhitelist() {
         return jwtFilterWhitelist;
     }
-
 
     public Set<String> getJwtFilterBlacklist() {
         return jwtFilterBlacklist;
     }
 
-
     public int getOttTtlSeconds() {
         return ottTtlSeconds;
     }
-
 
     public RoleMapping getRole(String role) {
         return roles.get(role);
     }
 
-
     public Map<String, RoleMapping> getRoles() {
         return roles;
     }
-
 
     @JsonIgnore
     public String getBindingPassword() {
         return bindingPassword;
     }
 
-
     @JsonIgnore
     public KeyManagerFactory getKmf() {
         return kmf;
     }
-
 
     @JsonIgnore
     public TrustManagerFactory getTmf() {
         return tmf;
     }
 
-
     @JsonIgnore
     public File getPrivateKeyFile() {
         return privateKeyFile;
     }
-
 
     @JsonIgnore
     public String getPrivateKeyPwd() {
         return privateKeyPwd;
     }
 
-
     @JsonIgnore
     public File getPublicKeyFile() {
         return publicKeyFile;
     }
 
-
     @JsonIgnore
     public String getSymmetricKey() {
         return symmetricKey;
     }
-
 
     //@Deprecated - should use annotation jakarta.annotation.security.DeclareRoles
 //    public Set<String> getRoleNames() {
@@ -766,15 +672,12 @@ public class AuthConfig extends BootConfig {
 //    }
     protected final Set<String> declareRoles = new TreeSet<>();
 
-
     public void addDeclareRoles(Set<String> scannedDeclareRoles) {
         this.declareRoles.addAll(Set.copyOf(scannedDeclareRoles));
     }
 
-
     public Set<String> getDeclareRoles() {
         return Set.copyOf(declareRoles);
     }
-
 
 }

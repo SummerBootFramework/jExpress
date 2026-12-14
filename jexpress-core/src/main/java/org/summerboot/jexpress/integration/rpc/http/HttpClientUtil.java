@@ -17,7 +17,6 @@
 
 package org.summerboot.jexpress.integration.rpc.http;
 
-
 import org.apache.tika.utils.StringUtils;
 import org.summerboot.jexpress.integration.rpc.http.config.HttpClientConfig;
 
@@ -295,7 +294,6 @@ public class HttpClientUtil {
             case CUSTOM_OBJECT -> String.valueOf(body);
         };
     }
-
 
     private static void cancelPublisher(Flow.Publisher<?> publisher) {
         publisher.subscribe(new Flow.Subscriber<Object>() {

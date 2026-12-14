@@ -114,7 +114,6 @@ abstract public class BootController extends PingController {
     public static final String SecuritySchemeName_OpenID = "OpenID";
     public static final String SecuritySchemeName_OAuth2 = "OAuth2";
 
-
     public static final String TAG_APP_ADMIN = "App Admin";
     public static final String TAG_USER_AUTH = "App Authentication";
 
@@ -141,7 +140,6 @@ abstract public class BootController extends PingController {
 
     @Inject
     protected Authenticator auth;
-
 
     @Operation(
             tags = {TAG_USER_AUTH},

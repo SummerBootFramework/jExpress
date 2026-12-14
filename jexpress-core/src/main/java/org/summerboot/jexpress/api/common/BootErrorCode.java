@@ -28,7 +28,6 @@ import java.util.Map;
 @Unique(name = "SystemErrorCode", type = int.class)
 public interface BootErrorCode {
 
-
     interface CustomHttpStatus {
 
         HttpResponseStatus UNAVAILABLE_FOR_LEGAL_REASONS = HttpResponseStatus.valueOf(451, "Unavailable For Legal Reasons");
@@ -54,7 +53,6 @@ public interface BootErrorCode {
         }
         return code + BackOffice.agent.getBootErrorCodeBase();
     }
-
 
     int OK = getErrorCode(0, false);
 
