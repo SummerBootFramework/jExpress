@@ -11,6 +11,7 @@
 
 ## ⚠️ BREAKING CHANGES in 2.8.3 - read before upgrading
 
+- ** `EncryptorUtil` renamed to `EncryptionUtil`
 - **JWT lifetime is limited (`jwt.parse.maxTtl.minutes`, default `21600` = 15 days)**: every parsed JWT (own and other issuers) must carry `exp`, and `exp - iat` must not exceed
   the limit (no `iat`: measured from now), otherwise `JwtAuthException` is thrown. Tokens without `exp` are no longer accepted. Set the value above your longest token lifetime, or
   `0` to disable (not recommended, logs a warning). Custom `JwtAgent` implementations must accept the
