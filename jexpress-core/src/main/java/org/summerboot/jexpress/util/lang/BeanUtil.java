@@ -52,7 +52,6 @@ public class BeanUtil {
     protected static final FilterProvider EmptyFilter = new SimpleFilterProvider()
             .addFilter(BootConstants.JSONFILTER_NAME_SERVICEERROR, SimpleBeanPropertyFilter.serializeAll());
 
-
     protected static boolean isSerializationIgnoreNull;
     protected static boolean isSerializationPretty;
 

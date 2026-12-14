@@ -65,7 +65,6 @@ public interface HttpLifecycleListener {
     void afterProcess(boolean preProcessResult, Object processResult, Throwable processException, RequestProcessor processor, ChannelHandlerContext ctx, HttpHeaders httpRequestHeaders, HttpMethod httpMethod, String httpRequestPath,
                       Map<String, List<String>> queryParams, String httpPostRequestBody, SessionContext context);
 
-
     /**
      * step2 - after sending response to client, before starting logging
      *

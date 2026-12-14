@@ -64,7 +64,6 @@ abstract public class MqttClientConfig extends BootConfig {
     @Config(key = ID + ".serverURI", predefinedValue = "ssl://localhost:8883", required = true)
     protected volatile String serverURI;
 
-
     @Config(key = ID + ".ssl.Protocol", defaultValue = SslUtil.DEFAULT_PROTOCOL, desc = DESC_TLS_PROTOCOL)
     protected String tlsProtocol = SslUtil.DEFAULT_PROTOCOL;
 
@@ -133,7 +132,6 @@ abstract public class MqttClientConfig extends BootConfig {
     @Config(key = ID + ".defaultQoS", defaultValue = "2", desc = "0=At most once, Fire-and-Forget (QoS 0), 1=At least once (QoS 1), 2=Exactly once (QoS 2)")
     protected volatile int defaultQoS;
 
-
     @Override
     protected void preLoad(File cfgFile, boolean isReal, ConfigUtil helper, Properties props) {
         createIfNotExist(FILENAME_KEYSTORE, FILENAME_KEYSTORE);
@@ -159,7 +157,6 @@ abstract public class MqttClientConfig extends BootConfig {
     public MqttAsyncClient build() throws MqttException {
         return new MqttAsyncClient(serverURI, clientId, null, null, null);
     }
-
 
     public MqttAsyncClient build(MqttClientPersistence persistence, MqttPingSender pingSender, ScheduledExecutorService executorService) throws MqttException {
         return new MqttAsyncClient(serverURI, clientId, persistence, pingSender, executorService);
@@ -192,7 +189,6 @@ abstract public class MqttClientConfig extends BootConfig {
             asyncClient.close(true);
         }
     }
-
 
     public String getServerURI() {
         return serverURI;

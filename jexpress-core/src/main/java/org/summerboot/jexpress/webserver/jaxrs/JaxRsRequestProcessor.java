@@ -135,7 +135,6 @@ public class JaxRsRequestProcessor implements RequestProcessor {
             pretty = null;
         }
 
-
         // Reject ASAP: pause
         Daemon classLevelDaemon = (Daemon) controllerClass.getAnnotation(Daemon.class);
         Daemon methodLevelDaemon = javaMethod.getAnnotation(Daemon.class);
@@ -435,7 +434,6 @@ public class JaxRsRequestProcessor implements RequestProcessor {
         logSettings.setLogRequestBody(log.requestBody());
         logSettings.setLogResponseHeader(log.responseHeader());
         logSettings.setLogResponseBody(log.responseBody());
-
 
         String[] protectDataFieldsFromLogging = log.maskDataFields();
         if (protectDataFieldsFromLogging != null && protectDataFieldsFromLogging.length > 0) {

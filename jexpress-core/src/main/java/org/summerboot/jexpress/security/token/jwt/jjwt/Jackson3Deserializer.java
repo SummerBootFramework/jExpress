@@ -17,7 +17,6 @@
 
 package org.summerboot.jexpress.security.token.jwt.jjwt;
 
-
 import io.jsonwebtoken.io.DeserializationException;
 import io.jsonwebtoken.io.Deserializer;
 import tools.jackson.databind.ObjectMapper;
@@ -38,7 +37,6 @@ public class Jackson3Deserializer implements Deserializer<Map<String, ?>> {
     public Jackson3Deserializer(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
     }
-
 
     @Override
     @Deprecated

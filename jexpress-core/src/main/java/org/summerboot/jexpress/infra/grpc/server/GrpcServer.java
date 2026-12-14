@@ -63,7 +63,6 @@ public class GrpcServer {
 
     protected static final GrpcServiceCounter serviceCounter = new GrpcServiceCounter();
 
-
     protected final String bindingAddr;
     protected final int port;
     protected final ServerCredentials serverCredentials;
@@ -86,7 +85,6 @@ public class GrpcServer {
     static GrpcServiceCounter getServiceCounter() {
         return serviceCounter;
     }
-
 
     public GrpcServer(String bindingAddr, int port, KeyManagerFactory kmf, TrustManagerFactory tmf, ThreadPoolExecutor tpe, boolean useVirtualThread, boolean generateReport, NioStatusListener nioListener, ServerInterceptor... serverInterceptors) {
         // REF283-5
@@ -139,7 +137,6 @@ public class GrpcServer {
             report(tpe, useVirtualThread, nioListener, bindingAddr, port);
         }
     }
-
 
     public ServerBuilder getServerBuilder() {
         return serverBuilder;
@@ -274,7 +271,6 @@ public class GrpcServer {
             server = null;
         }
     }
-
 
     public void registerService(ServerServiceDefinition serviceDefinition) {
         serverBuilder.addService(serviceDefinition);

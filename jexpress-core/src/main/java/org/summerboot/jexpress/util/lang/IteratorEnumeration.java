@@ -25,7 +25,6 @@ import java.util.Iterator;
  */
 public class IteratorEnumeration<E> implements Enumeration<E> {
 
-
     protected final Iterator<E> iterator;
 
     public IteratorEnumeration(Iterator<E> iterator) {

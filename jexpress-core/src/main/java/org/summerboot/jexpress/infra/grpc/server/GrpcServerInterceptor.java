@@ -17,7 +17,6 @@
 
 package org.summerboot.jexpress.infra.grpc.server;
 
-
 import com.google.inject.Inject;
 import io.grpc.Context;
 import io.grpc.ForwardingServerCall;
@@ -198,7 +197,6 @@ public class GrpcServerInterceptor implements ServerInterceptor {
                 for (String key : headers.keys()) {
                     httpHeaders.add(key, headers.get(Metadata.Key.of(key, Metadata.ASCII_STRING_MARSHALLER)));
                 }
-
 
                 String methodType = call.getMethodDescriptor().getType().name();
                 SocketAddress remoteAddr = call.getAttributes().get(Grpc.TRANSPORT_ATTR_REMOTE_ADDR);

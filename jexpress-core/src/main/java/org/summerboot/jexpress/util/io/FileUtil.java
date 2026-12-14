@@ -102,7 +102,6 @@ public class FileUtil {
         }
     }
 
-
     // 1. Thread-safe heavy objects initialized as static constants (Best practice for performance)
     private static final Tika TIKA = new Tika();
     private static final MimeTypes TIKA_REGISTRY = MimeTypes.getDefaultMimeTypes();

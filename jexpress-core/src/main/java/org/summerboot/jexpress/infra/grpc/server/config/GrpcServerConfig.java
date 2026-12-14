@@ -159,7 +159,6 @@ public class GrpcServerConfig extends BootConfig {
     @Config(key = ID + ".ssl.Provider", defaultValue = "JDK", desc = "ssl provider: JDK (default), OPENSSL, OPENSSL_REFCNT")
     protected SslProvider sslProvider = SslProvider.JDK;
 
-
     // 4. NettyChannelBuilder settings
     @ConfigHeader(title = "4. " + ID + " ServerBuilder Settings",
             desc = "The following settings are for ServerBuilder, which is used to config a gRPC channel")

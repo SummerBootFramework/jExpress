@@ -82,7 +82,6 @@ public interface BootConstants {
     String PAUSE_LOCK_CODE_VIA_FILE = BackOffice.agent.getPauseLockCodeViaFile();
     String PAUSE_LOCK_CODE_VIA_API = BackOffice.agent.getPauseLockCodeViaApi();
 
-
     /*
      * 4. jExpress Default CLI Name
      */

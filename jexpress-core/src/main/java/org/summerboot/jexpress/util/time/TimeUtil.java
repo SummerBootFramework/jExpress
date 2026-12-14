@@ -47,7 +47,6 @@ public class TimeUtil {
             .appendOffset("+HH:MM", "Z")
             .toFormatter();
 
-
     public static final DateTimeFormatter ISO8601_OFFSET_DATE_TIME = new DateTimeFormatterBuilder()
             .parseCaseInsensitive()
             .append(DateTimeFormatter.ISO_LOCAL_DATE_TIME)

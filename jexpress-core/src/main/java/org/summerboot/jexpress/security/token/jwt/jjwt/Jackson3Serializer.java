@@ -17,7 +17,6 @@
 
 package org.summerboot.jexpress.security.token.jwt.jjwt;
 
-
 import io.jsonwebtoken.io.SerializationException;
 import io.jsonwebtoken.io.Serializer;
 import tools.jackson.databind.ObjectMapper;
@@ -38,7 +37,6 @@ public class Jackson3Serializer implements Serializer<Map<String, ?>> {
     public Jackson3Serializer(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
     }
-
 
     @Override
     @Deprecated

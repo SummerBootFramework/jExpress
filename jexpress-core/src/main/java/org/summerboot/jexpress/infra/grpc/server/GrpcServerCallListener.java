@@ -60,7 +60,6 @@ public class GrpcServerCallListener<ReqT> extends ForwardingServerCallListener.S
     private List<String> httpPostRequestBodyList; // null until first message
     private long totalBodyLength = 0L; // O(1) real-time recording of total length
 
-
     private final Long hit;
 
     /**
@@ -91,7 +90,6 @@ public class GrpcServerCallListener<ReqT> extends ForwardingServerCallListener.S
         this.caller = caller;
         this.hit = sessionContext == null ? null : sessionContext.hit();
     }
-
 
     @Override
     public void onReady() {

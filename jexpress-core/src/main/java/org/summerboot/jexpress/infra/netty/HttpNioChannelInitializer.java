@@ -110,7 +110,6 @@ public class HttpNioChannelInitializer extends NioChannelInitializer {
         channelPipeline.addLast("http-chunked", new ChunkedWriteHandler());// to support large file transfer
         //channelPipeline.addLast(new HttpContentCompressor());
 
-
         // 3*. File upload: after codec, chunked and before aggregator
         if (namedFileUpload != null && !namedFileUpload.isEmpty()) {
             for (String named : namedFileUpload) {

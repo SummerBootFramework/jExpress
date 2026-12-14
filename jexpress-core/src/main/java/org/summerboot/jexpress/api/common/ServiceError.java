@@ -106,7 +106,6 @@ public class ServiceError extends AdditionalJsonFields {
         return ref;
     }
 
-
     public List<Err> getErrors() {
         return errors;
     }

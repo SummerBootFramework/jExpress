@@ -16,7 +16,6 @@
  */
 package org.summerboot.jexpress.annotation.rest;
 
-
 import com.google.inject.BindingAnnotation;
 
 import java.lang.annotation.Documented;

@@ -43,6 +43,7 @@ public interface Caller {
     default String getIssuer() {
         return null;
     }
+
     String getDisplayName();
 
     @JsonIgnore

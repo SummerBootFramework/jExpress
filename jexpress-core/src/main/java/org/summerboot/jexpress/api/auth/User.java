@@ -67,7 +67,6 @@ public class User implements Serializable, Caller, Comparable<User> {
         this.usersRoleMappingEnabled = usersRoleMappingEnabled;
     }
 
-
     public User(Long id, String uid) {
         this(null, null, id, uid);
     }
@@ -95,7 +94,6 @@ public class User implements Serializable, Caller, Comparable<User> {
             return "User{" + "id=" + id + ", uid=" + uid + ", type=" + type + ", ex=" + ex + '}';
         }
     }
-
 
     @Override
     public int hashCode() {
@@ -154,7 +152,6 @@ public class User implements Serializable, Caller, Comparable<User> {
             return 1;
         }
 
-
         Long id2 = arg0.getId();
         if (id == null) {
             if (id2 == null) {
@@ -186,7 +183,6 @@ public class User implements Serializable, Caller, Comparable<User> {
             }
         }
     }
-
 
     @JsonProperty("jti")
     @Override

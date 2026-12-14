@@ -52,7 +52,6 @@ public interface BootPoi {
     String PDF2IMG_BEGIN = "pdf2img.begin";
     String PDF2IMG_END = "pdf2img.end";
 
-
     String RPC_QUEUING = "rpc.queuing";
     String RPC_BEGIN = "rpc.begin";
     String RPC_END = "rpc.end";

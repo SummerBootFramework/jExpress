@@ -108,7 +108,6 @@ abstract public class SummerSingularity {
         return ApplicationUtil.getServerName(true);
     }
 
-
     protected static Logger log;
     protected static final File DEFAULT_CFG_DIR = new File(BootConstants.DIR_CONFIGURATION).getAbsoluteFile();
     protected static final File CURRENT_DIR = new File("").getAbsoluteFile();
@@ -117,7 +116,6 @@ abstract public class SummerSingularity {
 
     protected final StringBuilder memo = new StringBuilder();
     protected final Class primaryClass;
-
 
     /*
      * CLI utils

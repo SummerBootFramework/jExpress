@@ -16,7 +16,6 @@
  */
 package org.summerboot.jexpress.boot.lifecycle.app;
 
-
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.summerboot.jexpress.boot.BackOffice;
@@ -135,7 +134,6 @@ public abstract class IdleEventMonitor {
 
     public abstract long getIdleIntervalMillis();
 
-
     private static final String DEFAULT_REPORT_TEMPLATE = """
             ==================================================
             %s
@@ -238,7 +236,6 @@ public abstract class IdleEventMonitor {
                 lastAccessBy
         );
     }
-
 
     /**
      * Starts monitoring idle events for the given monitor instance using a virtual thread.

@@ -17,7 +17,6 @@
 
 package org.summerboot.jexpress.infra.grpc.client;
 
-
 import io.grpc.CallOptions;
 import io.grpc.Channel;
 import io.grpc.ClientCall;

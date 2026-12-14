@@ -104,7 +104,6 @@ public class AppLifecycleHandler implements AppLifecycleListener {
         }
     }
 
-
     @Override
     public void onConfigChangeBefore(File configFile, JExpressConfig cfg) {
         if (postOffice != null) {

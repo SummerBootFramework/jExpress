@@ -62,7 +62,6 @@ public abstract class GrpcTestHelper {
         private String clientKeyAlias;
         private String overrideAuthority;
 
-
         private String keyStorePassword;
         private String keyPassword;
         private String trustStorePassword;
@@ -90,7 +89,6 @@ public abstract class GrpcTestHelper {
             this.testName = testName;
             this.length = length;
             this.configDir = configDir;
-
 
             this.serverKeyAlias = "server2_" + length + ".jexpress.org";
             this.clientKeyAlias = "server3_" + length + ".jexpress.org";
@@ -374,7 +372,6 @@ public abstract class GrpcTestHelper {
         return GrpcClientConfig.initNettyChannelBuilder(nameResolverProvider, loadBalancingPolicy, null, kmfClient, tmfClient, overrideAuthority, null, SslProvider.OPENSSL, tlsProtocal);
     }
 
-
     //@Test
     public void test2WayTLS() throws GeneralSecurityException, IOException {
         GrpcSimpleClient[] testConfigs = buildDefaultTestConfigs();
@@ -409,7 +406,6 @@ public abstract class GrpcTestHelper {
         // empty trust store
         TrustManagerFactory tmfEmpty = config.getTmfEmpty();
 
-
         BindableService[] serviceImpls = getServerImpls();
         String tlsProtocalClient = SslUtil.DEFAULT_PROTOCOL;
 
@@ -433,7 +429,6 @@ public abstract class GrpcTestHelper {
 
         // test5: server verify client certificate, client do NOT verify server certificate (not possible)
         //test2WayTLS(host, port, kmfServer, tmfServer, serviceImpls, loadBalancingTargetScheme, tlsProtocolClient, kmfClient, null, overrideAuthority);
-
 
         // test5: server does NOT trust client certificate, client trust server certificate
         try {
@@ -492,7 +487,6 @@ public abstract class GrpcTestHelper {
     }
 
     protected abstract void runClient(NettyChannelBuilder channelBuilder);
-
 
 }
 

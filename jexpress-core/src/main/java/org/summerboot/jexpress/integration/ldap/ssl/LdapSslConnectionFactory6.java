@@ -16,7 +16,6 @@
  */
 package org.summerboot.jexpress.integration.ldap.ssl;
 
-
 import org.summerboot.jexpress.security.ssl.SslConnectionFactory;
 import org.summerboot.jexpress.security.ssl.SslUtil;
 

@@ -16,7 +16,6 @@
  */
 package org.summerboot.jexpress.infra.netty.config;
 
-
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import io.netty.handler.codec.http.DefaultHttpHeaders;
 import io.netty.handler.codec.http.HttpHeaders;
@@ -48,13 +47,11 @@ import java.util.Set;
 import java.util.TimeZone;
 import java.util.concurrent.ThreadPoolExecutor;
 
-
 /**
  * @author Changski Tie Zheng Zhang 张铁铮, 魏泽北, 杜旺财, 杜富贵
  */
 //@ImportResource(BootConstant.FILE_CFG_NIO)
 public class NioConfig extends BootConfig {
-
 
     public static void main(String[] args) {
         Properties p = new Properties();
@@ -75,12 +72,9 @@ public class NioConfig extends BootConfig {
         System.out.println(t);
     }
 
-
     public static final NioConfig cfg = new NioConfig();
 
-
     protected final static String ID = "nio.server";
-
 
     // REF283-V5-08
     protected static final int DEFAULT_TPE_QUEUE = 1000;
@@ -88,10 +82,8 @@ public class NioConfig extends BootConfig {
     protected static final int DEFAULT_HTTP_REQUEST_READ_TIMEOUT_SECONDS = 30; // REF283-V6-04
     protected static final int DEFAULT_HTTP_REQUEST_READ_MIN_BYTES_PER_SECOND = 1024; // REF283-V6-04
 
-
     protected NioConfig() {
     }
-
 
     @Override
     protected void reset() {
@@ -101,7 +93,6 @@ public class NioConfig extends BootConfig {
         jsonParserTimeZone = TimeZone.getDefault();
     }
 
-
     @Override
     public void shutdown() {
         String tn = Thread.currentThread().getName();
@@ -110,7 +101,6 @@ public class NioConfig extends BootConfig {
             tpe.shutdown();
         }
     }
-
 
     //1. NIO Network Listeners
     @ConfigHeader(title = "1. NIO Network Listeners",
@@ -123,14 +113,11 @@ public class NioConfig extends BootConfig {
     @Config(key = ID + ".idleEventMonitor.threshold.second", defaultValue = "61", desc = "Idle timeout threshold in seconds before triggering an idle event (AppLifecycleHandler.onIdle(IdleEventMonitor idleEventMonitor)) when no incoming HTTP requests are received.")
     protected volatile int idleThresholdSecond;
 
-
     @Config(key = ID + ".defaultRequiredHealthChecks", format = "Leave blank or comment out | REQUIRE_ALL | @HealthCheck.name1, @HealthCheck.name2, ..., @HealthCheck.nameN",
             desc = "(restart required on change) This configuration can be overridden at code level by @Controller service methods or class with @RequiresHealthCheck annotation:\nLeave blank or comment out (default, ping response 200 OK even if any @HealthCheck fails),\nor REQUIRE_ALL (If any class annotated with @HealthCheck fails the check, ping response 502 Bad Gateway),\nor a list of @HealthCheck.name in CSV format (If any listed @HealthCheck fails the check, ping response 502 Bad Gateway)")
     protected volatile Set<String> defaultRequiredHealthChecks;
 
-
     protected volatile HealthMonitor.EmptyHealthCheckPolicy emptyHealthCheckPolicy = HealthMonitor.EmptyHealthCheckPolicy.REQUIRE_NONE;
-
 
     @Config(key = ID + ".ping.sync.PauseStatus", defaultValue = "true", desc = "Ping response status is synced with PAUSE status")
     protected volatile boolean pingSyncPauseStatus;
@@ -141,13 +128,11 @@ public class NioConfig extends BootConfig {
                     + "and affectedServices (the routes that need it) for load balancers and operators. The ping URL is answered without a token and without " + ID + ".filter.*: restrict it to the load balancer and the management network")
     protected volatile boolean pingSyncShowRootCause;
 
-
     //2. NIO Security
     public static final String KEY_kmf_key = ID + ".ssl.KeyStore";
     protected static final String KEY_kmf_StorePwdKey = ID + ".ssl.KeyStorePwd";
     protected static final String KEY_kmf_AliasKey = ID + ".ssl.KeyAlias";
     protected static final String KEY_kmf_AliasPwdKey = ID + ".ssl.KeyPwd";
-
 
     @JsonIgnore
     @ConfigHeader(title = "2.1 NIO Security - TLS")
@@ -155,7 +140,6 @@ public class NioConfig extends BootConfig {
             desc = DESC_KMF_SERVER,
             callbackMethodName4Dump = "generateTemplate_keystore")
     protected volatile KeyManagerFactory kmf = null;
-
 
     protected void generateTemplate_keystore(StringBuilder sb, Properties currentValues) {
         appendCurrentValue(KEY_kmf_key, currentValues, FILENAME_KEYSTORE, sb);
@@ -165,14 +149,12 @@ public class NioConfig extends BootConfig {
         generateTemplate = true;
     }
 
-
     protected static final String KEY_tmf_key = ID + ".ssl.TrustStore";
     protected static final String KEY_tmf_StorePwdKey = ID + ".ssl.TrustStorePwd";
     @Config(key = KEY_tmf_key, StorePwdKey = KEY_tmf_StorePwdKey, //callbackMethodName4Dump = "generateTemplate_truststore",
             desc = DESC_TMF_SERVER)
     @JsonIgnore
     protected volatile TrustManagerFactory tmf = null;
-
 
     //    protected void generateTemplate_truststore(StringBuilder sb) {
 //        sb.append(KEY_tmf_key + "="+FILENAME_TRUSTSTORE_4SERVER + BootConstant.BR);
@@ -182,32 +164,26 @@ public class NioConfig extends BootConfig {
     @Config(key = ID + ".ssl.VerifyCertificateHost", defaultValue = "true")
     protected volatile boolean verifyCertificateHost = true;
 
-
     @Config(key = ID + ".ssl.Provider", defaultValue = "JDK", desc = "ssl provider: JDK (default since JCK 25.0.5+), OPENSSL (JDK 21 and earlier), OPENSSL_REFCNT (OPENSSL requires netty-tcnative)")
     protected volatile SslProvider sslProvider = SslProvider.JDK;
-
 
     // REF283-3.P1
     @Config(key = ID + ".ssl.Protocols", defaultValue = SslUtil.DEFAULT_PROTOCOLS, desc = DESC_TLS_PROTOCOL)
     protected String[] tlsProtocols = SslUtil.DEFAULT_PROTOCOLS.split(",\\s*");
 
-
     @Config(key = ID + ".ssl.CipherSuites", // REF283-11
             desc = SslUtil.CIPHER_SUITES_DESC)
     protected String[] tlsCipherSuites;
 
-
     // REF283-3.P1
     @Config(key = ID + ".ssl.Groups", defaultValue = "X25519MLKEM768, X25519, secp256r1, secp384r1", desc = SslUtil.DEFAULT_TLS_GROUPS_DESC)
     protected String[] tlsGroups = {"X25519MLKEM768", "X25519", "secp256r1", "secp384r1"};
-
 
     // REF283-3.P1
     @Config(key = ID + ".ssl.SessionTimeout.second", defaultValue = "0",
             desc = "TLS session cache lifetime in seconds, limits how long a session can be resumed without a new key exchange.\n"
                     + "0 = use the SSL library default (OPENSSL/BoringSSL: 300, JDK: 86400).")
     protected long tlsSessionTimeoutSeconds = 0;
-
 
     @ConfigHeader(title = "2.2 NIO Security - Filter")
     @Config(key = ID + ".filter.CallerAddress.option", defaultValue = "HostAddress", desc = "Filters the caller's network address by type.\n" +
@@ -219,51 +195,40 @@ public class NioConfig extends BootConfig {
     @Config(key = ID + ".filter.CallerAddress.Blacklist", desc = "Caller network addr blacklist in CSV format of fixed values or regex patterns that are found anywhere in the address, example: 10.1.1.40, 192\\\\.168\\\\.2\\\\.")
     protected volatile Set<String> callerAddressFilterBlacklist;
 
-
     @Config(key = ID + ".filter.Request.Whitelist", desc = "Http Request whitelist in CSV format", format = "CSV of regex patterns that must match the whole Method+Path (REF283-19.3)", example = "POST/myservice1/.* , GET/service1/action1/ , (GET|POST)/service1/action2")
     protected volatile Set<String> requestFilterWhitelist;
     @Config(key = ID + ".filter.Request.Blacklist", desc = "Http Request blacklist in CSV format", format = "CSV of regex patterns that are found anywhere in Method+Path", example = "^POST/myservice2/.* , ^DELETE/service2/action1/ , /service2/action2")
     protected volatile Set<String> requestFilterBlacklist;
-
 
     //3.1 Socket api
     @ConfigHeader(title = "3.1 Socket api")
     @Config(key = ID + ".socket.SO_REUSEADDR", defaultValue = "true")
     protected volatile boolean soReuseAddr = true;
 
-
     @Config(key = ID + ".socket.SO_KEEPALIVE", defaultValue = "true")
     protected volatile boolean soKeepAlive = true;
-
 
     @Config(key = ID + ".socket.TCP_NODELAY", defaultValue = "true")
     protected volatile boolean soTcpNodelay = true;
 
-
     @Config(key = ID + ".socket.SO_LINGER", defaultValue = "-1")
     protected volatile int soLinger = -1;
-
 
     //3.2 Socket Performance
     @ConfigHeader(title = "3.2 Socket Performance")
 
-
     @Config(key = ID + ".ssl.HandshakeTimeout.second", defaultValue = "30")
     protected volatile int sslHandshakeTimeoutSeconds = 30;
-
 
     @Config(key = ID + ".socket.CONNECT_TIMEOUT.second", defaultValue = "30")
     protected volatile int soConnectionTimeoutSeconds = 30;
 
-
     @Config(key = ID + ".socket.SO_BACKLOG", defaultValue = "1024")
     protected volatile int soBacklog = 1024;
-
 
     @Config(key = ID + ".socket.SO_RCVBUF", defaultValue = "1048576",
             desc = "cat /proc/sys/net/ipv4/tcp_rmem (max 1024k)")
     protected volatile int soRcvBuf = 1048576;
-
 
     @Config(key = ID + ".socket.SO_SNDBUF", defaultValue = "1048576",
             desc = "cat /proc/sys/net/ipv4/tcp_smem (max 1024k)")
@@ -272,26 +237,20 @@ public class NioConfig extends BootConfig {
             desc = "default - 64kb")
     protected volatile int httpObjectAggregatorMaxContentLength = 65536;
 
-
     //4.1 Netty api
     @ConfigHeader(title = "4.1 Netty api")
-
 
     @Config(key = ID + ".multiplexer", defaultValue = "AVAILABLE")
     protected volatile IoMultiplexer multiplexer = IoMultiplexer.AVAILABLE;
 
-
     @Config(key = ID + ".httpServerCodec.MaxInitialLineLength", defaultValue = "8192")
     protected volatile int httpServerCodec_MaxInitialLineLength = 8192;
-
 
     @Config(key = ID + ".httpServerCodec.MaxHeaderSize", defaultValue = "8192")
     protected volatile int httpServerCodec_MaxHeaderSize = 8192;
 
-
     @Config(key = ID + ".httpServerCodec.MaxChunkSize", defaultValue = "5242880")
     protected volatile int httpServerCodec_MaxChunkSize = 5242880;
-
 
     @ConfigHeader(title = "4.2 Netty Performance - NIO and Biz Executor Pool")
     @Config(key = ID + ".EventLoopGroup.Acceptor.useVirtualThread", defaultValue = "false")
@@ -300,13 +259,11 @@ public class NioConfig extends BootConfig {
             desc = "AcceptorSize 0 = number of bindings")
     protected volatile int nioEventLoopGroupAcceptorSize = 0;
 
-
     @Config(key = ID + ".EventLoopGroup.Worker.useVirtualThread", defaultValue = "false")
     protected volatile boolean nioEventLoopGroupWorkerUseVirtualThread = false;
     @Config(key = ID + ".EventLoopGroup.WorkerSize", predefinedValue = "0",
             desc = "WorkerSize 0 = current computer/VM's available processors x 2 + 1")
     protected volatile int nioEventLoopGroupWorkerSize = BootConstants.CPU_CORE * 2 + 1;
-
 
     @Config(key = ID + ".BizExecutor.mode", defaultValue = "VirtualThread",
             desc = "valid value = VirtualThread (default for Java 21+), CPU, IO and Mixed (default for old Java)\nuse CPU core + 1 when application is CPU bound\n"
@@ -314,42 +271,33 @@ public class NioConfig extends BootConfig {
                     + "need to find the best value based on your performance test result when nio.server.BizExecutor.mode=Mixed")
     protected volatile ThreadingMode tpeThreadingMode = ThreadingMode.VirtualThread;
 
-
     @Config(key = ID + ".BizExecutor.CoreSize", predefinedValue = "0",
             desc = "CoreSize 0 = current computer/VM's available processors x 2 + 1")
     protected volatile int tpeCore = BootConstants.CPU_CORE * 2 + 1;// how many tasks running at the same time
-
 
     @Config(key = ID + ".BizExecutor.MaxSize", predefinedValue = "0",
             desc = "MaxSize 0 = current computer/VM's available processors x 2 + 1")
     protected volatile int tpeMax = BootConstants.CPU_CORE * 2 + 1;// how many tasks running at the same time
 
-
     @Config(key = ID + ".BizExecutor.KeepAliveSec", defaultValue = "60")
     protected volatile int tpeKeepAliveSeconds = 60;
-
 
     @Config(key = ID + ".BizExecutor.QueueSize", defaultValue = "" + DEFAULT_TPE_QUEUE,
             desc = "The waiting list size when the pool is full, a request that does not fit in is rejected with 429 Too Many Requests (REF283-V5-08: it was unlimited, Integer.MAX_VALUE, so an overload piled up requests and their bodies in memory). "
                     + "It is not used when " + ID + ".BizExecutor.mode=VirtualThread (default), a new virtual thread is started for every request. 0 or less = no waiting list")
     protected volatile int tpeQueue = DEFAULT_TPE_QUEUE;// waiting list size when the pool is full
 
-
     @Config(key = ID + ".BizExecutor.prestartAllCoreThreads", defaultValue = "false")
     protected boolean prestartAllCoreThreads = false;
-
 
     @Config(key = ID + ".BizExecutor.allowCoreThreadTimeOut", defaultValue = "false")
     protected boolean allowCoreThreadTimeOut = false;
 
-
     //4.2 Netty Performance - NIO and Biz Executor Pool
     protected ThreadPoolExecutor tpe = null;
 
-
     @Config(key = ID + ".BizExecutor.bizTimeoutWarnThresholdMs", defaultValue = "5000")
     protected volatile long bizTimeoutWarnThresholdMs = 5000L;
-
 
     //4.3 Netty Channel Handler
     @ConfigHeader(title = "4.3 Netty Channel Handler")
@@ -358,52 +306,42 @@ public class NioConfig extends BootConfig {
                     + "A request that is being processed, and a response that is being sent, keep the connection open. It does not apply to WebSocket connections.")
     protected volatile int httpIdleTimeoutSeconds = DEFAULT_HTTP_IDLE_TIMEOUT_SECONDS;
 
-
     @Config(key = ID + ".HttpRequestReadTimeoutSeconds", defaultValue = "" + DEFAULT_HTTP_REQUEST_READ_TIMEOUT_SECONDS,
             desc = "REF283-V6-04: the time a client has to send a request, counted from the first byte of it to the end of it (the header and the body). A client that sends a byte every few seconds (slowloris) is not idle, "
                     + "and kept its connection for ever; it is closed now. The time is extended by one second for every " + ID + ".HttpRequestReadMinBytesPerSecond bytes that arrive, so a client that sends at least that fast "
                     + "(a large upload) is never cut. 0 = no limit (not recommended). It does not apply to WebSocket connections.")
     protected volatile int httpRequestReadTimeoutSeconds = DEFAULT_HTTP_REQUEST_READ_TIMEOUT_SECONDS;
 
-
     @Config(key = ID + ".HttpRequestReadMinBytesPerSecond", defaultValue = "" + DEFAULT_HTTP_REQUEST_READ_MIN_BYTES_PER_SECOND,
             desc = "REF283-V6-04: the minimum speed of a client that sends a request, in bytes per second (see " + ID + ".HttpRequestReadTimeoutSeconds): the time to receive a request is extended by one second for this number of bytes. "
                     + "0 = the time is not extended: a request, an upload too, has to be received within the time")
     protected volatile int httpRequestReadMinBytesPerSecond = DEFAULT_HTTP_REQUEST_READ_MIN_BYTES_PER_SECOND;
-
 
     @Config(key = ID + ".ReaderIdleSeconds", defaultValue = "0",
             desc = "rec Idle enabled only when value > 0: a connection that did not receive any byte for this time is closed, even when its request is still being processed. It is meant for the heartbeat of non-HTTP socket clients, use "
                     + ID + ".HttpIdleTimeoutSeconds for HTTP")
     protected volatile int readerIdleSeconds = 0;
 
-
     @Config(key = ID + ".WriterIdleSeconds", defaultValue = "0",
             desc = "Sent Idle enabled only when value > 0. Keep 0 for HTTP and WebSocket: the heartbeat of this handler is the raw text 'ping', which is only meant for non-HTTP socket clients")
     protected volatile int writerIdleSeconds = 0;
 
-
     @Config(key = ID + ".health.InspectionIntervalSeconds", defaultValue = "5")
     protected volatile int healthInspectionIntervalSeconds = 5;
 
-
     @Config(key = ID + ".WebSocket.Compress", defaultValue = "true")
     protected volatile boolean webSocketCompress = true;
-
 
     @Config(key = ID + ".WebSocket.Compress.maxAllocation", defaultValue = "0",
             desc = "The maximum number of bytes allowed to be allocated when a single WebSocket data frame is decompressed (permessage-deflate), a larger frame closes the connection. "
                     + "REF283-V5-07: 0 (default) = the same as " + ID + ".WebSocket.maxFrameSize (it was unlimited, so a small compressed frame could inflate to gigabytes), use a larger value if your frames inflate more than that")
     protected volatile int maxCompressAllocation = 0;
 
-
     @Config(key = ID + ".WebSocket.AllowExtensions", defaultValue = "true")
     protected volatile boolean webSocketAllowExtensions = true;
 
-
     @Config(key = ID + ".WebSocket.maxFrameSize", defaultValue = "5242880")
     protected volatile int webSocketMaxFrameSize = 5242880;
-
 
     @Config(key = ID + ".WebSocket.AllowMaskMismatch", defaultValue = "false")
     protected volatile boolean webSocketAllowMaskMismatch = false;
@@ -416,7 +354,6 @@ public class NioConfig extends BootConfig {
     @Config(key = ID + ".WebSocket.STOMP.subprotocol", defaultValue = "v10.stomp, v11.stomp, v12.stomp")
     protected volatile String webSocketStompSubprotocol = "v10.stomp, v11.stomp, v12.stomp";
 
-
     // 4.4. Request/Response
     @ConfigHeader(title = "4.4. Request/Response ")
     @Config(key = ID + ".JAX-RS.deserialization.CaseInsensitive", defaultValue = "false")
@@ -424,10 +361,8 @@ public class NioConfig extends BootConfig {
     @Config(key = ID + ".JAX-RS.deserialization.failOnUnknownProperties", defaultValue = "true")
     protected volatile boolean deserializationFailOnUnknownProperties = true;
 
-
     @Config(key = ID + ".JAX-RS.deserialization.autoBeanValidation", defaultValue = "true")
     protected volatile boolean deserializationAutoBeanValidation = true;
-
 
     @Config(key = ID + ".JAX-RS.serialization.IgnoreNull", defaultValue = "true")
     protected volatile boolean serializationIgnoreNull = true;
@@ -438,14 +373,11 @@ public class NioConfig extends BootConfig {
     @Config(key = ID + ".JAX-RS.serialization.showRefInServiceError", defaultValue = "true")
     protected volatile boolean showRefInServiceError = true;
 
-
     @Config(key = ID + ".JAX-RS.jsonParser.TimeZone", desc = "The ID for a TimeZone, either an abbreviation such as \"UTC\", a full name such as \"America/Toronto\", or a custom ID such as \"GMT-8:00\", or \"system\" as system default timezone.", defaultValue = "system")
     protected TimeZone jsonParserTimeZone = TimeZone.getDefault();
 
-
     @Config(key = ID + ".default.response.Charset", desc = "Accept-Charset header is deprecated and no longer used by modern browsers,\nservers often default to a widely compatible encoding UTF-8 (for English/French only, like Canada set it to ISO-8859-1) or the resource's default encoding for better user experience.", defaultValue = "UTF-8")
     protected Charset defaultResponseCharset = StandardCharsets.UTF_8;
-
 
     //5. IO Communication logging filter
     @ConfigHeader(title = "5. IO Communication logging filter")
@@ -454,11 +386,9 @@ public class NioConfig extends BootConfig {
                     + "valid value = id, uid, group, role, ignore")
     protected volatile VerboseTargetUserType filterUserType = VerboseTargetUserType.ignore;
 
-
     public enum VerboseTargetUserType {
         id, uid, group, role, ignore
     }
-
 
     protected static final String KEY_FILTER_USERTYPE_RANGE = ID + ".verbose.filter.usertype.range";
     @Config(key = KEY_FILTER_USERTYPE_RANGE,
@@ -470,12 +400,10 @@ public class NioConfig extends BootConfig {
     protected volatile long filterCallerIdFrom;
     protected volatile long filterCallerIdTo;
 
-
     //5.2 error code filter
     public enum VerboseTargetCodeType {
         HttpStatusCode, ApplicationErrorCode, all, ignore
     }
-
 
     @Config(key = ID + ".verbose.filter.codetype", defaultValue = "all",
             desc = "valid value = HttpStatusCode, ApplicationErrorCode, all, ignore")
@@ -498,48 +426,38 @@ public class NioConfig extends BootConfig {
     @Config(key = ID + ".verbose.aspect.RespContent", defaultValue = "true")
     protected volatile boolean verboseRespContent = true;
 
-
     //6. POI filter
     @ConfigHeader(title = "6. POI logging filter")
     @Config(key = ID + ".verbose.ServiceTimePOI.type", defaultValue = "all",
             desc = "valid value = filter, all, ignore")
     protected volatile VerboseTargetPOIType filterPOIType = VerboseTargetPOIType.all;
 
-
     public enum VerboseTargetPOIType {
         filter, all, ignore
     }
-
 
     @Config(key = ID + ".verbose.ServiceTimePOI.filter", defaultValue = "auth.begin, auth.end, db.begin, db.end",
             desc = "CSV format")
     protected volatile Set<String> filterPOISet;
 
-
     protected static final String HEADER_SERVER_RESPONSE = ID + ".DefaultResponseHttpHeaders.";
-
 
     //7. Web Server Mode
     @ConfigHeader(title = "7. Web Server Mode")
     @Config(key = ID + ".webserver.docroot", defaultValue = "docroot")
     protected volatile String docroot = "docroot";
 
-
     @Config(key = ID + ".webserver.docroot.errorPageFolderName", defaultValue = "errorpages")
     protected volatile String errorPageFolderName = "errorpages";
-
 
     @Config(key = ID + ".webserver.welcomePage", defaultValue = "index.html")
     protected volatile String welcomePage = "index.html";
 
-
     @Config(key = ID + ".webserver.tempupload", defaultValue = "temp/upload")
     protected volatile String tempUpload = "temp/upload";
 
-
     protected volatile boolean downloadMode;
     protected volatile File rootFolder;
-
 
     //8. Default NIO Response HTTP Headers
     @ConfigHeader(title = "8. Default Server Response HTTP Headers",
@@ -561,7 +479,6 @@ public class NioConfig extends BootConfig {
             callbackMethodName4Dump = "generateTemplate_ResponseHeaders")
     protected HttpHeaders serverDefaultResponseHeaders;
 
-
     protected void generateTemplate_ResponseHeaders(StringBuilder sb, Properties currentValues) {
         if (!appendCurrentValue(HEADER_SERVER_RESPONSE, currentValues, sb)) {
             sb.append("#").append(HEADER_SERVER_RESPONSE).append("response_header_name=response_header_value" + BootConstants.BR);
@@ -569,11 +486,9 @@ public class NioConfig extends BootConfig {
         generateTemplate = true;
     }
 
-
     public HttpHeaders getServerDefaultResponseHeaders() {
         return serverDefaultResponseHeaders;
     }
-
 
     /**
      * REF283-19.1: the header name is everything after the prefix. It used to be the third dot-separated part of the key, which is always
@@ -596,10 +511,8 @@ public class NioConfig extends BootConfig {
         return headers;
     }
 
-
     protected String docrootDir;
     protected String tempUploadDir;
-
 
     @Override
     protected void preLoad(File cfgFile, boolean isReal, ConfigUtil helper, Properties props) {
@@ -607,13 +520,11 @@ public class NioConfig extends BootConfig {
         //createIfNotExist(FILENAME_TRUSTSTORE_4SERVER);
     }
 
-
     @Override
     protected void loadCustomizedConfigs(File cfgFile, boolean isReal, ConfigUtil helper, Properties props) throws Exception {
         if (isTLSEnabled() && kmf == null) {
             throw new IllegalStateException("NioConfig with TLS is enabled by assigning TLS protocols, but " + KEY_kmf_key + " for TLS/SSL configuration is not properly configured");
         }
-
 
         // pre-compile regexes for whitelist and blacklist
         if (callerAddressFilterWhitelist != null) {
@@ -637,7 +548,6 @@ public class NioConfig extends BootConfig {
             }
         }
 
-
         if (defaultRequiredHealthChecks == null || defaultRequiredHealthChecks.isEmpty()) {
             emptyHealthCheckPolicy = HealthMonitor.EmptyHealthCheckPolicy.REQUIRE_NONE;
         } else {
@@ -654,7 +564,6 @@ public class NioConfig extends BootConfig {
             }
         }
 
-
         // 7. Web Server Mode
         rootFolder = cfgFile.getParentFile().getParentFile();
         docrootDir = null;
@@ -663,10 +572,8 @@ public class NioConfig extends BootConfig {
         tempUploadDir = null;
         tempUploadDir = rootFolder.getCanonicalPath() + File.separator + tempUpload;
 
-
         //8. Default NIO Response HTTP Headers
         serverDefaultResponseHeaders = parseDefaultResponseHeaders(props);
-
 
         //4.2 Netty Performance
         if (nioEventLoopGroupAcceptorSize < 1) {
@@ -675,7 +582,6 @@ public class NioConfig extends BootConfig {
         if (nioEventLoopGroupWorkerSize < 1) {
             nioEventLoopGroupWorkerSize = CPU_CORE * 2 + 1;
         }
-
 
         tpe = buildThreadPoolExecutor(tpe, "Netty-HTTP.Biz", tpeThreadingMode,
                 tpeCore, tpeMax, tpeQueue, tpeKeepAliveSeconds, null,
@@ -697,7 +603,6 @@ public class NioConfig extends BootConfig {
         }
         BeanUtil.init(jsonParserTimeZone, deserializationFailOnUnknownProperties, deserializationCaseInsensitive, serializationPretty, serializationIgnoreEmptyArray, serializationIgnoreNull, showRefInServiceError);
 
-
         //5.1 caller filter
         switch (filterUserType) {
             case id:
@@ -718,7 +623,6 @@ public class NioConfig extends BootConfig {
                 break;
         }
 
-
         //5.2 error code filter
         switch (filterCodeType) {
             case HttpStatusCode:
@@ -734,21 +638,17 @@ public class NioConfig extends BootConfig {
         }
     }
 
-
     public boolean isTLSEnabled() {
         return tlsProtocols != null && tlsProtocols.length > 0;
     }
-
 
     public ThreadPoolExecutor getBizExecutor() {
         return tpe;
     }
 
-
     public boolean isWebSocketCompress() {
         return webSocketCompress;
     }
-
 
     /**
      * REF283-V5-07: the limit of the decompressed size of a WebSocket frame, never unlimited (0 or less = the max frame size)
@@ -757,276 +657,221 @@ public class NioConfig extends BootConfig {
         return maxCompressAllocation > 0 ? maxCompressAllocation : webSocketMaxFrameSize;
     }
 
-
     public boolean isWebSocketAllowExtensions() {
         return webSocketAllowExtensions;
     }
-
 
     public int getWebSocketMaxFrameSize() {
         return webSocketMaxFrameSize;
     }
 
-
     public boolean isWebSocketAllowMaskMismatch() {
         return webSocketAllowMaskMismatch;
     }
-
 
     public boolean isWebSocketCheckStartsWith() {
         return webSocketCheckStartsWith;
     }
 
-
     public boolean isWebSocketDropPongFrames() {
         return webSocketDropPongFrames;
     }
-
 
     public long getWebSocketHandshakeTimeoutMs() {
         return webSocketHandshakeTimeoutMs;
     }
 
-
     public String getWebSocketStompSubprotocol() {
         return webSocketStompSubprotocol;
     }
-
 
     public List<InetSocketAddress> getBindingAddresses() {
         return bindingAddresses;
     }
 
-
     public boolean isAutoStart() {
         return autoStart;
     }
-
 
     public int getIdleThresholdSecond() {
         return idleThresholdSecond;
     }
 
-
     public Set<String> getDefaultRequiredHealthChecks() {
         return defaultRequiredHealthChecks;
     }
-
 
     public HealthMonitor.EmptyHealthCheckPolicy getEmptyHealthCheckPolicy() {
         return emptyHealthCheckPolicy;
     }
 
-
     public boolean isPingSyncPauseStatus() {
         return pingSyncPauseStatus;
     }
-
 
     public boolean isPingSyncShowRootCause() {
         return pingSyncShowRootCause;
     }
 
-
     public KeyManagerFactory getKmf() {
         return kmf;
     }
-
 
     public TrustManagerFactory getTmf() {
         return tmf;
     }
 
-
     public boolean isVerifyCertificateHost() {
         return verifyCertificateHost;
     }
-
 
     public SslProvider getSslProvider() {
         return sslProvider;
     }
 
-
     public String[] getTlsProtocols() {
         return tlsProtocols;
     }
-
 
     public String[] getTlsCipherSuites() {
         return tlsCipherSuites;
     }
 
-
     public String[] getTlsGroups() {
         return tlsGroups;
     }
-
 
     public long getTlsSessionTimeoutSeconds() {
         return tlsSessionTimeoutSeconds;
     }
 
-
     public GeoIpUtil.CallerAddressFilterOption getCallerAddressFilterOption() {
         return CallerAddressFilterOption;
     }
-
 
     public Set<String> getCallerAddressFilterWhitelist() {
         return callerAddressFilterWhitelist;
     }
 
-
     public Set<String> getCallerAddressFilterBlacklist() {
         return callerAddressFilterBlacklist;
     }
-
 
     public Set<String> getRequestFilterWhitelist() {
         return requestFilterWhitelist;
     }
 
-
     public Set<String> getRequestFilterBlacklist() {
         return requestFilterBlacklist;
     }
-
 
     public boolean isSoReuseAddr() {
         return soReuseAddr;
     }
 
-
     public boolean isSoKeepAlive() {
         return soKeepAlive;
     }
-
 
     public boolean isSoTcpNodelay() {
         return soTcpNodelay;
     }
 
-
     public int getSoLinger() {
         return soLinger;
     }
-
 
     public int getSslHandshakeTimeoutSeconds() {
         return sslHandshakeTimeoutSeconds;
     }
 
-
     public int getSoConnectionTimeoutSeconds() {
         return soConnectionTimeoutSeconds;
     }
-
 
     public int getSoBacklog() {
         return soBacklog;
     }
 
-
     public int getSoRcvBuf() {
         return soRcvBuf;
     }
-
 
     public int getSoSndBuf() {
         return soSndBuf;
     }
 
-
     public int getHttpObjectAggregatorMaxContentLength() {
         return httpObjectAggregatorMaxContentLength;
     }
-
 
     public IoMultiplexer getMultiplexer() {
         return multiplexer;
     }
 
-
     public int getHttpServerCodec_MaxInitialLineLength() {
         return httpServerCodec_MaxInitialLineLength;
     }
-
 
     public int getHttpServerCodec_MaxHeaderSize() {
         return httpServerCodec_MaxHeaderSize;
     }
 
-
     public int getHttpServerCodec_MaxChunkSize() {
         return httpServerCodec_MaxChunkSize;
     }
-
 
     public int getNioEventLoopGroupAcceptorSize() {
         return nioEventLoopGroupAcceptorSize;
     }
 
-
     public boolean isNioEventLoopGroupAcceptorUseVirtualThread() {
         return nioEventLoopGroupAcceptorUseVirtualThread;
     }
-
 
     public int getNioEventLoopGroupWorkerSize() {
         return nioEventLoopGroupWorkerSize;
     }
 
-
     public boolean isNioEventLoopGroupWorkerUseVirtualThread() {
         return nioEventLoopGroupWorkerUseVirtualThread;
     }
-
 
     public ThreadingMode getTpeThreadingMode() {
         return tpeThreadingMode;
     }
 
-
     public int getTpeCore() {
         return tpeCore;
     }
-
 
     public int getTpeMax() {
         return tpeMax;
     }
 
-
     public int getTpeQueue() {
         return tpeQueue;
     }
-
 
     public int getTpeKeepAliveSeconds() {
         return tpeKeepAliveSeconds;
     }
 
-
     public boolean isPrestartAllCoreThreads() {
         return prestartAllCoreThreads;
     }
-
 
     public boolean isAllowCoreThreadTimeOut() {
         return allowCoreThreadTimeOut;
     }
 
-
     public long getBizTimeoutWarnThresholdMs() {
         return bizTimeoutWarnThresholdMs;
     }
 
-
     public int getReaderIdleSeconds() {
         return readerIdleSeconds;
     }
-
 
     /**
      * REF283-V5-08
@@ -1035,166 +880,133 @@ public class NioConfig extends BootConfig {
         return httpIdleTimeoutSeconds;
     }
 
-
     public int getHttpRequestReadTimeoutSeconds() { // REF283-V6-04
         return httpRequestReadTimeoutSeconds;
     }
-
 
     public int getHttpRequestReadMinBytesPerSecond() { // REF283-V6-04
         return httpRequestReadMinBytesPerSecond;
     }
 
-
     public int getWriterIdleSeconds() {
         return writerIdleSeconds;
     }
-
 
     public int getHealthInspectionIntervalSeconds() {
         return healthInspectionIntervalSeconds;
     }
 
-
     public boolean isDeserializationCaseInsensitive() {
         return deserializationCaseInsensitive;
     }
-
 
     public boolean isDeserializationFailOnUnknownProperties() {
         return deserializationFailOnUnknownProperties;
     }
 
-
     public boolean isDeserializationAutoBeanValidation() {
         return deserializationAutoBeanValidation;
     }
-
 
     public TimeZone getJsonParserTimeZone() {
         return jsonParserTimeZone;
     }
 
-
     public Charset getDefaultResponseCharset() {
         return defaultResponseCharset;
     }
-
 
     public boolean isSerializationIgnoreNull() {
         return serializationIgnoreNull;
     }
 
-
     public boolean isSerializationPretty() {
         return serializationPretty;
     }
-
 
     public boolean isShowRefInServiceError() {
         return showRefInServiceError;
     }
 
-
     public VerboseTargetUserType getFilterUserType() {
         return filterUserType;
     }
-
 
     public Set<String> getFilterCallerNameSet() {
         return filterCallerNameSet;
     }
 
-
     public Set<Long> getFilterCallerIdSet() {
         return filterCallerIdSet;
     }
-
 
     public long getFilterCallerIdFrom() {
         return filterCallerIdFrom;
     }
 
-
     public long getFilterCallerIdTo() {
         return filterCallerIdTo;
     }
-
 
     public VerboseTargetCodeType getFilterCodeType() {
         return filterCodeType;
     }
 
-
     public Set<Long> getFilterCodeSet() {
         return filterCodeSet;
     }
-
 
     public long getFilterCodeRangeFrom() {
         return filterCodeRangeFrom;
     }
 
-
     public long getFilterCodeRangeTo() {
         return filterCodeRangeTo;
     }
-
 
     public boolean isVerboseReqHeader() {
         return verboseReqHeader;
     }
 
-
     public boolean isVerboseReqContent() {
         return verboseReqContent;
     }
-
 
     public boolean isVerboseRespHeader() {
         return verboseRespHeader;
     }
 
-
     public boolean isVerboseRespContent() {
         return verboseRespContent;
     }
-
 
     public VerboseTargetPOIType getFilterPOIType() {
         return filterPOIType;
     }
 
-
     public Set<String> getFilterPOISet() {
         return filterPOISet;
     }
-
 
     public File getRootFolder() {
         return rootFolder;
     }
 
-
     public String getDocrootDir() {
         return docrootDir;
     }
-
 
     public String getErrorPageFolderName() {
         return errorPageFolderName;
     }
 
-
     public String getWelcomePage() {
         return welcomePage;
     }
 
-
     public boolean isDownloadMode() {
         return downloadMode;
     }
-
 
     public String getTempUploadDir() {
         return tempUploadDir;

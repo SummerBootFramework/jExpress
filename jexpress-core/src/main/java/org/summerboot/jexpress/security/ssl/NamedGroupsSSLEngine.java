@@ -16,7 +16,6 @@
  */
 package org.summerboot.jexpress.security.ssl;
 
-
 import javax.net.ssl.SSLEngine;
 import javax.net.ssl.SSLEngineResult;
 import javax.net.ssl.SSLException;

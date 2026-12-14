@@ -96,7 +96,6 @@ public abstract class NioServerHttpRequestHandler extends SimpleChannelInboundHa
         NioHttpUtil.onExceptionCaught(ctx, ex, log);
     }
 
-
     @Override
     public void channelReadComplete(ChannelHandlerContext ctx) {
         log.trace(() -> info(ctx));
@@ -128,7 +127,6 @@ public abstract class NioServerHttpRequestHandler extends SimpleChannelInboundHa
         }
         ReferenceCountUtil.release(req);
 
-
 //        if (dataSize > _5MB) {
 //            ServiceError e = new ServiceError(BootErrorCode.NIO_FILE_UPLOAD_EXCEED_SIZE_LIMIT, null, "Upload file cannot over 5MB", null);
 //            SessionContext ioc = SessionContext.build(hitIndex).txt(e.toJson()).status(HttpResponseStatus.INSUFFICIENT_STORAGE).errorCode(BootErrorCode.NIO_FILE_UPLOAD_EXCEED_SIZE_LIMIT).level(Level.DEBUG);
@@ -138,7 +136,6 @@ public abstract class NioServerHttpRequestHandler extends SimpleChannelInboundHa
         final String requestMetaInfo = requestMetaInfo(ctx, txId, protocol, httpMethod, httpRequestUriRaw, isKeepAlive, requestDataBytes);
         log.debug(() -> requestMetaInfo);
         final SessionContext context = SessionContext.build(ctx, txId, hitIndex, start, requestHeaders, protocol, httpMethod, httpRequestUriRaw, httpPostRequestBody).responseHeaders(nioCfg.getServerDefaultResponseHeaders()).clientAcceptContentType(requestHeaders.get(HttpHeaderNames.ACCEPT));
-
 
         //ScopedValue.where(SessionContext.SESSION_CONTEXT, ioc).run(() -> {
         Runnable asyncTask = () -> {
