@@ -139,7 +139,7 @@ public class BootPostOfficeImpl implements PostOffice {
                     try {
                         email.send(SmtpClientConfig.cfg.getMailSession());
                     } catch (Exception ex) {
-                        log.fatal("Failed to send email: " + ExceptionUtils.getRootCause(ex).toString());
+                        log.fatal(sendFailureMessage(SmtpClientConfig.cfg.getSmtpServer(), ex), ex);
                     }
                 };
                 BackOffice.execute(postman);
@@ -148,9 +148,21 @@ public class BootPostOfficeImpl implements PostOffice {
             }
             success = true;
         } catch (Exception ex) {
-            log.fatal("Failed to send email: " + ExceptionUtils.getRootCause(ex).toString());
+            log.fatal(sendFailureMessage(SmtpClientConfig.cfg.getSmtpServer(), ex), ex);
         }
         return success;
+    }
+
+    /**
+     * The log message of an email that cannot be sent: the SMTP server (host:port) and the root cause. The exception of JavaMail around the root cause has the host
+     * and port only for a connection failure, so without the server a TLS, authentication or timeout failure does not tell which server it is about.
+     *
+     * @param smtpServer host:port
+     * @param ex
+     * @return
+     */
+    protected String sendFailureMessage(String smtpServer, Throwable ex) {
+        return "Failed to send email via " + smtpServer + ": " + ExceptionUtils.getRootCause(ex);
     }
 
     protected final Map<String, Long> debouncingData = new ConcurrentHashMap<>();
