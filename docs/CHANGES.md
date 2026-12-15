@@ -9,6 +9,8 @@
   ML-DSA JWTs only
   between jExpress services; re-check the names and keep the old ones accepted once the RFC is published.
 
+## Version 2.8.3 (2026-12-15)
+
 ## ⚠️ BREAKING CHANGES in 2.8.3 - read before upgrading
 
 - ** `EncryptorUtil` renamed to `EncryptionUtil`
@@ -72,8 +74,6 @@
       failed fetch only logs a warning and is retried). See [jwt-issuers-sample.md](adr/0002-jwt-issuers-sample.md)
       for the full sample and field reference, [ADR-0002](adr/0002-jwt-agent-multi-issuer.md) for the design (`JwtAgent` replaces `JwtUtil`, jjwt/Nimbus switch, multi-issuer,
       comparison with Spring Security), and [jwt-multi-issuer.md](adr/0002-jwt-multi-issuer.md) ([中文](adr/0002-jwt-multi-issuer_zh-CN.md)) for usage and benefits.
-
-## Version 2.8.3 (2026-12-03)
 
 ### 🐛 REF283-1: Jackson 3 deserialization: restore Jackson 2 constructor selection (default constructor + setters)
 
