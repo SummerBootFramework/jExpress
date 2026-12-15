@@ -55,6 +55,12 @@ public class SmtpClientConfig extends BootConfig {
     public static final String KEY_SSL_ENABLE = "mail.smtp.ssl.enable";
     public static final String KEY_SSL_CHECK_SERVER_IDENTITY = "mail.smtp.ssl.checkserveridentity";
     public static final String KEY_SSL_TRUST = "mail.smtp.ssl.trust";
+    public static final String KEY_CONNECTION_TIMEOUT = "mail.smtp.connectiontimeout";
+    public static final String KEY_READ_TIMEOUT = "mail.smtp.timeout";
+    public static final String KEY_WRITE_TIMEOUT = "mail.smtp.writetimeout";
+    public static final String DEFAULT_CONNECTION_TIMEOUT_MS = "10000";
+    public static final String DEFAULT_READ_TIMEOUT_MS = "60000";
+    public static final String DEFAULT_WRITE_TIMEOUT_MS = "60000";
 
     protected SmtpClientConfig() {
     }
@@ -65,6 +71,9 @@ public class SmtpClientConfig extends BootConfig {
 
     @JsonIgnore
     protected volatile Session mailSession;
+
+    @JsonIgnore
+    protected volatile String smtpServer = describeServer(new Properties());
 
     //1. SMTP Settings
     @ConfigHeader(title = "1. SMTP Settings")
@@ -102,6 +111,24 @@ public class SmtpClientConfig extends BootConfig {
     @Config(key = KEY_SSL_CHECK_SERVER_IDENTITY, defaultValue = "true",
             desc = "REF283-19.2: verify that the server certificate matches mail.smtp.host. A blank value means true (the JavaMail default is false, which accepts a valid certificate of any host).")
     protected volatile Boolean smtpSslCheckServerIdentity;
+
+    @JsonIgnore
+    @Config(key = KEY_CONNECTION_TIMEOUT, defaultValue = DEFAULT_CONNECTION_TIMEOUT_MS,
+            desc = "REF283-21: milliseconds to wait for the connection to the SMTP server. A blank value means " + DEFAULT_CONNECTION_TIMEOUT_MS + ".\n"
+                    + "0 waits until the OS gives up (the JavaMail default).")
+    protected volatile Integer smtpConnectionTimeout;
+
+    @JsonIgnore
+    @Config(key = KEY_READ_TIMEOUT, defaultValue = DEFAULT_READ_TIMEOUT_MS,
+            desc = "REF283-21: milliseconds to wait for the SMTP server to answer. A blank value means " + DEFAULT_READ_TIMEOUT_MS + ".\n"
+                    + "0 waits for ever (the JavaMail default).")
+    protected volatile Integer smtpReadTimeout;
+
+    @JsonIgnore
+    @Config(key = KEY_WRITE_TIMEOUT, defaultValue = DEFAULT_WRITE_TIMEOUT_MS,
+            desc = "REF283-21: milliseconds a write to the SMTP server may block. A blank value means " + DEFAULT_WRITE_TIMEOUT_MS + ".\n"
+                    + "0 waits for ever (the JavaMail default). JavaMail needs one extra thread per connection for this limit.")
+    protected volatile Integer smtpWriteTimeout;
 
     public static final String KEY_USER_ACCOUNT = "mail.smtp.user";
     @JsonIgnore
@@ -189,6 +216,8 @@ public class SmtpClientConfig extends BootConfig {
         for (String warning : applySecureDefaults(props)) {// REF283-19.2
             warnAfterLoad("{}", warning);
         }
+        applyTimeoutDefaults(props);// REF283-21
+        smtpServer = describeServer(props);
         mailSession = Session.getInstance(props, new Authenticator() {
             @Override
             protected PasswordAuthentication getPasswordAuthentication() {
@@ -239,6 +268,32 @@ public class SmtpClientConfig extends BootConfig {
         return warnings;
     }
 
+    /**
+     * REF283-21: without a timeout JavaMail waits for ever for a server that accepts the connection and does not answer (and for the OS to give up when the server
+     * does not answer the connection), which blocks the sender: the caller of sendAlertSync/sendEmailSync/ping, or a BackOffice thread. A missing or blank key gets
+     * the default, an explicit value is kept (0 = no limit).
+     */
+    protected static void applyTimeoutDefaults(Properties props) {
+        setIfBlank(props, KEY_CONNECTION_TIMEOUT, DEFAULT_CONNECTION_TIMEOUT_MS);
+        setIfBlank(props, KEY_READ_TIMEOUT, DEFAULT_READ_TIMEOUT_MS);
+        setIfBlank(props, KEY_WRITE_TIMEOUT, DEFAULT_WRITE_TIMEOUT_MS);
+    }
+
+    /**
+     * REF283-21: the SMTP server of the mail session as JavaMail resolves it, to tell in the logs which server a failure is about.
+     * The default port is 25, or 465 with implicit TLS (mail.smtp.ssl.enable).
+     *
+     * @return host:port
+     */
+    protected static String describeServer(Properties props) {
+        String host = props.getProperty("mail.smtp.host");
+        String port = props.getProperty("mail.smtp.port");
+        if (port == null || port.isBlank()) {
+            port = isTrue(props, KEY_SSL_ENABLE) ? "465" : "25";
+        }
+        return (host == null || host.isBlank() ? "(mail.smtp.host is not set)" : host.trim()) + ":" + port.trim();
+    }
+
     private static boolean isTrue(Properties props, String key) {
         String value = props.getProperty(key);
         return value != null && value.trim().equalsIgnoreCase("true");
@@ -253,6 +308,13 @@ public class SmtpClientConfig extends BootConfig {
 
     public Session getMailSession() {
         return mailSession;
+    }
+
+    /**
+     * @return host:port of the SMTP server of the mail session
+     */
+    public String getSmtpServer() {
+        return smtpServer;
     }
 
     public Set<String> getEmailToAppSupport() {

@@ -499,6 +499,25 @@ M1, M2, Redis, gRPC, D3, v4#2, D4, D5 and the informational items.
   only `byte-buddy:1.18.x:runtime` may be used. An application that sets its own ByteBuddy version (its own `<dependencyManagement>` ahead of the BOM, or a direct dependency) must keep it >= 1.17.7
   (JDK 25) and >= `byte-buddy.version`.
 
+### 🐛 REF283-21: SMTP: a mail server that does not answer blocks the sender, and the failure log does not say which server it is about
+
+- Symptom: `FATAL BootPostOfficeImpl Failed to send email: java.net.ConnectException: Connection timed out: getsockopt`. `Connection timed out` means the server did not answer the connection at all,
+  so it is
+  the network: a wrong `mail.smtp.host` / `mail.smtp.port`, a firewall that drops the outbound port, or a relay that does not allow the application server (`Connection refused` would mean that nothing
+  listens on the port). Only the root cause was logged, so the host and port that JavaMail puts in the exception around it (`Couldn't connect to host, port: <host>, <port>; timeout -1`) were lost,
+  and a TLS or authentication failure never had them.
+- Cause: no SMTP timeout was set, and JavaMail waits for ever without one (the connection: until the OS gives up). A server that accepts the connection and then does not answer blocked the caller of
+  `sendAlertSync`, `sendEmailSync` and `ping`, or a `BackOffice` thread for `sendAlertAsync` and `sendEmailAsync`.
+- Fix: `BootPostOfficeImpl` logs `Failed to send email via <host>:<port>: <root cause>` (new overridable `sendFailureMessage`, `SmtpClientConfig.getSmtpServer()`: the port as JavaMail resolves it, 25
+  or
+  465 with `mail.smtp.ssl.enable=true`). New documented keys `mail.smtp.connectiontimeout` (default `10000` ms), `mail.smtp.timeout` (`60000`, the wait for the answer of the server) and
+  `mail.smtp.writetimeout` (`60000`, JavaMail needs one extra thread per connection for it): a missing or blank key gets the default (`SmtpClientConfig.applyTimeoutDefaults`), an explicit value is
+  kept,
+  `0` is no limit as before. A value that is not a number fails the startup (JavaMail ignored it and waited for ever).
+- Upgrade: a connection that is not answered within 10 s now fails with `SocketTimeoutException: Connect timed out`, and a mail server that needs more than 60 s to answer a command is cut off: raise
+  the keys in
+  `cfg_smtp.properties`, or set `0`. To check the connection from the application server see [GUIDE_v1.md](GUIDE_v1.md) section 7.4.
+
 ### ✨ `EncryptionUtil`: encrypt and decrypt a file with a password
 
 - New `EncryptionUtil.encrypt(password, plainDataFileName, encryptedFileName)` and `decrypt(password, encryptedFileName, plainDataFileName)` (`char[]` or `String` password).

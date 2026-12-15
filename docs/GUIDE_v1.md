@@ -720,6 +720,27 @@ The SMTP AUTH credentials and the alerts (they can contain configuration dumps) 
 - A server without STARTTLS (e.g. a plain relay on port 25) fails to send. Enable TLS on the server, or set `mail.smtp.starttls.enable=false` explicitly, which logs a security warning at startup.
 - A warning is also logged for `mail.smtp.starttls.required=false`, `mail.smtp.ssl.checkserveridentity=false` and `mail.smtp.ssl.trust=*`.
 
+### 7.4 Timeouts and Failed Sends
+
+JavaMail waits for ever when a timeout is not set, so a mail server that does not answer would block the sender. A key that is missing or blank gets the default (REF283-21), `0` is no limit:
+
+| Key                           | Default | Meaning                                                                        |
+|-------------------------------|---------|--------------------------------------------------------------------------------|
+| `mail.smtp.connectiontimeout` | `10000` | Milliseconds to wait for the connection to the server                          |
+| `mail.smtp.timeout`           | `60000` | Milliseconds to wait for the server to answer                                  |
+| `mail.smtp.writetimeout`      | `60000` | Milliseconds a write to the server may block (one extra thread per connection) |
+
+A failed send is logged as `Failed to send email via <mail.smtp.host>:<port>: <root cause>`. When the root cause is `java.net.ConnectException: Connection timed out` or
+`java.net.SocketTimeoutException: Connect timed out`, the server did not answer the connection at all: it is the network, not the application. Check `mail.smtp.host` and `mail.smtp.port`, the firewall
+for the outbound port (25, 587 or 465), and whether the mail relay allows the application server. Test from the application server:
+
+```
+Test-NetConnection <host> -Port <port>               # Windows PowerShell, TcpTestSucceeded must be True
+curl -v --connect-timeout 10 telnet://<host>:<port>  # Linux, Windows 10+, the server banner (220 ...) must appear
+```
+
+`Connection refused` means that the host answered and nothing listens on that port.
+
 ---
 
 ## 8. Log After Response Sent
