@@ -139,7 +139,7 @@ public class BootPostOfficeImpl implements PostOffice {
                     try {
                         email.send(SmtpClientConfig.cfg.getMailSession());
                     } catch (Exception ex) {
-                        log.fatal(sendFailureMessage(SmtpClientConfig.cfg.getSmtpServer(), ex));
+                        log.fatal(sendFailureMessage(SmtpClientConfig.cfg.getSmtpServer(), ex), ex);
                     }
                 };
                 BackOffice.execute(postman);
@@ -148,7 +148,7 @@ public class BootPostOfficeImpl implements PostOffice {
             }
             success = true;
         } catch (Exception ex) {
-            log.fatal(sendFailureMessage(SmtpClientConfig.cfg.getSmtpServer(), ex));
+            log.fatal(sendFailureMessage(SmtpClientConfig.cfg.getSmtpServer(), ex), ex);
         }
         return success;
     }

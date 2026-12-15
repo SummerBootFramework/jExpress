@@ -58,9 +58,9 @@ public class SmtpClientConfig extends BootConfig {
     public static final String KEY_CONNECTION_TIMEOUT = "mail.smtp.connectiontimeout";
     public static final String KEY_READ_TIMEOUT = "mail.smtp.timeout";
     public static final String KEY_WRITE_TIMEOUT = "mail.smtp.writetimeout";
-    public static final String DEFAULT_CONNECTION_TIMEOUT_MS = "10000";
-    public static final String DEFAULT_READ_TIMEOUT_MS = "60000";
-    public static final String DEFAULT_WRITE_TIMEOUT_MS = "60000";
+    public static final int DEFAULT_CONNECTION_TIMEOUT_MS = 10000;
+    public static final int DEFAULT_READ_TIMEOUT_MS = 60000;
+    public static final int DEFAULT_WRITE_TIMEOUT_MS = 60000;
 
     protected SmtpClientConfig() {
     }
@@ -77,66 +77,56 @@ public class SmtpClientConfig extends BootConfig {
 
     //1. SMTP Settings
     @ConfigHeader(title = "1. SMTP Settings")
-    @JsonIgnore
     @Config(key = "mail.smtp.host", required = false, desc = "The SMTP server to connect to. i.e. Gmail server: smtp.gmail.com")
     protected volatile String smtpHost;
 
-    @JsonIgnore
     @Config(key = "mail.smtp.port", defaultValue = "25",
             desc = "25: The original standard SMTP port\n"
                     + "587: The standard secure SMTP port")
     protected volatile int smtpPort = 25;
 
-    @JsonIgnore
     @Config(key = "mail.smtp.auth", desc = "Whether to attempt to authenticate the user using the AUTH command")
     protected volatile Boolean smtpAuth;
 
-    @JsonIgnore
     @Config(key = KEY_STARTTLS_ENABLE, defaultValue = "true",
             desc = "REF283-19.2: upgrade the connection with STARTTLS before the credentials and the mails are sent. A blank value means true.\n"
                     + "false sends everything in clear text (a warning is logged at startup).")
-    protected volatile Boolean smtpStarttls;
+    protected volatile Boolean smtpStarttls = true;
 
-    @JsonIgnore
     @Config(key = KEY_STARTTLS_REQUIRED, defaultValue = "true",
             desc = "REF283-19.2: refuse to send when the server does not offer STARTTLS. A blank value means true when STARTTLS is enabled.\n"
                     + "false makes STARTTLS optional: a man in the middle can strip it and read the credentials and the mails (a warning is logged at startup).")
-    protected volatile Boolean smtpStarttlsRequired;
+    protected volatile Boolean smtpStarttlsRequired = true;
 
-    @JsonIgnore
     @Config(key = KEY_SSL_ENABLE, desc = "true: TLS from the first byte (implicit TLS, usually port 465) instead of STARTTLS. false (default): plain connection upgraded with STARTTLS")
     protected volatile Boolean smtpSsl;
 
-    @JsonIgnore
     @Config(key = KEY_SSL_CHECK_SERVER_IDENTITY, defaultValue = "true",
             desc = "REF283-19.2: verify that the server certificate matches mail.smtp.host. A blank value means true (the JavaMail default is false, which accepts a valid certificate of any host).")
-    protected volatile Boolean smtpSslCheckServerIdentity;
+    protected volatile Boolean smtpSslCheckServerIdentity = true;
 
-    @JsonIgnore
-    @Config(key = KEY_CONNECTION_TIMEOUT, defaultValue = DEFAULT_CONNECTION_TIMEOUT_MS,
+    @Config(key = KEY_CONNECTION_TIMEOUT, defaultValue = "" + DEFAULT_CONNECTION_TIMEOUT_MS,
             desc = "REF283-21: milliseconds to wait for the connection to the SMTP server. A blank value means " + DEFAULT_CONNECTION_TIMEOUT_MS + ".\n"
                     + "0 waits until the OS gives up (the JavaMail default).")
-    protected volatile Integer smtpConnectionTimeout;
+    protected volatile Integer smtpConnectionTimeout = DEFAULT_CONNECTION_TIMEOUT_MS;
 
-    @JsonIgnore
-    @Config(key = KEY_READ_TIMEOUT, defaultValue = DEFAULT_READ_TIMEOUT_MS,
+    @Config(key = KEY_READ_TIMEOUT, defaultValue = "" + DEFAULT_READ_TIMEOUT_MS,
             desc = "REF283-21: milliseconds to wait for the SMTP server to answer. A blank value means " + DEFAULT_READ_TIMEOUT_MS + ".\n"
                     + "0 waits for ever (the JavaMail default).")
-    protected volatile Integer smtpReadTimeout;
+    protected volatile Integer smtpReadTimeout = DEFAULT_READ_TIMEOUT_MS;
 
-    @JsonIgnore
-    @Config(key = KEY_WRITE_TIMEOUT, defaultValue = DEFAULT_WRITE_TIMEOUT_MS,
+    @Config(key = KEY_WRITE_TIMEOUT, defaultValue = "" + DEFAULT_WRITE_TIMEOUT_MS,
             desc = "REF283-21: milliseconds a write to the SMTP server may block. A blank value means " + DEFAULT_WRITE_TIMEOUT_MS + ".\n"
                     + "0 waits for ever (the JavaMail default). JavaMail needs one extra thread per connection for this limit.")
-    protected volatile Integer smtpWriteTimeout;
+    protected volatile Integer smtpWriteTimeout = DEFAULT_WRITE_TIMEOUT_MS;
 
     public static final String KEY_USER_ACCOUNT = "mail.smtp.user";
-    @JsonIgnore
+
     @Config(key = KEY_USER_ACCOUNT, required = false, desc = "Sender email account, also as default username for SMTP when display name is not provided")
     protected volatile String smtpUser;
 
     public static final String KEY_USER_DISPLAYNAME = "mail.smtp.user.displayname";
-    @JsonIgnore
+
     @Config(key = KEY_USER_DISPLAYNAME, desc = "Sender display name")
     protected volatile String smtpUserDisplayName;
 
@@ -274,9 +264,9 @@ public class SmtpClientConfig extends BootConfig {
      * the default, an explicit value is kept (0 = no limit).
      */
     protected static void applyTimeoutDefaults(Properties props) {
-        setIfBlank(props, KEY_CONNECTION_TIMEOUT, DEFAULT_CONNECTION_TIMEOUT_MS);
-        setIfBlank(props, KEY_READ_TIMEOUT, DEFAULT_READ_TIMEOUT_MS);
-        setIfBlank(props, KEY_WRITE_TIMEOUT, DEFAULT_WRITE_TIMEOUT_MS);
+        setIfBlank(props, KEY_CONNECTION_TIMEOUT, "" + DEFAULT_CONNECTION_TIMEOUT_MS);
+        setIfBlank(props, KEY_READ_TIMEOUT, "" + DEFAULT_READ_TIMEOUT_MS);
+        setIfBlank(props, KEY_WRITE_TIMEOUT, "" + DEFAULT_WRITE_TIMEOUT_MS);
     }
 
     /**
@@ -335,5 +325,57 @@ public class SmtpClientConfig extends BootConfig {
 
     public BackoffStrategy getBackoffStrategy() {
         return backoffStrategy;
+    }
+
+    public String getSmtpHost() {
+        return smtpHost;
+    }
+
+    public int getSmtpPort() {
+        return smtpPort;
+    }
+
+    public Boolean getSmtpAuth() {
+        return smtpAuth;
+    }
+
+    public Boolean getSmtpStarttls() {
+        return smtpStarttls;
+    }
+
+    public Boolean getSmtpStarttlsRequired() {
+        return smtpStarttlsRequired;
+    }
+
+    public Boolean getSmtpSsl() {
+        return smtpSsl;
+    }
+
+    public Boolean getSmtpSslCheckServerIdentity() {
+        return smtpSslCheckServerIdentity;
+    }
+
+    public Integer getSmtpConnectionTimeout() {
+        return smtpConnectionTimeout;
+    }
+
+    public Integer getSmtpReadTimeout() {
+        return smtpReadTimeout;
+    }
+
+    public Integer getSmtpWriteTimeout() {
+        return smtpWriteTimeout;
+    }
+
+    public String getSmtpUser() {
+        return smtpUser;
+    }
+
+    public String getSmtpUserDisplayName() {
+        return smtpUserDisplayName;
+    }
+
+    public Properties getMailSessionProp() {
+        return mailSessionProp;
     }
 }
