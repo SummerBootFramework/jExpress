@@ -484,6 +484,21 @@ M1, M2, Redis, gRPC, D3, v4#2, D4, D5 and the informational items.
   of a base controller now also applies to its subclasses, a method without any annotation is public as before. `JaxRsRequestProcessor` has a constructor with the `defaultDeny` flag (the old one reads
   `security.defaultDeny`) and `getAccess()`.
 
+### 🐛 REF283-20: `NoClassDefFoundError: net/bytebuddy/NamingStrategySuffixingBaseNameResolver` at startup (JPA) when another library brings an older ByteBuddy
+
+- Symptom (also on JDK 25.0.5): the application stops in `JpaHibernateConfig.buildEntityManagerFactory()` with `java.lang.NoClassDefFoundError: net/bytebuddy/NamingStrategySuffixingBaseNameResolver`
+  (stack: `ServiceLoader` -> `BytecodeProviderInitiator.initiateService`), right after the `rootPackageNameList` debug line of the entity scan.
+- Cause: not the JDK. The ByteBuddy bytecode provider of Hibernate 7 needs ByteBuddy >= 1.12.8 (`hibernate-core 7.4.18.Final` is built with 1.18.14), but jExpress did not manage ByteBuddy, so Maven
+  picked the nearest one: `byte-buddy 1.10.14` of a **test-scoped** library (`powermock-core 2.0.9`, 3 levels deep, Hibernate's is 4+ levels deep). Because Hibernate needs ByteBuddy at runtime,
+  Maven also widened the scope of that winner from `test` to `runtime`, so the old jar was copied to `run/lib` and used at runtime. Any other library with an older ByteBuddy (Mockito 3.x/4.x, the
+  Spring Boot 2.x BOM, ...) does the same.
+- Fix (see [CONTRIBUTING.md](../CONTRIBUTING.md) section 2): `jexpress-dependencies` locks `net.bytebuddy:byte-buddy` and `byte-buddy-agent` to the new property `byte-buddy.version` (`1.18.17`, the
+  ByteBuddy of `mockito-core 5.25.0`, patch level above Hibernate's), which applies to every application that inherits `jexpress-starter-parent` or imports the BOM, whatever the dependency depth.
+  `jexpress-starter` and the legacy `jexpress` also declare `byte-buddy` (`runtime`) as a direct dependency, so an application that uses neither the parent nor the BOM gets it too (nearest wins).
+- Upgrade: rebuild the application with `mvn clean package` (a stale `run/lib/byte-buddy-*.jar` is not removed by `package` alone) and check `mvn dependency:tree -Dverbose -Dincludes=net.bytebuddy`:
+  only `byte-buddy:1.18.x:runtime` may be used. An application that sets its own ByteBuddy version (its own `<dependencyManagement>` ahead of the BOM, or a direct dependency) must keep it >= 1.17.7
+  (JDK 25) and >= `byte-buddy.version`.
+
 ### ✨ `EncryptionUtil`: encrypt and decrypt a file with a password
 
 - New `EncryptionUtil.encrypt(password, plainDataFileName, encryptedFileName)` and `decrypt(password, encryptedFileName, plainDataFileName)` (`char[]` or `String` password).

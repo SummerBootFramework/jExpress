@@ -85,5 +85,13 @@
             <groupId>jakarta.xml.bind</groupId>
             <artifactId>jakarta.xml.bind-api</artifactId>
         </dependency>
+
+        <!-- 6. Unify ByteBuddy: required by Hibernate at runtime, must not be downgraded by a deeper (e.g. test-scoped PowerMock) dependency -->
+        <dependency>
+            <groupId>net.bytebuddy</groupId>
+            <artifactId>byte-buddy</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+
     </dependencies>
 </project>

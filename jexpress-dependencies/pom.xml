@@ -84,6 +84,9 @@
         <!-- JPA -->
         <hibernate.version>7.4.18.Final</hibernate.version>
         <hikari-cp.version>7.1.0</hikari-cp.version>
+        <!-- Hibernate 7 needs ByteBuddy >= 1.12.8 (NamingStrategy.Suffixing.BaseNameResolver), JDK 25 needs >= 1.17.7. Keep it >= the ByteBuddy of hibernate-core (1.18.14) and mockito-core (1.18.17) -->
+        <byte-buddy.version>1.18.17</byte-buddy.version>
+
         <!-- JNA -->
         <jna.version>5.19.1</jna.version>
         <!-- Cache -->
@@ -98,7 +101,7 @@
         <!-- PDF - PDFBox -->
         <pdfbox.version>3.0.8</pdfbox.version>
         <!-- PDF - io.github.openhtmltopdf -->
-        <openhtml.version>1.2.6</openhtml.version>
+        <openhtml.version>1.2.7</openhtml.version>
         <batik.version>1.20</batik.version>
         <!-- PDF - iText -->
         <itext-core.version>9.8.1</itext-core.version>
@@ -631,6 +634,21 @@
                 <artifactId>jakarta.xml.bind-api</artifactId>
                 <version>4.0.6</version>
             </dependency>
+
+            <!-- 6. Unify ByteBuddy: a test-scoped library that brings an old one (e.g. PowerMock 2.0.9 -> byte-buddy 1.10.14) wins Maven's nearest-wins mediation and,
+                 because Hibernate needs ByteBuddy at runtime, its scope is widened to runtime: Hibernate then fails with
+                 NoClassDefFoundError: net/bytebuddy/NamingStrategySuffixingBaseNameResolver -->
+            <dependency>
+                <groupId>net.bytebuddy</groupId>
+                <artifactId>byte-buddy</artifactId>
+                <version>${byte-buddy.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>net.bytebuddy</groupId>
+                <artifactId>byte-buddy-agent</artifactId>
+                <version>${byte-buddy.version}</version>
+            </dependency>
+
         </dependencies>
     </dependencyManagement>
 </project>
