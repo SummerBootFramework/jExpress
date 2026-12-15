@@ -56,5 +56,12 @@
             <groupId>org.summerboot</groupId>
             <artifactId>jexpress-pdf</artifactId>
         </dependency>
+
+        <!-- High-collision library: re-declared here to elevate its dependency path priority above deeper (e.g. test-scoped PowerMock) dependencies -->
+        <dependency>
+            <groupId>net.bytebuddy</groupId>
+            <artifactId>byte-buddy</artifactId>
+            <scope>runtime</scope>
+        </dependency>
     </dependencies>
 </project>
