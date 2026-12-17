@@ -15,6 +15,7 @@
  *
  */
 
+
 package org.summerboot.jexpress.security.token.jwt.issuer;
 
 import org.bouncycastle.operator.OperatorCreationException;
@@ -34,15 +35,17 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Verifies tokens of several trusted issuers (channels) next to the default key of the wrapped agent.
  * <p>
  * parse(token) looks at the unverified header and iss only to choose the key:
  * <ol>
- * <li>no iss, or iss equal to this service's own issuer: the wrapped agent and its default key (unchanged behavior)</li>
+ * <li>no iss, or iss equal to this service's own issuer: the wrapped agent and its default key, and the aud must contain one of the selfAudience values (if given)</li>
  * <li>iss not configured as a channel: rejected (iss is a whitelist)</li>
  * <li>alg not in the channel's algorithms, or kid not in its allowedKids (if specified): rejected before any key lookup</li>
  * <li>otherwise the key is looked up by kid in the channel (static keys, JWKS) and the wrapped agent verifies the signature, exp and nbf</li>
@@ -58,7 +61,7 @@ public class MultiIssuerJwtAgent implements JwtAgent {
 
     private final JwtAgent delegate;
     private final String selfIssuer;
-    private final String selfAudience; // REF283-18.6: null = not checked
+    private final Set<String> selfAudience; // REF283-18.6: empty = not checked
     private final Map<String, Channel> channelsByIss = new HashMap<>();
 
     public MultiIssuerJwtAgent(JwtAgent delegate, String selfIssuer, List<Channel> channels) {
@@ -66,12 +69,21 @@ public class MultiIssuerJwtAgent implements JwtAgent {
     }
 
     /**
-     * @param selfAudience REF283-18.6: the aud that the tokens without iss or with selfIssuer must contain, null to skip this check
+     * @param selfAudience REF283-18.6, REF284-1: the aud values that the tokens without iss or with selfIssuer must contain at least one of (blank values are ignored), null or empty to skip this check.
+     *                     It is the aud that this service accepts, not the aud it writes into the tokens it issues
      */
-    public MultiIssuerJwtAgent(JwtAgent delegate, String selfIssuer, String selfAudience, List<Channel> channels) {
+    public MultiIssuerJwtAgent(JwtAgent delegate, String selfIssuer, Set<String> selfAudience, List<Channel> channels) {
         this.delegate = delegate;
         this.selfIssuer = selfIssuer;
-        this.selfAudience = selfAudience == null || selfAudience.isBlank() ? null : selfAudience.trim();
+        Set<String> audience = new LinkedHashSet<>();
+        if (selfAudience != null) {
+            for (String aud : selfAudience) {
+                if (aud != null && !aud.isBlank()) {
+                    audience.add(aud.trim());
+                }
+            }
+        }
+        this.selfAudience = Set.copyOf(audience);
         for (Channel c : channels) {
             if (channelsByIss.put(c.config().iss(), c) != null) {
                 throw new IllegalArgumentException("Duplicated issuer: " + c.config().iss());
@@ -80,14 +92,14 @@ public class MultiIssuerJwtAgent implements JwtAgent {
     }
 
     /**
-     * @param selfAudience       REF283-18.6: the aud that the own tokens must contain
+     * @param selfAudience       REF283-18.6, REF284-1: the aud values that the own tokens must contain at least one of
      * @param issuersFile        the trusted issuers, null if only this service's own tokens are accepted
      * @param defaultGroupsClaim the groupsClaim of the channels that do not set one
      * @return the delegate wrapped by a MultiIssuerJwtAgent, also if issuersFile is null (the own tokens are always checked for selfAudience). Tokens of other issuers are whitelisted by iss, kid and algorithm,
      * tokens without iss or with selfIssuer keep using the keys of the delegate
      * @throws IOException if the issuers file cannot be loaded
      */
-    public static JwtAgent create(JwtAgent delegate, String selfIssuer, String selfAudience, File issuersFile, String defaultGroupsClaim) throws IOException {
+    public static JwtAgent create(JwtAgent delegate, String selfIssuer, Set<String> selfAudience, File issuersFile, String defaultGroupsClaim) throws IOException {
         List<JwtIssuerConfig> configs = issuersFile == null ? List.of() : JwtIssuerConfigLoader.load(issuersFile, defaultGroupsClaim);
         return create(delegate, selfIssuer, selfAudience, configs);
     }
@@ -100,7 +112,7 @@ public class MultiIssuerJwtAgent implements JwtAgent {
         return create(delegate, selfIssuer, null, configs);
     }
 
-    public static MultiIssuerJwtAgent create(JwtAgent delegate, String selfIssuer, String selfAudience, List<JwtIssuerConfig> configs) {
+    public static MultiIssuerJwtAgent create(JwtAgent delegate, String selfIssuer, Set<String> selfAudience, List<JwtIssuerConfig> configs) {
         selfIssuer = selfIssuer == null || selfIssuer.isBlank() ? null : selfIssuer.trim();
         List<Channel> channels = new ArrayList<>();
         for (JwtIssuerConfig cfg : configs) {
@@ -134,7 +146,7 @@ public class MultiIssuerJwtAgent implements JwtAgent {
         Peek peek = Peek.of(token);
         if (peek.iss == null || peek.iss.equals(selfIssuer)) {
             JwtClaims own = delegate.parse(token);
-            if (selfAudience != null && !own.getAudience().contains(selfAudience)) { // REF283-18.6
+            if (!selfAudience.isEmpty() && own.getAudience().stream().noneMatch(selfAudience::contains)) { // REF283-18.6, REF284-1
                 throw new JwtAuthException("Audience is not accepted for this service", null);
             }
             return own;

@@ -179,5 +179,6 @@ public class JwtClaims {
         return this;
     }
 
-    public static final String CONFIG_KEY = "jwt.parse.maxTtl.minutes";
+    // REF284-1: jwt.all.parse.*, applies to every parsed token, also those of other issuers
+    public static final String CONFIG_KEY = "jwt.all.parse.maxTtl.minutes";
 }

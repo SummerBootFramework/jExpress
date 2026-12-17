@@ -170,12 +170,31 @@ Upgrade note: if old sample key files still exist in a deployment, remove them a
 - `jwt.impl`: `jjwt` (default) / `nimbus` / custom `JwtAgent` class
 - `jwt.issuers.file`: multi-issuer verification entry point (channelized by `iss` whitelist). When it is not set, a sample `jwt_issuers.json.sample` is copied from the template resources next to the
   cfg file if it does not exist (it is never loaded as the setting)
-- `jwt.audience` falls back to `jwt.issuer`; if both are empty, config load fails
+- Naming by role (REF284-1): `jwt.sign.*` is about the tokens issued by this service, `jwt.self.parse.*` about the tokens of this service itself (no `iss`, or `iss` = `jwt.issuer`), `jwt.all.parse.*`
+  about
+  every parsed token, also those of other issuers. The 2.8.3 keys `jwt.ttl.minutes`, `jwt.audience`, `jwt.parse.maxTtl.minutes`, `jwt.copyAudToGroupsClaim` and `jwt.filter.*` are not read any more and
+  are
+  ignored silently (the defaults apply and the filter is off): rename them to `jwt.sign.ttl.minutes`, `jwt.sign.audience`, `jwt.all.parse.maxTtl.minutes`, `jwt.self.parse.copyAudToGroupsClaim` and
+  `jwt.all.parse.filter.*` before you run `-format`
+- `jwt.sign.ttl.minutes` (default `1440`): lifetime of the tokens issued by this service
+- `jwt.sign.audience` (CSV, falls back to `jwt.issuer`; if both are empty, config load fails): the `aud` values that `BootAuthenticator.toJwt` writes into every token issued by this service
+- `jwt.self.parse.audience` (CSV, falls back to `jwt.sign.audience`): the `aud` values that this service accepts, a token without `iss` or with `iss` = `jwt.issuer` must contain at least one of them.
+  Set it
+  only when it must differ from `jwt.sign.audience`, e.g. this service issues tokens for `orders-api` and `users-api` (`jwt.sign.audience=orders-api, users-api`) and is itself addressed as
+  `auth-service`
+  (`jwt.self.parse.audience=auth-service`). A warning is logged at startup if the two have no value in common (this service rejects its own tokens then). The `aud` of the tokens of other issuers is
+  the
+  `audience` of their channel in `jwt.issuers.file`
 - `jwt.groupsClaim` defaults to `groups` and must not be `aud`
-- `jwt.copyAudToGroupsClaim` is migration-only compatibility behavior
-- `jwt.parse.maxTtl.minutes` (default `21600`) limits accepted token lifetime; `0` relaxes the check with warning
-- `jwt.filter.Whitelist`: full-string match
-- `jwt.filter.Blacklist`: reject on match (`find` semantics)
+- `jwt.self.parse.copyAudToGroupsClaim` is migration-only compatibility behavior: `fromJwt` also reads the groups of the own tokens (never of other issuers) from `aud`
+- `jwt.all.parse.maxTtl.minutes` (default `21600`) limits accepted token lifetime; `0` relaxes the check with warning
+- `jwt.all.parse.filter.by`: the claim to filter, or a parameter of the JOSE header with the prefix `header.` (`header.kid`, `header.typ`, `header.alg`, REF284-2); blank = no filter, the two lists are
+  ignored.
+  A token without it, or with an empty list, is filtered as the text `null`. A list (`aud`, `groups`) is checked value by value, in any order (REF284-3). The filter is applied to every accepted token,
+  the own
+  tokens and those of other issuers, when a request is authenticated (HTTP, gRPC, WebSocket), not when a token is issued or logged out
+- `jwt.all.parse.filter.Whitelist`: full-string match; a list needs at least one whitelisted value, the other values are not checked against it (REF284-3)
+- `jwt.all.parse.filter.Blacklist`: reject on match (`find` semantics); a list is rejected when any of its values matches, also a whitelisted one (REF284-3)
 
 ### 8.1 Caller identity (REF283-V5-02)
 
@@ -305,7 +324,8 @@ Notes:
 1. Move old `SummerRunner` logic to `AppLifecycleListener` / `AppLifecycleHandler`.
 2. Stop depending on historical sample key files; clean old `keystore/truststore/jwt` sample artifacts.
 3. If your service uses PDF features, ensure `jexpress-pdf` is explicitly added (ADR-0001).
-4. For JWT migration, review `jwt.impl`, `jwt.issuers.file`, and `jwt.parse.maxTtl.minutes` (ADR-0002).
+4. For JWT migration, rename the 2.8.3 keys (`jwt.ttl.minutes`, `jwt.audience`, `jwt.parse.maxTtl.minutes`, `jwt.copyAudToGroupsClaim`, `jwt.filter.*` to `jwt.sign.ttl.minutes`, `jwt.sign.audience`,
+   `jwt.all.parse.maxTtl.minutes`, `jwt.self.parse.copyAudToGroupsClaim`, `jwt.all.parse.filter.*`), and review `jwt.impl`, `jwt.issuers.file`, and `jwt.all.parse.maxTtl.minutes` (ADR-0002).
 5. For TLS/PQC migration, review `ssl.Groups` and `tls.RequirePostQuantumGroup` (ADR-0003).
 
 ## 14. Common commands
@@ -315,12 +335,18 @@ Notes:
 mvn -o test
 
 
+
+
 # core module only
 mvn -o -pl jexpress-core test
 
 
+
+
 # selected test classes
 mvn -o -pl jexpress-core test -Dtest=NioServerMlKem1024Test,GrpcTlsProviderMatrixTest
+
+
 
 
 # export config templates (example)
@@ -335,6 +361,4 @@ java -jar your-app.jar -cfgdemo -domain dev
     - `docs/GUIDE_zh-CN.md` (Chinese developer guide)
     - `docs/CHANGES.md` (release change log)
     - `docs/ADR/*.md` (architecture rationale when long-term design tradeoffs are involved)
-
-
 

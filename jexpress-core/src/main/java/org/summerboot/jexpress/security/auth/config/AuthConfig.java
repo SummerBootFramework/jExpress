@@ -45,6 +45,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.security.GeneralSecurityException;
 import java.time.Duration;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Properties;
@@ -227,6 +228,10 @@ public class AuthConfig extends BootConfig {
     protected static final String JWT_ISSUERS_SAMPLE_FILE = "jwt_issuers.json.sample";
 
     @ConfigHeader(title = "2. JWT",
+            desc = "REF284-1: the lifetime, aud, groups and filter keys are named by role:\n"
+                    + "jwt.sign.*: the tokens issued by this service\n"
+                    + "jwt.self.parse.*: the tokens of this service itself (no iss, or iss equal to jwt.issuer)\n"
+                    + "jwt.all.parse.*: every token that is parsed, also those of other issuers",
             example = "To generate the keypair manually:\n"
                     + "step1. generate keypair: openssl genrsa -des3 -out keypair.pem 4096 \n"
                     + "step2. export public key: openssl rsa -in keypair.pem -outform PEM -pubout -out " + JWT_PUBLIC_KEY_FILE + "\n"
@@ -282,43 +287,56 @@ public class AuthConfig extends BootConfig {
                     + "Use this command to generate this key: java -jar <app>.jar -jwt <HS256, HS384, HS512>")
     protected volatile String symmetricKey;
 
-    @Config(key = "jwt.ttl.minutes", defaultValue = "1440")
+    // REF284-1
+    @Config(key = "jwt.sign.ttl.minutes", defaultValue = "1440")
     protected volatile int jwtTTLMinutes;
 
     // REF283-9
     @Config(key = "jwt.issuer", desc = "the iss written into every token issued by this service, and required in every token with iss (a token without it is rejected). Default is the value of @Version of the Main class.")
     protected volatile String jwtIssuer;
 
-    // REF283-18.6
-    @Config(key = "jwt.audience",
-            desc = "REF283-18.6: the aud written into every token issued by this service, and required in every token without iss or with iss equal to jwt.issuer (a token without it is rejected). "
-                    + "Default is the value of jwt.issuer. An override of Authenticator.toJwt must keep the aud.")
-    protected volatile String jwtAudience;
+    // REF283-18.6, REF284-1
+    @Config(key = "jwt.sign.audience", format = "aud1, aud2", example = "web-portal, mobile-app",
+            desc = "REF283-18.6: the aud (CSV, every recipient of the token) written into every token issued by this service. Default is the value of jwt.issuer. An override of Authenticator.toJwt must keep the aud. "
+                    + "It is also the aud that the tokens without iss or with iss equal to jwt.issuer must contain (at least one of them, a token without it is rejected) unless jwt.self.parse.audience is set.")
+    protected volatile Set<String> jwtSignAudience;
+
+    // REF284-1
+    @Config(key = "jwt.self.parse.audience", format = "aud1, aud2", example = "auth-service",
+            desc = "REF284-1: the aud (CSV) that this service accepts: a token without iss or with iss equal to jwt.issuer must contain at least one of them, otherwise it is rejected "
+                    + "(the aud of the other issuers is set per channel in jwt.issuers.file). Default is the value of jwt.sign.audience: set it only when this service is addressed by another aud than the one it writes into its tokens, "
+                    + "e.g. it issues tokens for other services. A warning is logged at startup if jwt.sign.audience has none of them, because then this service rejects the tokens it issues itself.")
+    protected volatile Set<String> jwtSelfParseAudience;
     // REF283-14
     @Config(key = "jwt.groupsClaim", defaultValue = "groups",
             desc = "REF283-14: the JWT claim that carries the groups of the caller: written into the tokens issued by this service, and the default groupsClaim of every issuer channel in jwt.issuers.file. "
                     + "It must not be blank or aud (aud identifies the recipient), otherwise the default groups is used. The aud of another issuer is never used as groups.")
     protected volatile String jwtGroupsClaim = JwtIssuerConfig.DEFAULT_GROUPS_CLAIM;
 
-    // REF283-14
-    @Config(key = "jwt.copyAudToGroupsClaim", defaultValue = "false",
+    // REF283-14, REF284-1
+    @Config(key = "jwt.self.parse.copyAudToGroupsClaim", defaultValue = "false",
             desc = "REF283-14: temporary switch for the groups of this service's own tokens. true: fromJwt also reads the groups from aud "
                     + "(tokens issued before REF283-14 have the groups only in aud). New tokens never carry the groups in aud. Set it to true only until those old tokens have expired, false (default): aud is never used as groups.")
     protected volatile boolean jwtCopyAudToGroupsClaim = false;
 
+    // REF284-1
     @Config(key = JwtClaims.CONFIG_KEY, defaultValue = "21600",
             desc = "Maximum lifetime (exp - iat) in minutes of every JWT that is accepted, including tokens of other issuers. A token without exp, or living longer than this, is rejected with an "
                     + "invalid token error. Default 21600 = 15 days. 0 disables the check (not recommended).")
     protected volatile int jwtAcceptedMaxTtlMinutes;
 
-    @Config(key = "jwt.filter.by", desc = "filter JWT by attribute key name: " +
+    // REF284-1, REF284-2, REF284-3
+    @Config(key = "jwt.all.parse.filter.by", desc = "filter JWT by attribute key name: " +
             // REF283-9
             JwtClaims.ID + ", " + JwtClaims.ISSUER + ", " + JwtClaims.SUBJECT + ", " + JwtClaims.AUDIENCE + ", " + JwtClaims.ISSUED_AT + ", " + JwtClaims.EXPIRATION + ", " + JwtClaims.NOT_BEFORE +
-            ", and customized fields")
+            ", and customized fields (the claims). REF284-2: a parameter of the JOSE header is selected with the prefix header., e.g. header.kid, header.typ, header.alg. "
+            + "A token without the attribute, or with an empty list, is filtered as the text null. REF284-3: a list (aud, groups) is checked value by value, in any order: the whitelist needs one whitelisted value, "
+            + "the blacklist blocks the token when one value is blacklisted. REF284-1: it applies to every token that is accepted when a request is authenticated (HTTP, gRPC, WebSocket), the own tokens and those of other issuers. "
+            + "Blank = no filter (the whitelist and the blacklist are ignored)", example = "jwt.all.parse.filter.by={header.kid, header.typ, header.alg, iss, sub, aud, groups, iat, exp, nbf, customClaim1, customClaim2}")
     protected volatile String jwtFilterKey;
-    @Config(key = "jwt.filter.Whitelist", desc = "Whitelist in CSV format, a regex must match the whole attribute value (REF283-19.3)", format = "fixedvalue1, fixedvalue2, regex1, regex2", example = "abcd.1234.efg, .*1234.*")
+    @Config(key = "jwt.all.parse.filter.Whitelist", desc = "Whitelist in CSV format, a regex must match the whole attribute value (REF283-19.3), a list needs one such value (REF284-3)", format = "fixedvalue1, fixedvalue2, regex1, regex2", example = "abcd.1234.efg, .*1234.*")
     protected volatile Set<String> jwtFilterWhitelist;
-    @Config(key = "jwt.filter.Blacklist", desc = "Blacklist in CSV format, a regex is found anywhere in the attribute value", format = "fixedvalue1, fixedvalue2, regex1, regex2", example = "abcd.1234.efg, .*1234.*")
+    @Config(key = "jwt.all.parse.filter.Blacklist", desc = "Blacklist in CSV format, a regex is found anywhere in the attribute value, one such value in a list blocks the token (REF284-3)", format = "fixedvalue1, fixedvalue2, regex1, regex2", example = "abcd.1234.efg, .*1234.*")
     protected volatile Set<String> jwtFilterBlacklist;
 
     @Config(key = "OneTimeToken.ttl.seconds", defaultValue = "10", desc = "WebSocket One-Time Token TTL in seconds")
@@ -432,10 +450,15 @@ public class AuthConfig extends BootConfig {
         }
         JwtAgent agent = JwtAgentFactory.create(jwtImpl)
                 .init(symmetricKey, privateKeyFile, privateKeyPwd, publicKeyFile, Duration.ofMinutes(jwtAcceptedMaxTtlMinutes));
-        if (getJwtAudience() == null) {
-            helper.addError("REF283-18.6: jwt.audience or jwt.issuer is required, the tokens issued by this service must carry an aud", null);
+        Set<String> signAudience = getJwtSignAudience();
+        if (signAudience.isEmpty()) {
+            helper.addError("REF283-18.6: jwt.sign.audience or jwt.issuer is required, the tokens issued by this service must carry an aud", null);
         }
-        jwtAgent = MultiIssuerJwtAgent.create(agent, jwtIssuer, getJwtAudience(), jwtIssuersFile, getJwtGroupsClaim());
+        Set<String> selfParseAudience = getJwtSelfParseAudience();
+        if (!signAudience.isEmpty() && Collections.disjoint(signAudience, selfParseAudience)) { // REF284-1
+            warnAfterLoad("REF284-1: jwt.sign.audience {} has none of the accepted aud {} (jwt.self.parse.audience), this service rejects the tokens that it issues itself", signAudience, selfParseAudience);
+        }
+        jwtAgent = MultiIssuerJwtAgent.create(agent, jwtIssuer, selfParseAudience, jwtIssuersFile, getJwtGroupsClaim());
         // pre-compile regexes for whitelist and blacklist
         if (jwtFilterWhitelist != null) {
             for (String regex : jwtFilterWhitelist) {
@@ -557,15 +580,39 @@ public class AuthConfig extends BootConfig {
     }
 
     /**
-     * REF283-18.6
+     * REF283-18.6, REF284-1: the aud written into every token issued by this service ({@code BootAuthenticator.toJwt})
      *
-     * @return jwt.audience, or jwt.issuer if it is blank, null if both are blank
+     * @return jwt.sign.audience, or jwt.issuer if it is blank, empty if both are blank. Never null, in natural order
      */
-    public String getJwtAudience() {
-        if (jwtAudience != null && !jwtAudience.isBlank()) {
-            return jwtAudience.trim();
+    public Set<String> getJwtSignAudience() {
+        Set<String> signed = normalizeAudience(jwtSignAudience);
+        if (!signed.isEmpty()) {
+            return signed;
         }
-        return jwtIssuer == null || jwtIssuer.isBlank() ? null : jwtIssuer.trim();
+        return jwtIssuer == null || jwtIssuer.isBlank() ? Set.of() : Set.of(jwtIssuer.trim());
+    }
+
+    /**
+     * REF284-1: the aud that a token without iss or with iss equal to jwt.issuer must contain at least one of ({@code MultiIssuerJwtAgent.parse}), it is not the aud of the tokens this service issues
+     *
+     * @return jwt.self.parse.audience, or {@link #getJwtSignAudience()} if it is blank. Never null, in natural order
+     */
+    public Set<String> getJwtSelfParseAudience() {
+        Set<String> accepted = normalizeAudience(jwtSelfParseAudience);
+        return accepted.isEmpty() ? getJwtSignAudience() : accepted;
+    }
+
+    private static Set<String> normalizeAudience(Set<String> configured) {
+        if (configured == null || configured.isEmpty()) {
+            return Set.of();
+        }
+        Set<String> ret = new TreeSet<>();
+        for (String aud : configured) {
+            if (aud != null && !aud.isBlank()) {
+                ret.add(aud.trim());
+            }
+        }
+        return Collections.unmodifiableSet(ret);
     }
 
     public File getJwtIssuersFile() {

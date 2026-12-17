@@ -9,6 +9,77 @@
   ML-DSA JWTs only
   between jExpress services; re-check the names and keep the old ones accepted once the RFC is published.
 
+## Version 2.8.4 (unreleased)
+
+## ⚠️ BREAKING CHANGES in 2.8.4 - read before upgrading
+
+- **JWT keys of the auth cfg file (`cfg_auth.properties`) are renamed, named by role (REF284-1)**: `jwt.sign.*` is about the tokens issued by this service, `jwt.self.parse.*` about the tokens of this
+  service itself (no `iss`, or `iss` = `jwt.issuer`), `jwt.all.parse.*` about every parsed token, also those of other issuers. The old keys are **not read any more**:
+
+| 2.8.3 and earlier          | 2.8.4                                 |
+|----------------------------|---------------------------------------|
+| `jwt.ttl.minutes`          | `jwt.sign.ttl.minutes`                |
+| `jwt.audience`             | `jwt.sign.audience`                   |
+| `jwt.parse.maxTtl.minutes` | `jwt.all.parse.maxTtl.minutes`        |
+| `jwt.copyAudToGroupsClaim` | `jwt.self.parse.copyAudToGroupsClaim` |
+| `jwt.filter.by`            | `jwt.all.parse.filter.by`             |
+| `jwt.filter.Whitelist`     | `jwt.all.parse.filter.Whitelist`      |
+| `jwt.filter.Blacklist`     | `jwt.all.parse.filter.Blacklist`      |
+
+**An old key in your cfg file is ignored silently** (no error, no warning): the lifetime of the issued tokens (`1440` minutes), the lifetime limit (`21600` minutes), the `aud` (the value of
+`jwt.issuer`) and the groups switch (`false`) fall back to their defaults, and the JWT filter is off. Rename the keys when you upgrade, and **before** you run `-format`: it writes only the keys that
+are known now, so it drops the old ones (the old file is kept as `*.bk`). `JwtClaims.CONFIG_KEY` is `jwt.all.parse.maxTtl.minutes` now, the other keys (`jwt.issuer`, `jwt.groupsClaim`, ...) are
+unchanged.
+
+- **API (source incompatible)**: `AuthConfig.getJwtAudience()` is `getJwtSignAudience()` and returns a `Set<String>` (never null, empty if `jwt.sign.audience` and `jwt.issuer` are both blank), the new
+  `getJwtSelfParseAudience()` is the accepted one; the `selfAudience` parameter of the constructor and of the `create(...)` methods of `MultiIssuerJwtAgent` is a `Set<String>` (blank values are
+  ignored,
+  null or empty = not checked). An override of `Authenticator.toJwt` that wrote `AuthConfig.cfg.getJwtAudience()` as `aud` must pass `getJwtSignAudience()` to `JwtClaimsBuilder.audience(...)`.
+  `getJwtTTLMinutes()` and `getJwtAcceptedMaxTtlMinutes()` keep their names.
+
+### REF284-1: the JWT keys are named by role, the `aud` of the issued tokens and the `aud` that this service accepts are separate settings, both are lists
+
+- `jwt.audience` (REF283-18.6) was both the `aud` that `BootAuthenticator.toJwt` writes into every issued token and the `aud` that `MultiIssuerJwtAgent.parse` requires in an own token (no `iss`,
+  or `iss` = `jwt.issuer`), so a service that issues tokens for other services (`aud` = the recipients) and is itself addressed by another `aud` could not be configured.
+- `jwt.sign.audience` (was `jwt.audience`, CSV, one value is still valid, a value that contains a comma is split): `toJwt` writes every value into `aud`. Default: the value of `jwt.issuer`.
+- New `jwt.self.parse.audience` (CSV, section 2. JWT): the `aud` values that this service accepts, the `aud` of an own token must contain at least one of them. Default: the value of
+  `jwt.sign.audience`, so a cfg file of 2.8.3 behaves as before once its keys are renamed. A warning is logged at startup if `jwt.sign.audience` and `jwt.self.parse.audience` have no value in common
+  (this service would reject the tokens it issues itself). Example: `jwt.sign.audience=orders-api, users-api` and `jwt.self.parse.audience=auth-service`.
+- The `aud` of the tokens of other issuers is still the `audience` of their channel in `jwt.issuers.file`, `jwt.self.parse.*` is only about the own tokens.
+- `jwt.all.parse.filter.by` / `.Whitelist` / `.Blacklist` (were `jwt.filter.*`) are `all`: `BootAuthenticator.verifyToken` filters a claim of every token that is accepted (the own tokens and those of
+  other
+  issuers) when a request is authenticated (HTTP, gRPC, WebSocket one-time token), not when a token is issued or logged out. A blank `jwt.all.parse.filter.by` = no filter (the lists are ignored). The
+  behavior
+  is unchanged, only the names and the documentation.
+- `jwt.self.parse.copyAudToGroupsClaim` (was `jwt.copyAudToGroupsClaim`, REF283-14) is `self.parse`: `fromJwt` reads the groups from `aud` only of the own tokens, never of the tokens of other issuers.
+  The behavior is unchanged, only the name.
+
+### REF284-2: `jwt.all.parse.filter.by` can also filter a parameter of the JOSE header
+
+- `jwt.all.parse.filter.by=header.<name>` selects a parameter of the JWS header (`header.kid`, `header.typ`, `header.alg`, `header.cty`, ...), `jwt.all.parse.filter.Whitelist` and `.Blacklist` are
+  applied to its
+  value like they are to a claim (a value that is not a string is filtered as its text, a token without the parameter as the text `null`). Example: `jwt.all.parse.filter.by=header.kid` and
+  `jwt.all.parse.filter.Blacklist=old-key-2025, compromised-.*`.
+- Every other value is still a claim, so the existing settings do not change (a claim whose name starts with `header.` can not be filtered any more). The prefix is explicit on purpose: a claim with
+  the name of a
+  header parameter (`typ` is a claim of Keycloak tokens), or a claim `kid` that the signer of a compromised key adds, must not take the place of the header value.
+- The header is read from the token after the `JwtAgent` has accepted it (the signature covers it), new `JwtHeader.parse(token)`. A header with duplicate parameter names is rejected as an invalid
+  token (RFC 7515 4), otherwise two parsers could read different values of the same token (the first `kid` or the last one). `BootAuthenticator.verifyToken` calls the new overridable
+  `filterJwt(claims, token)`.
+
+### REF284-3: `jwt.all.parse.filter.*` checks the values of a list one by one (`aud`, `groups`, ...)
+
+- A claim or header parameter that is a list (`aud`, `groups`, `crit`, ...) was filtered as its text, `[a, b]`: the whitelist had to match that whole text, so the order of the values mattered, a list
+  of unordered
+  values had no stable text, and "contains this value" could not be written. Now every value is checked on its own, whatever the order:
+    - **whitelist**: at least one value must be whitelisted, the other values are not checked against it (a token for `orders-api` and `users-api` passes the whitelist `orders-api`).
+    - **blacklist**: the token is blocked when any value is blacklisted, also a value that is whitelisted.
+    - A value that is not a list, and a list of one value, behave exactly as before. A token without the attribute, or with an empty list, is still filtered as the text `null`.
+- Behavior change: an entry that was written for the text of a list (`\[orders-api\]`) does not match any more, write the value (`orders-api`).
+- New overload `SecurityUtil.whitelistbalcklistilter(String memo, Collection<String> targets, Set<String> whiteList, Set<String> blackList)`, used by `BootAuthenticator.filterJwt`. The filters of the
+  caller
+  address and of the request (NioServer, gRPC) check one string and are unchanged.
+
 ## Version 2.8.3 (2026-12-15)
 
 ## ⚠️ BREAKING CHANGES in 2.8.3 - read before upgrading

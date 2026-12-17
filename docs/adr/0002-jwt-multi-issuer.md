@@ -2,7 +2,8 @@
 
 **English** | [中文](0002-jwt-multi-issuer_zh-CN.md)
 
-`MultiIssuerJwtAgent` wraps an existing `JwtAgent` (jjwt or Nimbus) so this service can verify tokens issued by **several external issuers**. See [jwt-issuers-sample.md](0002-jwt-issuers-sample.md) for the
+`MultiIssuerJwtAgent` wraps an existing `JwtAgent` (jjwt or Nimbus) so this service can verify tokens issued by **several external issuers**. See [jwt-issuers-sample.md](0002-jwt-issuers-sample.md)
+for the
 file format and field reference.
 
 ## Usage
@@ -15,7 +16,8 @@ Set `jwt.issuers.file=<path of the issuers JSON>` in `AuthConfig`. The wrapping 
 2. The issuers JSON is read, validated and wrapped with `MultiIssuerJwtAgent.create(...)`.
 3. `AuthConfig` keeps it as its agent, available through `AuthConfig.cfg.getJwtAgent()`.
 
-Business code does not change: `BootAuthenticator.parseJWT` and `AuthConfig.cfg.getJwtAgent().parse(token)` use the multi-issuer logic automatically. Signing (`sign`) still uses the default private key. Without
+Business code does not change: `BootAuthenticator.parseJWT` and `AuthConfig.cfg.getJwtAgent().parse(token)` use the multi-issuer logic automatically. Signing (`sign`) still uses the default private
+key. Without
 `jwt.issuers.file` the behavior is exactly as before.
 
 ### Manual creation (tests or custom bootstrap)
