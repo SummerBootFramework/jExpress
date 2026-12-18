@@ -2,6 +2,7 @@
 
 > **Java 21+ · Netty 4.2 · Guice 7 · Jakarta EE · Virtual Threads**
 
+
 Summer Boot Framework was initiated by a group of developers in 2004 to provide a high-performance, free, customizable, and lightweight Netty JAX-RS RESTful, WebSocket, and gRPC service with JPA and
 other powerful reusable non-functional features. Since 2011, it has been adopted by several Toronto law firms to customize their back-end services.
 
@@ -10,8 +11,10 @@ Its sub-project, **jExpress** (a.k.a. Summer Boot Framework Core), focuses on so
 **Open Source History:** jExpress was initially open-sourced on MS MySpace in Sep 2006. Due to the shutdown of MySpace, this framework was migrated to a server sponsored by one of the law firms in
 October 2011, then to GitLab in Dec 2016, and eventually to GitHub in Sep 2021.
 
+
 > Disclaimer: We really had a great time with GitLab until 2021 when we realized one of the contributor's employers was also using GitLab at that time. We decided to move to GitHub
 > instead to avoid incurring unnecessary hassles.
+
 
 ---
 
@@ -19,89 +22,95 @@ October 2011, then to GitLab in Dec 2016, and eventually to GitHub in Sep 2021.
 
 - **Option 1 (Recommended)**: Inherit directly from `jexpress-starter-parent` for out-of-the-box compiler baselines and dependency management:
 
-  ```xml
-  <parent>
-      <groupId>org.summerboot</groupId>
-      <artifactId>jexpress-starter-parent</artifactId>
-      <version>2.8.3</version>
-      <relativePath/>
-  </parent>
-  
-  <dependencies>
-      <dependency>
-          <groupId>org.summerboot</groupId>
-          <artifactId>jexpress-starter</artifactId>
-      </dependency>
+ ```xml
+ <parent>
+    <groupId>org.summerboot</groupId>
+    <artifactId>jexpress-starter-parent</artifactId>
+    <version>2.8.3</version>
+    <relativePath/>
+</parent>
 
-      <!-- Optional: add PDF & FreeMarker support -->
-      <dependency>
-          <groupId>org.summerboot</groupId>
-          <artifactId>jexpress-pdf</artifactId>
-      </dependency>
-  </dependencies>
-  ```
+
+<dependencies>
+<dependency>
+    <groupId>org.summerboot</groupId>
+    <artifactId>jexpress-starter</artifactId>
+</dependency>
+
+
+<!-- Optional: add PDF & FreeMarker support -->
+<dependency>
+    <groupId>org.summerboot</groupId>
+    <artifactId>jexpress-pdf</artifactId>
+</dependency>
+</dependencies>
+ ```
 
 - **Option 2 (Custom Corporate Parent POM)**: If your business application must inherit from a unified internal parent project and cannot modify `<parent>`, import the `jexpress-dependencies` BOM:
 
-  ```xml
-  <dependencyManagement>
-      <dependencies>
-          <dependency>
-              <groupId>org.summerboot</groupId>
-              <artifactId>jexpress-dependencies</artifactId>
-              <version>2.8.3</version>
-              <type>pom</type>
-              <scope>import</scope>
-          </dependency>
-      </dependencies>
-  </dependencyManagement>
-  
-  <dependencies>
-      <dependency>
-          <groupId>org.summerboot</groupId>
-          <artifactId>jexpress-starter</artifactId>
-      </dependency>
-  </dependencies>
-  ```
+ ```xml
+ <dependencyManagement>
+    <dependencies>
+        <dependency>
+            <groupId>org.summerboot</groupId>
+            <artifactId>jexpress-dependencies</artifactId>
+            <version>2.8.3</version>
+            <type>pom</type>
+            <scope>import</scope>
+        </dependency>
+    </dependencies>
+</dependencyManagement>
+
+
+<dependencies>
+<dependency>
+    <groupId>org.summerboot</groupId>
+    <artifactId>jexpress-starter</artifactId>
+</dependency>
+</dependencies>
+ ```
 
 - **Option 3 (Seamless `<= 2.8.2` Backward Compatibility)**: Existing applications can upgrade to `2.8.3` without changing coordinates (includes `jexpress-starter` + `jexpress-pdf` out of the box):
 
-  ```xml
-  <dependency>
-      <groupId>org.summerboot</groupId>
-      <artifactId>jexpress</artifactId>
-      <version>2.8.3</version>
-  </dependency>
-  ```
+ ```xml
+ <dependency>
+    <groupId>org.summerboot</groupId>
+    <artifactId>jexpress</artifactId>
+    <version>2.8.3</version>
+</dependency>
+ ```
 
 - **Option 4 (Shared Library / SDK Development)**: When developing a shared library or SDK (`library-a`) that compiles against jExpress APIs without leaking transitive dependencies to downstream
   applications, import the `jexpress-dependencies` BOM and declare `jexpress-core` with `<scope>provided</scope>` (downstream business applications consuming this library should supply the runtime via
   **Option 1** or **Option 2**):
 
-  ```xml
-  <dependencyManagement>
-      <dependencies>
-          <dependency>
-              <groupId>org.summerboot</groupId>
-              <artifactId>jexpress-dependencies</artifactId>
-              <version>2.8.3</version>
-              <type>pom</type>
-              <scope>import</scope>
-          </dependency>
-      </dependencies>
-  </dependencyManagement>
+ ```xml
+ <dependencyManagement>
+    <dependencies>
+        <dependency>
+            <groupId>org.summerboot</groupId>
+            <artifactId>jexpress-dependencies</artifactId>
+            <version>2.8.3</version>
+            <type>pom</type>
+            <scope>import</scope>
+        </dependency>
+    </dependencies>
+</dependencyManagement>
 
-  <dependencies>
-      <dependency>
-          <groupId>org.summerboot</groupId>
-          <artifactId>jexpress-core</artifactId>
-          <scope>provided</scope>
-      </dependency>
-  </dependencies>
-  ```
+
+<dependencies>
+<dependency>
+    <groupId>org.summerboot</groupId>
+    <artifactId>jexpress-core</artifactId>
+    <scope>provided</scope>
+</dependency>
+</dependencies>
+ ```
 
 > 💡 **Optional PDF & FreeMarker Module (`jexpress-pdf`):** Starting in `2.8.3`, PDF generation (`PdfBuilder`, `PDFBox`, `OpenHTMLToPDF`, optional `iText`) and `FreeMarker` templating live in a
 > separate module (`org.summerboot:jexpress-pdf`). Services that do not generate PDFs omit it and avoid loading unnecessary rendering libraries.
+
+
 
 
 ---
@@ -177,8 +186,9 @@ public class MainLifecycle extends AppLifecycleHandler implements AppInitializer
 }
 ```
 
-> **Migration note (from < 2.6.5):**  
+> **Migration note (from < 2.6.5):**
 > `SummerRunner` has been removed. Move your `run()` logic to `AppLifecycleListener.beforeApplicationStart()`.
+
 
 **step 3 — a RESTful controller:**
 
@@ -330,6 +340,7 @@ public class MyController extends BootController {
 > REF283-V5-D1: `@PermitAll` and `@DenyAll` also work on the controller class (the annotation of the method wins), `@Anonymous` marks a method that is public on purpose, and
 > `security.defaultDeny=true` denies a method that has none of them. See `GUIDE.md` section 8.4.
 
+
 **step 2 — implement an Authenticator:**
 
 ```java
@@ -376,6 +387,7 @@ public class MyAuthenticator extends BootAuthenticator<Long> {
 
 > **v2.6+:** `BootAuthenticator` also implements `ServerInterceptor` for unified JWT auth across both HTTP and gRPC.
 
+
 **step 3 — cfg_auth.properties:**
 
 ```properties
@@ -398,9 +410,10 @@ POI.t0=2025-08-17T11:50:52.627-04:00 service.begin=0ms, process.begin=1ms, biz.b
 4.server_resp.body(158 bytes)={"name":"...","value":"..."}
 ```
 
-> **v2.6.6 API change:** `SessionContext.uri()` renamed to `SessionContext.uriRawDecoded()`.  
-> `SessionContext.uriRawDecoded()` = raw URI from `FullHttpRequest.uri()`  
+> **v2.6.6 API change:** `SessionContext.uri()` renamed to `SessionContext.uriRawDecoded()`.
+> `SessionContext.uriRawDecoded()` = raw URI from `FullHttpRequest.uri()`
 > `ServiceRequest.getHttpRequestPath()` = decoded path from `QueryStringDecoder.path()`
+
 
 ---
 
@@ -595,6 +608,7 @@ java -jar my-service.jar -cfgdir <config folder> -decrypt
 
 > Default `<app root password>` is `changeit` when `-authfile` is provided.
 
+
 ---
 
 ## 5. Ping with Load Balancer
@@ -648,6 +662,7 @@ ping.sync.showRootCause=
 
 ```java
 
+
 import org.summerboot.jexpress.annotation.Service;
 import org.summerboot.jexpress.api.health.HealthChecker;
 import domain.org.summerboot.jexpress.webserver.netty.Err;
@@ -675,6 +690,7 @@ public class MyHealthInspector implements HealthChecker<Void> {
 > @GET @Path("/admin/status")
 > public void adminStatus() {}
 > ```
+
 
 ---
 
@@ -741,6 +757,7 @@ curl -v --connect-timeout 10 telnet://<host>:<port>  # Linux, Windows 10+, the s
 
 `Connection refused` means that the host answered and nothing listens on that port.
 
+
 ---
 
 ## 8. Log After Response Sent
@@ -765,7 +782,7 @@ Sample POI output:
 
 ```
 POI: service.begin=4ms, auth.begin=4ms, process.begin=4ms, biz.begin=4ms,
-     biz.end=18ms, process.end=18ms, service.end=18ms
+    biz.end=18ms, process.end=18ms, service.end=18ms
 ```
 
 ### 8.3 Two Log Types
@@ -825,6 +842,7 @@ gRpc.server.idle.threshold.second=60
 
 ```java
 
+
 @Service                           // default implementation
 public class MyServiceImpl implements MyService { ...
 }
@@ -841,6 +859,7 @@ public class MyServiceImpl_2 implements MyService { ...
 ```bash
 java -jar my-service.jar -?
 # shows: -use <items>  launch application in mock mode, valid values <impl1, impl2>
+
 
 java -jar my-service.jar -use impl1
 ```
@@ -952,6 +971,7 @@ Supports:
 
 ```java
 
+
 // see https://github.com/SummerBootFramework/jExpressDemo-HelloSummer
 ```
 
@@ -960,6 +980,7 @@ Supports:
 ## 14. HTTP Client
 
 ```java
+
 
 import org.summerboot.jexpress.api.rpc.RpcResult;
 
@@ -975,11 +996,14 @@ if(result.
 
 Configure in **cfg_httpclient.properties** (proxy, TLS, timeout, thread pool mode, etc.).
 
+
 ---
 
 ## 15. JPA / Database
 
 ```java
+
+
 
 
 ```
@@ -999,9 +1023,11 @@ jakarta.persistence.jdbc.driver=com.mysql.jdbc.Driver
 
 ```java
 
+
 ```
 
 Configure in a MQTT config file. TLS settings follow the same pattern as HTTP/gRPC clients.
+
 
 ---
 
@@ -1009,11 +1035,13 @@ Configure in a MQTT config file. TLS settings follow the same pattern as HTTP/gR
 
 ```java
 
+
 ```
 
 Jedis (Redis) is a provided dependency. Add it to your app's dependencies if needed:
 
 ```xml
+
 
 <dependency>
     <groupId>redis.clients</groupId>
@@ -1048,13 +1076,16 @@ public record UrlSanitized(String cleanPath, String cleanQuery, String cleanedUR
 
 ### 18.2 Caller Address Filter
 
-Whitelist/blacklist of the caller address (HTTP and gRPC), of the request (`Method+Path`, e.g. `GET/service1/action1/x`) and of a JWT claim (`jwt.filter.*`). An entry is a fixed value or a regex
-(REF283-19.3):
+Whitelist/blacklist of the caller address (HTTP and gRPC), of the request (`Method+Path`, e.g. `GET/service1/action1/x`) and of a JWT claim or header parameter (`jwt.all.parse.filter.*`). An entry is
+a fixed value or a regex (REF283-19.3):
 
 - **Whitelist**: the target must equal an entry or match an entry **entirely**. `10\\.0\\.0\\.5` accepts only 10.0.0.5, write `192\\.168\\.1\\..*` for a prefix and `GET/service1/.*` for a method and
   path prefix. `acme` does not accept `evilacme`.
 - **Blacklist**: the target is blocked when it equals an entry or an entry is found anywhere in it (`/admin` blocks `GET/x/admin/y`), a partial match can only block more.
 - A whitelisted target is still checked against the blacklist.
+- A JWT claim or header parameter that is a list (`aud`, `groups`) is checked value by value, in any order (REF284-3): the whitelist needs at least one whitelisted value, the blacklist blocks the
+  token when
+  any value is blacklisted. An entry is matched against a value, not against the text of the list (`orders-api`, not `\\[orders-api\\]`).
 - `CallerAddress.option` selects the address that is filtered: `HostAddress` (default) is the plain IP such as `10.0.0.5`; `String` is `InetSocketAddress.toString()` such as `/10.0.0.5:54321`, then a
   whitelist entry must match all of it (e.g. `/10\\.0\\.0\\.5:\\d+`). The other values are `HostString`, `HostName`, `AddressString`, `AddrHostName` and `CanonicalHostName`.
 
@@ -1135,7 +1166,7 @@ with JDK the groups are applied per engine).
 - NioServer uses netty-tcnative (`netty-tcnative.version`); gRPC uses the BoringSSL shaded inside grpc-netty-shaded (`grpc.version`). They are independent: bump and test them separately.
 - Verify: `mvn -pl jexpress-core test -Dtest=NioServerMlKem1024Test,GrpcTlsProviderMatrixTest,HttpClientNioServerMatrixTest`.
 - Benchmark: run `test.security.GrpcTlsBench <rounds> <threads> <seconds>` (gRPC) or `test.security.NioTlsBench <rounds> <threads> <seconds>` (NioServer + HttpClient) from the test classpath.
-  `test.security.GrpcTlsBench_JExpress` runs the same gRPC benchmark through the production `GrpcServerConfig`/`GrpcServer` and `GrpcClientConfig`/`GrpcClient`.
+  `org.summerboot.jexpress.security.GrpcTlsBench_JExpress` runs the same gRPC benchmark through the production `GrpcServerConfig`/`GrpcServer` and `GrpcClientConfig`/`GrpcClient`.
 
 ### 18.7 Sensitive Headers in the Request Log (`logging.http.sensitiveHeaders`)
 
@@ -1266,3 +1297,4 @@ or redeploy with `DEC(...)` values and let the new version re-encrypt them.
 | `BootHealthInspectorImpl`                                                    | `@DefaultHealthInspector`            |
 | `ServiceContext.reset()`                                                     | `SessionContext.resetResponseData()` |
 | DB config `hibernate.*`                                                      | `jakarta.persistence.*`              |
+

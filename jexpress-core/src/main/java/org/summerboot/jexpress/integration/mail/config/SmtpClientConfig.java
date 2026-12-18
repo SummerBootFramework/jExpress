@@ -72,7 +72,6 @@ public class SmtpClientConfig extends BootConfig {
     @JsonIgnore
     protected volatile Session mailSession;
 
-    @JsonIgnore
     protected volatile String smtpServer = describeServer(new Properties());
 
     //1. SMTP Settings

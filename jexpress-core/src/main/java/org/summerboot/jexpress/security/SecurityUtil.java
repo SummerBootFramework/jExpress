@@ -34,7 +34,10 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.text.Normalizer;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -791,6 +794,57 @@ public class SecurityUtil {
             }
         }
 
+        return null;
+    }
+
+    /**
+     * REF284-3: filter the values of a multi-valued attribute (the groups or the aud of a JWT) against whitelist and blacklist, the order of the values does not matter
+     * <ul>
+     * <li>whitelist: at least one value must pass it as in {@link #whitelistbalcklistilter(String, String, Set, Set)}, the other values are not checked against it</li>
+     * <li>blacklist: no value may be in it, every value is checked, also a value that is whitelisted</li>
+     * <li>no value (null or empty): filtered as the text null</li>
+     * </ul>
+     * One value gives the same result and message as {@link #whitelistbalcklistilter(String, String, Set, Set)}.
+     *
+     * @param memo
+     * @param targets   a null element is filtered as the text null
+     * @param whiteList
+     * @param blackList
+     * @return null if the values pass, otherwise error message
+     */
+    public static String whitelistbalcklistilter(String memo, Collection<String> targets, Set<String> whiteList, Set<String> blackList) {
+        List<String> values = new ArrayList<>();
+        if (targets != null) {
+            for (String target : targets) {
+                values.add(String.valueOf(target));
+            }
+        }
+        if (values.isEmpty()) {
+            values.add("null");
+        }
+        if (values.size() == 1) {
+            return whitelistbalcklistilter(memo, values.get(0), whiteList, blackList);
+        }
+        if (whiteList != null && !whiteList.isEmpty()) {
+            boolean isWhitelisted = false;
+            for (String value : values) {
+                if (whitelistbalcklistilter(memo, value, whiteList, null) == null) {
+                    isWhitelisted = true;
+                    break;
+                }
+            }
+            if (!isWhitelisted) {
+                return memo + " (" + values + ") is not in white list";
+            }
+        }
+        if (blackList != null && !blackList.isEmpty()) {
+            for (String value : values) {
+                String error = whitelistbalcklistilter(memo, value, null, blackList);
+                if (error != null) {
+                    return error;
+                }
+            }
+        }
         return null;
     }
 

@@ -169,12 +169,22 @@ public class Main {
 
 - `jwt.impl`：`jjwt`（默认）/ `nimbus` / 自定义 `JwtAgent` 类名
 - `jwt.issuers.file`：多 issuer 验证入口（按 `iss` 白名单分 channel）。未设置时，若 cfg 文件同目录下不存在 `jwt_issuers.json.sample`，会从模板资源复制一份示例（不会被当作该配置项加载）
-- `jwt.audience` 为空时回退 `jwt.issuer`；两者都空会报配置错误
+- 按角色命名（REF284-1）：`jwt.sign.*` 针对本服务签发的 token，`jwt.self.parse.*` 针对本服务自己的 token（没有 `iss`，或 `iss` 等于 `jwt.issuer`），`jwt.all.parse.*` 针对所有被解析的 token，包括其他签发方的。
+  2.8.3 的 `jwt.ttl.minutes`、`jwt.audience`、`jwt.parse.maxTtl.minutes`、`jwt.copyAudToGroupsClaim`、`jwt.filter.*` 不再被读取，且会被静默忽略（使用默认值，过滤器关闭）：请在运行 `-format` 之前把它们改名为
+  `jwt.sign.ttl.minutes`、`jwt.sign.audience`、`jwt.all.parse.maxTtl.minutes`、`jwt.self.parse.copyAudToGroupsClaim`、`jwt.all.parse.filter.*`
+- `jwt.sign.ttl.minutes`（默认 `1440`）：本服务签发的 token 的有效期
+- `jwt.sign.audience`（CSV，为空时回退 `jwt.issuer`；两者都空会报配置错误）：`BootAuthenticator.toJwt` 写入本服务签发的每个 token 的 `aud`
+- `jwt.self.parse.audience`（CSV，为空时回退 `jwt.sign.audience`）：本服务接受的 `aud`，没有 `iss` 或 `iss` 等于 `jwt.issuer` 的 token 的 `aud` 必须至少包含其中一个。只在它必须与 `jwt.sign.audience` 不同时才设置，
+  例如本服务为 `orders-api` 和 `users-api` 签发 token（`jwt.sign.audience=orders-api, users-api`），而自己的 `aud` 是 `auth-service`（`jwt.self.parse.audience=auth-service`）。两者没有共同的值时启动会记录警告
+  （此时本服务会拒绝自己签发的 token）。其他签发方的 token 的 `aud` 仍由 `jwt.issuers.file` 中各渠道的 `audience` 决定
 - `jwt.groupsClaim` 默认 `groups`，不能用 `aud`
-- `jwt.copyAudToGroupsClaim` 仅用于迁移期兼容读取
-- `jwt.parse.maxTtl.minutes`（默认 `21600`）限制 token 生命周期；设为 `0` 会放宽检查并告警
-- `jwt.filter.Whitelist`：整串匹配
-- `jwt.filter.Blacklist`：命中即拒绝（`find` 语义）
+- `jwt.self.parse.copyAudToGroupsClaim` 仅用于迁移期兼容读取：`fromJwt` 还会从 `aud` 读取本服务自己的 token（不包括其他签发方的）的组
+- `jwt.all.parse.maxTtl.minutes`（默认 `21600`）限制 token 生命周期；设为 `0` 会放宽检查并告警
+- `jwt.all.parse.filter.by`：要过滤的 claim，或带前缀 `header.` 的 JOSE header 参数（`header.kid`、`header.typ`、`header.alg`，REF284-2）；为空表示不过滤，两个名单都会被忽略。token 没有该项，或是空列表时，按文本
+  `null` 过滤。
+  列表（`aud`、`groups`）逐个值检查，与顺序无关（REF284-3）。请求认证时（HTTP、gRPC、WebSocket）对每个被接受的 token 生效，包括本服务自己的和其他签发方的；签发 token 和注销 token 时不过滤
+- `jwt.all.parse.filter.Whitelist`：整串匹配；列表至少要有一个值在白名单内，其余的值不再检查白名单（REF284-3）
+- `jwt.all.parse.filter.Blacklist`：命中即拒绝（`find` 语义）；列表中任一个值命中就拒绝，包括白名单内的值（REF284-3）
 
 ### 8.1 调用方身份（REF283-V5-02）
 
@@ -290,7 +300,8 @@ public class Main {
 1. 旧 `SummerRunner` 逻辑迁移到 `AppLifecycleListener`/`AppLifecycleHandler`
 2. 不再依赖历史示例密钥文件；检查并清理旧 `keystore/truststore/jwt` 样例文件
 3. 使用 PDF 能力的服务确认已显式引入 `jexpress-pdf`（ADR-0001）
-4. JWT 迁移关注 `jwt.impl`、`jwt.issuers.file`、`jwt.parse.maxTtl.minutes`（ADR-0002）
+4. JWT 迁移：把 2.8.3 的键改名（`jwt.ttl.minutes`、`jwt.audience`、`jwt.parse.maxTtl.minutes`、`jwt.copyAudToGroupsClaim`、`jwt.filter.*` 改为 `jwt.sign.ttl.minutes`、`jwt.sign.audience`、
+   `jwt.all.parse.maxTtl.minutes`、`jwt.self.parse.copyAudToGroupsClaim`、`jwt.all.parse.filter.*`），并关注 `jwt.impl`、`jwt.issuers.file`、`jwt.all.parse.maxTtl.minutes`（ADR-0002）
 5. TLS/PQC 迁移关注 `ssl.Groups` 与 `tls.RequirePostQuantumGroup`（ADR-0003）
 
 ## 14. 常用命令
@@ -300,12 +311,18 @@ public class Main {
 mvn -o test
 
 
+
+
 # 仅 core 模块
 mvn -o -pl jexpress-core test
 
 
+
+
 # 指定测试类
 mvn -o -pl jexpress-core test -Dtest=NioServerMlKem1024Test,GrpcTlsProviderMatrixTest
+
+
 
 
 # 导出配置模板（示例）

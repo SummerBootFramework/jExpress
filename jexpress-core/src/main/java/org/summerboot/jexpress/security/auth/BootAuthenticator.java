@@ -41,6 +41,7 @@ import org.summerboot.jexpress.security.token.jwt.JwtAuthException;
 import org.summerboot.jexpress.security.token.jwt.JwtClaims;
 import org.summerboot.jexpress.security.token.jwt.JwtClaimsBuilder;
 import org.summerboot.jexpress.security.token.jwt.JwtExpiredException;
+import org.summerboot.jexpress.security.token.jwt.JwtHeader;
 import org.summerboot.jexpress.security.token.jwt.issuer.JwtIssuerConfig;
 import org.summerboot.jexpress.security.token.jwt.issuer.MultiIssuerJwtAgent;
 import org.summerboot.jexpress.util.format.FormatterUtil;
@@ -55,8 +56,10 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Date;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -216,22 +219,20 @@ public abstract class BootAuthenticator implements Authenticator {
         String issuer = AuthConfig.cfg.getJwtIssuer();
         String userName = caller.getUid();
         Set<String> groups = caller.getGroups();
-        /*String groupsCsv = groups == null || groups.size() < 1
-                ? null
-                : groups.stream().collect(Collectors.joining(","));
-        String audience = groupsCsv;*/
+       /*String groupsCsv = groups == null || groups.size() < 1
+               ? null
+               : groups.stream().collect(Collectors.joining(","));
+       String audience = groupsCsv;*/
 
         JwtClaimsBuilder builder = new JwtClaimsBuilder(); // REF283-9
         builder.id(jti)
                 .issuer(issuer)
                 .subject(userName);
-        String audience = AuthConfig.cfg.getJwtAudience(); // REF283-18.6
-        if (audience != null) {
-            builder.audience(Set.of(audience));
-        }
-        /*if (AuthConfig.cfg.isJwtCopyAudToGroupsClaim()) { // REF283-14
-            builder.audience(groups); // REF283-9
-        }*/
+        Set<String> audience = AuthConfig.cfg.getJwtSignAudience(); // REF283-18.6, REF284-1: every recipient of jwt.sign.audience, not jwt.self.parse.audience (that one is for the tokens received)
+        builder.audience(audience); // ignored if empty
+       /*if (AuthConfig.cfg.isJwtCopyAudToGroupsClaim()) { // REF283-14
+           builder.audience(groups); // REF283-9
+       }*/
         if (groups != null && !groups.isEmpty()) {
             builder.claim(AuthConfig.cfg.getJwtGroupsClaim(), new ArrayList<>(groups)); // REF283-14
         }
@@ -359,7 +360,7 @@ public abstract class BootAuthenticator implements Authenticator {
         } else if (channel != null) {
             channel.resolveGroups(claims).forEach(caller::addGroup);
         }
-        // REF283-14: jwt.copyAudToGroupsClaim (AuthConfig) is read-only: tokens issued before REF283-14 have the groups only in aud, toJwt never writes aud
+        // REF283-14: jwt.self.parse.copyAudToGroupsClaim (AuthConfig) is read-only: tokens issued before REF283-14 have the groups only in aud, toJwt never writes aud
         if (own && AuthConfig.cfg.isJwtCopyAudToGroupsClaim()) {
             for (String group : audience) {
                 caller.addGroup(group);
@@ -467,6 +468,46 @@ public abstract class BootAuthenticator implements Authenticator {
     }
 
     /**
+     * REF284-2: a jwt.all.parse.filter.by that starts with this prefix selects a parameter of the JOSE header (header.kid, header.typ, header.alg),
+     * any other value is a claim. The prefix is explicit, so a claim with the name of a header parameter (typ is a claim of Keycloak tokens) is never taken for the header
+     */
+    public static final String JWT_FILTER_HEADER_PREFIX = "header.";
+
+    /**
+     * REF284-2: applies jwt.all.parse.filter.by with the whitelist and the blacklist to the claim, or to the header parameter, of a token. A token without it is filtered as the text null.
+     * REF284-3: a list (the groups, the aud) is filtered value by value, whatever the order: the whitelist needs one whitelisted value, the blacklist blocks the token when one value is blacklisted
+     *
+     * @param claims the claims of a token that the JwtAgent has accepted
+     * @param token  the same token, the header is only read when the filter is a header parameter
+     * @return null if there is no filter or the token passes it, otherwise why it is blocked
+     * @throws JwtAuthException if the header has to be read and is malformed (a duplicate parameter name is malformed)
+     */
+    protected String filterJwt(JwtClaims claims, String token) {
+        final String key = getJwtFilterKey();
+        if (key == null) {
+            return null;
+        }
+        Object target = key.startsWith(JWT_FILTER_HEADER_PREFIX)
+                ? JwtHeader.parse(token).get(key.substring(JWT_FILTER_HEADER_PREFIX.length()))
+                : claims.get(key);
+        return SecurityUtil.whitelistbalcklistilter("JWT." + key, filterValues(target), getJwtFilterWhitelist(), getJwtFilterBlacklist());
+    }
+
+    /**
+     * REF284-3: the values that the filter checks: the elements of a list one by one (the order does not matter), any other attribute as its text, an attribute that a token does not have as the text null
+     */
+    private static List<String> filterValues(Object attribute) {
+        if (attribute instanceof Collection<?> list) {
+            List<String> values = new ArrayList<>(list.size());
+            for (Object value : list) {
+                values.add(String.valueOf(value));
+            }
+            return values; // an empty list is filtered as the text null by SecurityUtil
+        }
+        return List.of(String.valueOf(attribute));
+    }
+
+    /**
      * @param authToken
      * @param cache
      * @param errorCode
@@ -492,13 +533,7 @@ public abstract class BootAuthenticator implements Authenticator {
                     Err e = new Err(errorCode != null ? errorCode : BootErrorCode.AUTH_EXPIRED_TOKEN, null, "AuthToken has been logout", null, "AuthToken has been logout: " + JwtAuthException.safe(jti)); // REF283-15
                     context.error(e).status(HttpResponseStatus.UNAUTHORIZED);
                 } else {
-                    final String key = getJwtFilterKey();
-                    String error = null;
-                    if (key != null) {
-                        Object target = claims.get(key);
-                        final String targetValue = String.valueOf(target);
-                        error = SecurityUtil.whitelistbalcklistilter("JWT." + key, targetValue, getJwtFilterWhitelist(), getJwtFilterBlacklist());
-                    }
+                    String error = filterJwt(claims, authToken); // REF284-2
                     if (error == null) {
                         caller = fromJwt(claims);
                     } else {
@@ -630,4 +665,3 @@ public abstract class BootAuthenticator implements Authenticator {
     }
 
 }
-
