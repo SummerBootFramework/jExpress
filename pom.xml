@@ -313,11 +313,11 @@
                 <version>${maven-surefire.version}</version>
                 <configuration>
                     <excludes>
-                        <exclude>**/test/integration/**</exclude>
+                        <!--                        <exclude>**/test/integration/**</exclude>-->
                         <exclude>**/*IT.java</exclude>
                     </excludes>
                     <argLine>-Djava.awt.headless=true -Xms2G -Xmx2G -XX:+UseZGC -XX:ZUncommitDelay=300
-                        -XX:+ZGenerational -XX:+AlwaysPreTouch -XX:+PerfDisableSharedMem -XX:+EnableDynamicAgentLoading
+                        -XX:+AlwaysPreTouch -XX:+PerfDisableSharedMem -XX:+EnableDynamicAgentLoading
                         -XX:+ZUncommit -XX:-DisableExplicitGC -XX:MaxDirectMemorySize=1g -XX:+HeapDumpOnOutOfMemoryError
                         -XX:HeapDumpPath=heapdump.hprof -XX:-ExitOnOutOfMemoryError
                         -Xlog:gc*:file=gc.log:time,level,tags:filecount=5,filesize=10M -Dfile.encoding=UTF-8
@@ -336,8 +336,8 @@
                 <version>${maven-failsafe.version}</version>
                 <configuration>
                     <includes>
-                        <include>**/test/integration/**/*Test.java</include>
-                        <include>**/test/integration/**/*IT.java</include>
+                        <!--                        <include>**/test/integration/**/*Test.java</include>-->
+                        <!--                        <include>**/test/integration/**/*IT.java</include>-->
                         <include>**/*IT.java</include>
                     </includes>
                     <forkCount>1</forkCount>
@@ -345,7 +345,7 @@
                     <argLine>
                         -Djava.awt.headless=true
                         -Xms512m -Xmx1G
-                        -XX:+UseZGC -XX:+ZGenerational
+                        -XX:+UseZGC
                         -XX:-DisableExplicitGC
                         -XX:-ExitOnOutOfMemoryError
                         -XX:+EnableDynamicAgentLoading

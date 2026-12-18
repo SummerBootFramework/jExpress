@@ -26,7 +26,9 @@ import io.netty.handler.ssl.SslProvider;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.summerboot.jexpress.annotation.Service;
+import org.summerboot.jexpress.boot.BootConstants;
 import org.summerboot.jexpress.infra.netty.config.NioConfig;
+import org.summerboot.jexpress.infra.netty.handler.ConnectionGuardHandler;
 import org.summerboot.jexpress.security.ssl.SslUtil;
 
 import javax.net.ssl.SSLEngine;
@@ -34,6 +36,11 @@ import javax.net.ssl.SSLParameters;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Executor;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * @author Changski Tie Zheng Zhang 张铁铮, 魏泽北, 杜旺财, 杜富贵
@@ -54,6 +61,13 @@ abstract public class NioChannelInitializer extends ChannelInitializer<SocketCha
     protected Set<String> namedWebsocket;
     protected Set<String> namedPing;
     protected Set<String> namedBusiness;
+
+    /**
+     * REF284-M2: the first handler of every connection: the address filter and the limits of the connections, before the TLS handshake
+     */
+    protected final ConnectionGuardHandler connectionGuard = new ConnectionGuardHandler(() -> nioCfg == null ? NioConfig.cfg : nioCfg);
+
+    private volatile ThreadPoolExecutor sslTaskExecutor;
 
     public NioChannelInitializer() {
     }
@@ -107,14 +121,59 @@ abstract public class NioChannelInitializer extends ChannelInitializer<SocketCha
         log.debug(() -> tc + "[" + this.hashCode() + "]" + socketChannel);
 
         ChannelPipeline channelPipeline = socketChannel.pipeline();
+        channelPipeline.addLast(ConnectionGuardHandler.NAME, connectionGuard); // REF284-M2: first, a connection that is not wanted is closed before the TLS handshake
         if (nettySslContext != null) {
             initSSL_OpenSSL(socketChannel, channelPipeline);
         }
         initChannelPipeline(channelPipeline, nioCfg);
     }
 
+    /**
+     * REF284-M2: the executor of the TLS handshake computations (the private key signature, the key exchange), not the event loop: SslHandler runs them on the thread that it is called on when it is given no
+     * executor, so a flood of handshakes kept the event loops busy and stopped the connections that were already open. It is created for the first TLS connection, with the threads of the daemon kind.
+     */
+    protected Executor sslTaskExecutor() {
+        ThreadPoolExecutor executor = sslTaskExecutor;
+        if (executor == null) {
+            synchronized (this) {
+                executor = sslTaskExecutor;
+                if (executor == null) {
+                    int size = nioCfg.getSslHandshakeExecutorSize();
+                    if (size < 1) {
+                        size = Math.max(1, BootConstants.CPU_CORE / 2);
+                    }
+                    final AtomicInteger counter = new AtomicInteger();
+                    executor = new ThreadPoolExecutor(size, size, 60, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), r -> {
+                        Thread t = new Thread(r, "Netty-HTTP.TLS-" + counter.incrementAndGet());
+                        t.setDaemon(true);
+                        return t;
+                    });
+                    executor.allowCoreThreadTimeOut(true);
+                    sslTaskExecutor = executor;
+                }
+            }
+        }
+        return executor;
+    }
+
+    /**
+     * REF284-M2: stops the threads of the TLS handshakes, called when the server is shut down (they are created again if the initializer is used for another server)
+     */
+    public void shutdown() {
+        ThreadPoolExecutor executor;
+        synchronized (this) {
+            executor = sslTaskExecutor;
+            sslTaskExecutor = null;
+        }
+        if (executor != null) {
+            executor.shutdownNow();
+        }
+    }
+
     protected void initSSL_OpenSSL(SocketChannel socketChannel, ChannelPipeline pipeline) {
-        SslHandler sslHandler = nettySslContext.newHandler(socketChannel.alloc());
+        SslHandler sslHandler = nettySslContext.newHandler(socketChannel.alloc(), sslTaskExecutor()); // REF284-M2
+        // REF284-M2: ssl.HandshakeTimeout.second was read and printed at the start, but never applied (the 10 seconds of Netty were in effect)
+        sslHandler.setHandshakeTimeoutMillis(TimeUnit.SECONDS.toMillis(Math.max(0, nioCfg.getSslHandshakeTimeoutSeconds())));
         SSLEngine sslEngine = sslHandler.engine(); // REF283-5
         SSLParameters sslParameters = sslEngine.getSSLParameters(); // REF283-5
         boolean changed = false; // REF283-5

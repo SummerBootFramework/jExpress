@@ -24,6 +24,7 @@ import io.netty.channel.ChannelOption;
 import io.netty.channel.EventLoopGroup;
 import io.netty.channel.MultiThreadIoEventLoopGroup;
 import io.netty.channel.ServerChannel;
+import io.netty.channel.WriteBufferWaterMark;
 import io.netty.channel.epoll.Epoll;
 import io.netty.channel.epoll.EpollChannelOption;
 import io.netty.channel.epoll.EpollIoHandler;
@@ -143,15 +144,15 @@ public class NioServer {
 //                jdkSslContext.init(kmf.getKeyManagers(), tmf == null ? SslUtil.TRUST_ALL_CERTIFICATES : tmf.getTrustManagers(), SecureRandom.getInstanceStrong());
 //            } else {
             String[] tlsProtocols = nioCfg.getTlsProtocols();
-            /* REF283-3.P1
-            nettySslContext = SslContextBuilder.forServer(kmf)
-                    .trustManager(tmf)
-                    .clientAuth(clientAuth)
-                    .sslProvider(sp)
-                    .sessionTimeout(0)
-                    .protocols(tlsProtocols)
-                    .ciphers(ciphers, SupportedCipherSuiteFilter.INSTANCE)
-                    .build();
+           /* REF283-3.P1
+           nettySslContext = SslContextBuilder.forServer(kmf)
+                   .trustManager(tmf)
+                   .clientAuth(clientAuth)
+                   .sslProvider(sp)
+                   .sessionTimeout(0)
+                   .protocols(tlsProtocols)
+                   .ciphers(ciphers, SupportedCipherSuiteFilter.INSTANCE)
+                   .build();
 //            }*/
             // REF283-3.P1
             SslContextBuilder sslBuilder = SslContextBuilder.forServer(kmf)
@@ -232,6 +233,10 @@ public class NioServer {
                 .childOption(ChannelOption.ALLOCATOR, PooledByteBufAllocator.DEFAULT);// need to call ReferenceCountUtil.release(msg) after use. 使用内存池之后，内存的申请和释放必须成对出现，即retain()和release()要成对出现，否则会导致内存泄露。 值得注意的是，如果使用内存池，完成ByteBuf的解码工作之后必须显式的调用ReferenceCountUtil.release(msg)对接收缓冲区ByteBuf进行内存释放，否则它会被认为仍然在使用中，这样会导致内存泄露。
 
         channelInitializer.initSSL(nettySslContext, nioCfg);
+        WriteBufferWaterMark writeBufferWaterMark = writeBufferWaterMark(nioCfg); // REF284-C3
+        if (writeBufferWaterMark != null) {
+            boot.childOption(ChannelOption.WRITE_BUFFER_WATER_MARK, writeBufferWaterMark);
+        }
         boot.group(bossGroup, workerGroup)
                 .channel(serverChannelClass)
                 //.handler(new LoggingHandler(LogLevel.INFO))
@@ -327,8 +332,21 @@ public class NioServer {
         }
     }
 
+    /**
+     * REF284-C3: the water marks of the connections: Channel.isWritable() is false while a connection has more than the high one still to write, and true again below the low one. Without them Netty
+     * uses 32 KB / 64 KB, and nothing in the server looked at isWritable(). null = the values are not set (0 or less, or low above high): Netty keeps its own.
+     */
+    protected static WriteBufferWaterMark writeBufferWaterMark(NioConfig nioCfg) {
+        int low = nioCfg.getSoWriteBufferLowWaterMark();
+        int high = nioCfg.getSoWriteBufferHighWaterMark();
+        return low > 0 && high >= low ? new WriteBufferWaterMark(low, high) : null;
+    }
+
     public void shutdown() {
         String tn = Thread.currentThread().getName();
+        if (channelInitializer != null) {
+            channelInitializer.shutdown(); // REF284-M2
+        }
         if (bossGroup != null && !bossGroup.isShutdown()) {
             System.out.println(tn + ": shutdown bossGroup");
             bossGroup.shutdownGracefully();

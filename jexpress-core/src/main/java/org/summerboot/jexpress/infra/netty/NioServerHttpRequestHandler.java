@@ -47,6 +47,7 @@ import org.summerboot.jexpress.infra.netty.handler.HttpIdleStateHandler;
 import org.summerboot.jexpress.infra.netty.util.NioHttpUtil;
 import org.summerboot.jexpress.security.SecurityUtil;
 import org.summerboot.jexpress.security.UrlSanitizer;
+import org.summerboot.jexpress.util.concurrent.LogRateLimiter;
 import org.summerboot.jexpress.util.format.FormatterUtil;
 import org.summerboot.jexpress.util.net.GeoIpUtil;
 import org.summerboot.jexpress.webserver.jaxrs.JaxRsRequestProcessorManager;
@@ -57,6 +58,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 
 /**
  * @author Changski Tie Zheng Zhang 张铁铮, 魏泽北, 杜旺财, 杜富贵
@@ -69,6 +71,9 @@ public abstract class NioServerHttpRequestHandler extends SimpleChannelInboundHa
     protected ZoneId zoneId = ZoneId.systemDefault();
 
     protected static NioConfig nioCfg = NioConfig.cfg;
+
+    // REF284-C2
+    protected static final LogRateLimiter REJECTED_LOG_LIMITER = new LogRateLimiter(1, TimeUnit.SECONDS);
 
     public NioServerHttpRequestHandler() {
         super(FullHttpRequest.class, false);//set AutoRelease to false to enable keepalive
@@ -277,16 +282,22 @@ public abstract class NioServerHttpRequestHandler extends SimpleChannelInboundHa
             context.error(e).status(HttpResponseStatus.TOO_MANY_REQUESTS).level(Level.FATAL);
             long responseDataBytes = NioHttpUtil.sendResponse(ctx, isKeepAlive, context, this, null);
 
-            StringBuilder sb = new StringBuilder();
-            sb.append("request_").append(txId).append("=").append(ex.toString())
-                    .append("ms\n\t").append(requestMetaInfo).append("\n\tresponse#").append(txId)
-                    .append("=").append(context.status())
-                    .append(", errorCode=").append(e.getErrorCode())
-                    .append(", queuing=").append(queuingTime)
-                    .append("ms, cont.len=").append(responseDataBytes)
-                    .append("\n\t1req.headers=").append(maskSensitiveHeaders(requestHeaders))
-                    .append("\n\t4resp.body=").append(context.txt());
-            log.fatal(sb.toString());
+            long held = REJECTED_LOG_LIMITER.tryAcquire(); // REF284-C2: the pool that is full rejects every request above its limit, the log of one per second tells it
+            if (held >= 0) {
+                StringBuilder sb = new StringBuilder();
+                sb.append("request_").append(txId).append("=").append(ex.toString())
+                        .append("ms\n\t").append(requestMetaInfo).append("\n\tresponse#").append(txId)
+                        .append("=").append(context.status())
+                        .append(", errorCode=").append(e.getErrorCode())
+                        .append(", queuing=").append(queuingTime)
+                        .append("ms, cont.len=").append(responseDataBytes)
+                        .append("\n\t1req.headers=").append(maskSensitiveHeaders(requestHeaders))
+                        .append("\n\t4resp.body=").append(context.txt());
+                if (held > 0) {
+                    sb.append("\n\t").append(held).append(" more requests were rejected (429) since the last report");
+                }
+                log.fatal(sb.toString());
+            }
         } catch (Throwable ex) {
             HttpIdleStateHandler.requestEnded(channel);
             long queuingTime = System.currentTimeMillis() - start;

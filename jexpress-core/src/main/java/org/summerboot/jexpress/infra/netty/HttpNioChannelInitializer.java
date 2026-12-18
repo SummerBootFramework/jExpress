@@ -35,7 +35,9 @@ import org.summerboot.jexpress.infra.netty.handler.BootHttpFileUploadRejector;
 import org.summerboot.jexpress.infra.netty.handler.HeartbeatRecIdleStateHandler;
 import org.summerboot.jexpress.infra.netty.handler.HeartbeatSentIdleStateHandler;
 import org.summerboot.jexpress.infra.netty.handler.HttpIdleStateHandler;
+import org.summerboot.jexpress.infra.netty.handler.HttpPipeliningHandler;
 import org.summerboot.jexpress.infra.netty.handler.HttpRequestReadTimeoutHandler;
+import org.summerboot.jexpress.infra.netty.handler.ResponseWriteTimeoutHandler;
 import org.summerboot.jexpress.infra.websocket.handler.WebSocketAuthHandlerOtt;
 
 import java.util.ArrayList;
@@ -107,6 +109,10 @@ public class HttpNioChannelInitializer extends NioChannelInitializer {
         if (readTimeout) {
             channelPipeline.addLast(HttpRequestReadTimeoutHandler.END_NAME, HttpRequestReadTimeoutHandler.END_OF_REQUEST); // REF283-V6-04: the last content of a request ends its time
         }
+        // 2.1 REF284-C3: a client that does not read what the server writes (slow read) is closed. It is before the chunked handler: a large file is written in chunks, the time is kept for every chunk
+        if (nioCfg.getResponseWriteTimeoutSeconds() > 0) {
+            channelPipeline.addLast(ResponseWriteTimeoutHandler.NAME, new ResponseWriteTimeoutHandler(nioCfg.getResponseWriteTimeoutSeconds(), nioCfg.getResponseWriteMinBytesPerSecond()));
+        }
         channelPipeline.addLast("http-chunked", new ChunkedWriteHandler());// to support large file transfer
         //channelPipeline.addLast(new HttpContentCompressor());
 
@@ -122,6 +128,9 @@ public class HttpNioChannelInitializer extends NioChannelInitializer {
 
         // 4. HTTP base: aggregator
         channelPipeline.addLast("http-aggregator", new HttpObjectAggregator(nioCfg.getHttpObjectAggregatorMaxContentLength()));// to merge multple messages into single request or response
+
+        // 4.1 REF284-M3: the requests of a connection are served one at a time, in order (HTTP/1.1 pipelining), what answers is behind this handler
+        channelPipeline.addLast(HttpPipeliningHandler.NAME, new HttpPipeliningHandler(nioCfg.getHttpPipeliningMaxQueued()));
 
         // 5. websocket
         if (namedWebsocket != null) {

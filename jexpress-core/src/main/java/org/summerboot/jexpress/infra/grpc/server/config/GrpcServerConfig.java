@@ -56,6 +56,8 @@ public class GrpcServerConfig extends BootConfig {
     protected static final String FILENAME_TRUSTSTORE_4SERVER = "truststore_grpc_server.p12";
     protected final static String ID = "gRpc.server";
 
+    protected static final int DEFAULT_TPE_QUEUE = 1000; // REF284-C2: the same as nio.server.BizExecutor.QueueSize (REF283-V5-08)
+
     public static final GrpcServerConfig cfg = new GrpcServerConfig();
 
     protected GrpcServerConfig() {
@@ -89,20 +91,26 @@ public class GrpcServerConfig extends BootConfig {
     @Config(key = ID + ".pool.BizExecutor.mode", defaultValue = "VirtualThread",
             desc = "valid value = VirtualThread (default for Java 21+), CPU, IO and Mixed (default for old Java)\n use CPU core + 1 when application is CPU bound\n"
                     + "use CPU core x 2 + 1 when application is I/O bound\n"
-                    + "need to find the best value based on your performance test result when nio.server.BizExecutor.mode=Mixed")
+                    + "need to find the best value based on your performance test result when nio.server.BizExecutor.mode=Mixed\n"
+                    + "VirtualThread: every call is processed in its own virtual thread, at most " + ID + ".pool.maxSize of them at the same time (REF284-C2)")
     protected volatile ThreadingMode tpeThreadingMode = ThreadingMode.VirtualThread;
 
     @Config(key = ID + ".pool.coreSize", predefinedValue = "0",
-            desc = "coreSize 0 = current computer/VM's available processors x 2 + 1")
+            desc = "CPU, IO and Mixed: coreSize 0 = current computer/VM's available processors x 2 + 1\n"
+                    + "VirtualThread: keep 0 (default), the pool starts a virtual thread for a call and has no core threads, no waiting list and no idle thread (REF284-C2: it kept an idle thread for every call for 60 seconds). "
+                    + "A coreSize above 0 is a classic pool (core threads, a waiting list, maxSize)")
     protected volatile int tpeCore = BootConstants.CPU_CORE * 2 + 1;
 
     @Config(key = ID + ".pool.maxSize", predefinedValue = "0",
-            desc = "maxSize 0 = current computer/VM's available processors x 2 + 1")
+            desc = "CPU, IO and Mixed: maxSize 0 = current computer/VM's available processors x 2 + 1\n"
+                    + "VirtualThread (with coreSize 0): the most calls that are processed at the same time, 0 = " + BootConfig.DEFAULT_VIRTUAL_THREAD_MAX_SIZE + ". A call above the limit is rejected at once: the client gets the status INTERNAL "
+                    + "(RST_STREAM, INTERNAL_ERROR) and grpc-java logs a warning for it, the other calls of the connection are not affected (REF284-C2: there was no limit)")
     protected volatile int tpeMax = BootConstants.CPU_CORE * 2 + 1;
 
-    @Config(key = ID + ".pool.queueSize", defaultValue = "" + Integer.MAX_VALUE,
-            desc = "The waiting list size when the pool is full")
-    protected volatile int tpeQueue = Integer.MAX_VALUE;
+    @Config(key = ID + ".pool.queueSize", defaultValue = "" + DEFAULT_TPE_QUEUE,
+            desc = "The waiting list size when the pool is full, a call that does not fit in is rejected (REF284-C2: it was unlimited, Integer.MAX_VALUE, so an overload piled up calls and their messages in memory). "
+                    + "It is not used when " + ID + ".pool.BizExecutor.mode=VirtualThread (default) and " + ID + ".pool.coreSize=0, there is no waiting list: a call above " + ID + ".pool.maxSize is rejected. 0 or less = no waiting list")
+    protected volatile int tpeQueue = DEFAULT_TPE_QUEUE;
 
     @Config(key = ID + ".pool.keepAliveSeconds", defaultValue = "60")
     protected volatile long tpeKeepAliveSeconds = 60;
@@ -136,7 +144,7 @@ public class GrpcServerConfig extends BootConfig {
         generateTemplate = true;
     }
 
-    //3. TRC (The Remote Callee) truststore    
+    //3. TRC (The Remote Callee) truststore
     protected static final String KEY_tmf_key = ID + ".ssl.TrustStore";
     protected static final String KEY_tmf_StorePwdKey = ID + ".ssl.TrustStorePwd";
     @ConfigHeader(title = "3. " + ID + " truststore")
@@ -226,16 +234,22 @@ public class GrpcServerConfig extends BootConfig {
         tpe = buildThreadPoolExecutor(tpe, "Netty-gRPC.Biz", tpeThreadingMode,
                 tpeCore, tpeMax, tpeQueue, tpeKeepAliveSeconds, null,
                 prestartAllCoreThreads, allowCoreThreadTimeOut, true);
+        if (tpeQueue == Integer.MAX_VALUE && tpeThreadingMode != ThreadingMode.VirtualThread) { // REF284-C2
+            warnAfterLoad("SECURITY WARNING: {}.pool.queueSize is unlimited: an overload piles up calls in memory instead of rejecting them", ID);
+        }
+        if (tpeThreadingMode == ThreadingMode.VirtualThread && tpeCore < 1 && tpeMax >= Integer.MAX_VALUE) {
+            warnAfterLoad("SECURITY WARNING: {}.pool.maxSize is unlimited: an overload starts a virtual thread (and holds a call and its messages) for every call instead of rejecting them", ID);
+        }
 
         if (defaultRequiredHealthChecks == null) {
             emptyHealthCheckPolicy = HealthMonitor.EmptyHealthCheckPolicy.REQUIRE_NONE;
         } else {
             if (defaultRequiredHealthChecks.length == 1) {
                 String requiredHealthCheck = defaultRequiredHealthChecks[0];
-                /*if (requiredHealthCheck.equalsIgnoreCase(HealthMonitor.EmptyHealthCheckPolicy.REQUIRE_NONE.name())) {
-                    emptyHealthCheckPolicy = HealthMonitor.EmptyHealthCheckPolicy.REQUIRE_NONE;
-                    defaultRequiredHealthChecks = null;
-                } else */
+               /*if (requiredHealthCheck.equalsIgnoreCase(HealthMonitor.EmptyHealthCheckPolicy.REQUIRE_NONE.name())) {
+                   emptyHealthCheckPolicy = HealthMonitor.EmptyHealthCheckPolicy.REQUIRE_NONE;
+                   defaultRequiredHealthChecks = null;
+               } else */
                 if (requiredHealthCheck.equalsIgnoreCase(HealthMonitor.EmptyHealthCheckPolicy.REQUIRE_ALL.name())) {
                     emptyHealthCheckPolicy = HealthMonitor.EmptyHealthCheckPolicy.REQUIRE_ALL;
                     defaultRequiredHealthChecks = null;

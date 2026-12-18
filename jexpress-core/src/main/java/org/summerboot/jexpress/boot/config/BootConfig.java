@@ -63,6 +63,7 @@ import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionHandler;
+import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -322,7 +323,7 @@ public abstract class BootConfig implements JExpressConfig {
                 return;
             }
             boolean isSpecifiedInCfgFile = props.containsKey(annotationKey);
-            if (isSpecifiedInCfgFile) {// 2. empty cfg value as null 
+            if (isSpecifiedInCfgFile) {// 2. empty cfg value as null
                 Object nullValue = ReflectionUtil.toStandardJavaType(null, false, field.getType(), false, false, null);
                 field.set(this, nullValue);
                 return;
@@ -437,18 +438,18 @@ public abstract class BootConfig implements JExpressConfig {
     }
 
     public static String generateTemplate(Class configClass, Properties currentConfig, List<String> currentContentLines, String BR) {
-        /*final Map<String, String> configMap;
-        if (currentContentLines == null) {
-            configMap = Map.of();
-        } else {
-            configMap = currentContentLines.stream()
-                    .filter(line -> line.contains("="))
-                    .collect(Collectors.toMap(
-                            line -> line.split("=")[0].trim(), // Key
-                            line -> line.split("=")[1].trim(), // Value
-                            (existing, replacement) -> existing // 遇到重复Key保留第一个
-                    ));
-        }*/
+       /*final Map<String, String> configMap;
+       if (currentContentLines == null) {
+           configMap = Map.of();
+       } else {
+           configMap = currentContentLines.stream()
+                   .filter(line -> line.contains("="))
+                   .collect(Collectors.toMap(
+                           line -> line.split("=")[0].trim(), // Key
+                           line -> line.split("=")[1].trim(), // Value
+                           (existing, replacement) -> existing // 遇到重复Key保留第一个
+                   ));
+       }*/
 
         Object objectInstance = null;
         if (JExpressConfig.class.isAssignableFrom(configClass)) {
@@ -658,19 +659,20 @@ public abstract class BootConfig implements JExpressConfig {
                         i++;
                     }
                 }
-                /*if (hasDesc) {
-                    sb.append(BR);
-                }*/
+               /*if (hasDesc) {
+                   sb.append(BR);
+               }*/
             }
         }
 
         return hasConfig ? sb.substring(BR.length() * 2) : sb.toString();
     }
 
-    /*protected String getCurrentValue(String key, Properties currentValues, String defaultValue) {
-        String value = currentValues == null ? null : currentValues.getProperty(key);
-        return key + "=" + (value == null ? defaultValue : value) + BootConstant.BR;
-    }*/
+
+   /*protected String getCurrentValue(String key, Properties currentValues, String defaultValue) {
+       String value = currentValues == null ? null : currentValues.getProperty(key);
+       return key + "=" + (value == null ? defaultValue : value) + BootConstant.BR;
+   }*/
 
     protected static void preserveCommentedoutConfigurationItem(List<String> lines, String target, StringBuilder sb, String BR) {
         if (lines == null || lines.size() == 0) {
@@ -741,6 +743,12 @@ public abstract class BootConfig implements JExpressConfig {
 
     protected static final int CPU_CORE = Runtime.getRuntime().availableProcessors();
 
+    /**
+     * REF284-C2: the most tasks that a virtual-thread pool runs at the same time when its MaxSize is 0 (not set). A virtual thread is cheap, but a request that is being processed holds its
+     * body, its response and what it waits for (a database, a remote service), so the number of them is limited like the number of threads of a classic pool is.
+     */
+    public static final int DEFAULT_VIRTUAL_THREAD_MAX_SIZE = 10_000;
+
     public enum ThreadingMode {
         VirtualThread, CPU, IO, Mixed
     }
@@ -753,23 +761,41 @@ public abstract class BootConfig implements JExpressConfig {
         return buildThreadPoolExecutor(null, tpeName, threadingMode, core, max, queue, keepAliveSec, null, false, false, false);
     }
 
+    /**
+     * @param core VirtualThread mode with a core size less than 1 (the default, 0) is a pool of one virtual thread per task, see REF284-C2 below: it has no core threads, no waiting list and no idle
+     *             thread, and runs at most {@code max} tasks at the same time ({@link #DEFAULT_VIRTUAL_THREAD_MAX_SIZE} if max is less than 1), a task above that limit is rejected
+     *             ({@link java.util.concurrent.RejectedExecutionException}, 429 for an HTTP request). The queue size and the keep alive time are not used by it.
+     */
     public static ThreadPoolExecutor buildThreadPoolExecutor(ThreadPoolExecutor tpe, String tpeName, ThreadingMode threadingMode,
                                                              int core, int max, int queue, long keepAliveSec, RejectedExecutionHandler rejectedExecutionHandler,
                                                              boolean prestartAllCoreThreads, boolean allowCoreThreadTimeOut, boolean isSingleton) {
         boolean useVirtualThread = false;
+        boolean threadPerTask = false;
         switch (threadingMode) {
             case VirtualThread -> { // Java 21+ only
                 useVirtualThread = true;
                 if (core < 1) {
-                    core = Integer.MAX_VALUE;
-                    allowCoreThreadTimeOut = true;
-                }
-                if (max < 1) {
-                    max = Integer.MAX_VALUE;
-                }
-                if (max < core) {
-                    //helper.addError("BizExecutor.MaxSize should not less than BizExecutor.CoreSize");
-                    max = core;
+                    // REF284-C2: it was core = Integer.MAX_VALUE with allowCoreThreadTimeOut: ThreadPoolExecutor starts a new worker for every task while it has fewer workers than the core size, and never reuses an
+                    // idle one, so every request left an idle virtual thread behind for the keep alive time (60 s): 5 000 requests per second held 300 000 of them, and there was no limit of the tasks that run at the same time
+                    // (the waiting list and the 429 of REF283-V5-08 were never reached). Now: no core threads, a SynchronousQueue (a task is handed to a waiting worker or gets a new virtual thread), a worker that has
+                    // no more task ends at once (keep alive 0), and the maximum size is a real limit.
+                    threadPerTask = true;
+                    core = 0;
+                    if (max < 1) {
+                        max = DEFAULT_VIRTUAL_THREAD_MAX_SIZE;
+                    }
+                    queue = 0;
+                    keepAliveSec = 0;
+                    prestartAllCoreThreads = false;
+                    allowCoreThreadTimeOut = false;
+                } else {
+                    if (max < 1) {
+                        max = Integer.MAX_VALUE;
+                    }
+                    if (max < core) {
+                        //helper.addError("BizExecutor.MaxSize should not less than BizExecutor.CoreSize");
+                        max = core;
+                    }
                 }
             }
             case Mixed/*, VirtualThread*/ -> {// manual config is required when it is mixed
@@ -797,7 +823,7 @@ public abstract class BootConfig implements JExpressConfig {
         boolean isQueueChanged = false;
         if (tpe != null && !isSingleton) {
             int currentQueue = tpe.getQueue().size() + tpe.getQueue().remainingCapacity();
-            isQueueChanged = currentQueue != queue;
+            isQueueChanged = currentQueue != queue || (tpe.getQueue() instanceof SynchronousQueue) != threadPerTask;
         }
 
         if (tpe == null || isQueueChanged) {
@@ -805,7 +831,7 @@ public abstract class BootConfig implements JExpressConfig {
             ThreadPoolExecutor old = tpe;
             //create new
             ThreadFactory factory = NamedDefaultThreadFactory.build(tpeName, useVirtualThread);
-            BlockingQueue<Runnable> workQueue = queue > 0 ? new LinkedBlockingQueue<>(queue) : new EmptyBlockingQueue();
+            BlockingQueue<Runnable> workQueue = threadPerTask ? new SynchronousQueue<>() : queue > 0 ? new LinkedBlockingQueue<>(queue) : new EmptyBlockingQueue();
             if (rejectedExecutionHandler == null) {
                 rejectedExecutionHandler = new AbortPolicyWithReport(tpeName);
             }
@@ -827,6 +853,7 @@ public abstract class BootConfig implements JExpressConfig {
             tpe.setMaximumPoolSize(max);
         }
 
+        tpe.allowCoreThreadTimeOut(false); // REF284-C2: a keep alive time of 0 (the pool of a virtual thread per task) is only allowed while the core threads do not time out
         tpe.setKeepAliveTime(keepAliveSec, TimeUnit.SECONDS);
         if (prestartAllCoreThreads) {
             tpe.prestartAllCoreThreads();
