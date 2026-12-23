@@ -30,6 +30,7 @@ import org.summerboot.jexpress.infra.netty.util.IoMultiplexer;
 import org.summerboot.jexpress.integration.HealthMonitor;
 import org.summerboot.jexpress.security.SecurityUtil;
 import org.summerboot.jexpress.security.ssl.SslUtil;
+import org.summerboot.jexpress.util.net.CallerAddressRules;
 import org.summerboot.jexpress.util.lang.BeanUtil;
 import org.summerboot.jexpress.util.net.GeoIpUtil;
 
@@ -45,7 +46,7 @@ import java.util.List;
 import java.util.Properties;
 import java.util.Set;
 import java.util.TimeZone;
-import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.ExecutorService;
 
 /**
  * @author Changski Tie Zheng Zhang 张铁铮, 魏泽北, 杜旺财, 杜富贵
@@ -67,7 +68,7 @@ public class NioConfig extends BootConfig {
         p.put("server.DefaultResponseHttpHeaders.X-Frame-Options", "");
         p.put("server.1DefaultResponseHttpHeaders.Access-Control-Max-Age", "3600");
         p.put("server.DefaultResponseHttpHeaders.Access-Control-Max-Age", "3600");
-        //p = null;
+        p = null;
         String t = generateTemplate(NioConfig.class, p);
         System.out.println(t);
     }
@@ -78,6 +79,7 @@ public class NioConfig extends BootConfig {
 
     // REF283-V5-08
     protected static final int DEFAULT_TPE_QUEUE = 1000;
+    protected static final int DEFAULT_REJECTED_RETRY_AFTER_SECONDS = 1; // REF284-4: the same as the Retry-After of the throttled logins (AuthConfig)
     protected static final int DEFAULT_HTTP_IDLE_TIMEOUT_SECONDS = 60;
     protected static final int DEFAULT_HTTP_REQUEST_READ_TIMEOUT_SECONDS = 30; // REF283-V6-04
     protected static final int DEFAULT_HTTP_REQUEST_READ_MIN_BYTES_PER_SECOND = 1024; // REF283-V6-04
@@ -88,6 +90,12 @@ public class NioConfig extends BootConfig {
     protected static final int DEFAULT_HTTP_PIPELINING_MAX_QUEUED = 16; // REF284-M3
     protected static final int DEFAULT_MAX_CONNECTIONS = 10000; // REF284-M2
     protected static final int DEFAULT_SSL_HANDSHAKE_TIMEOUT_SECONDS = 10; // REF284-M2: the value that was in effect (the default of Netty), the 30 of the cfg file was never applied
+    protected static final int DEFAULT_UPLOAD_MAX_CONCURRENT = 100; // REF284-M8
+    protected static final int DEFAULT_UPLOAD_MAX_CONCURRENT_PER_CALLER = 10; // REF284-R3Minor7
+    protected static final long DEFAULT_UPLOAD_MAX_ATTRIBUTE_BYTES = 1024 * 1024; // REF284-M8
+    protected static final int DEFAULT_HANDLER_EXECUTOR_SIZE = 64; // REF284-M1
+    protected static final int DEFAULT_WEBSOCKET_IDLE_TIMEOUT_SECONDS = 120; // REF284-M6
+    protected static final int DEFAULT_WEBSOCKET_MAX_CONNECTIONS_PER_USER = 20; // REF284-M6
 
     protected NioConfig() {
     }
@@ -95,19 +103,33 @@ public class NioConfig extends BootConfig {
     @Override
     protected void reset() {
         nioEventLoopGroupWorkerSize = BootConstants.CPU_CORE * 2 + 1;
-        tpeCore = BootConstants.CPU_CORE * 2 + 1;// how many tasks running at the same time
-        tpeMax = BootConstants.CPU_CORE * 2 + 1;// how many tasks running at the same time
+        tpeCore = 0;// REF284-4: 0 = not set (the modes CPU, IO and Mixed use processors x 2 + 1, VirtualThread the limit of BootConfig.DEFAULT_VIRTUAL_THREAD_MAX_SIZE), it was processors x 2 + 1: the limit of the requests of a virtual thread executor
+        tpeMax = 0;// how many tasks running at the same time
         jsonParserTimeZone = TimeZone.getDefault();
     }
 
     @Override
     public void shutdown() {
-        String tn = Thread.currentThread().getName();
-        if (tpe != null && !tpe.isShutdown()) {
-            System.out.println(tn + ": shutdown tpe");
-            tpe.shutdown();
+        if (bizExecutorOwnedByServer) {
+            // REF284-M5: the HTTP server drains the requests that are in progress and shuts the pool down when they are answered; a pool that is shut down here, while the server runs, rejects the requests that are
+            // still coming on the connections that are open. REF284-R3M1: the shutdown of the process runs this after the servers drained (the RESOURCES phase), it was a hook that ran at the same time as the server
+            return;
         }
+        shutdownBizExecutor();
     }
+
+    /**
+     * REF284-M5: the HTTP server shuts the business executor down itself, after it drained the requests: {@link #shutdown()} does not, while this is set
+     */
+    public void setBizExecutorOwnedByServer(boolean owned) {
+        this.bizExecutorOwnedByServer = owned;
+    }
+
+    public void shutdownBizExecutor() {
+        shutdownExecutor("tpe", tpe);
+    }
+
+    private volatile boolean bizExecutorOwnedByServer;
 
     //1. NIO Network Listeners
     @ConfigHeader(title = "1. NIO Network Listeners",
@@ -117,8 +139,8 @@ public class NioConfig extends BootConfig {
     protected volatile List<InetSocketAddress> bindingAddresses;
     @Config(key = ID + ".autostart", defaultValue = "true")
     protected volatile boolean autoStart = true;
-    @Config(key = ID + ".idleEventMonitor.threshold.second", defaultValue = "61", desc = "Idle timeout threshold in seconds before triggering an idle event (AppLifecycleHandler.onIdle(IdleEventMonitor idleEventMonitor)) when no incoming HTTP requests are received.")
-    protected volatile int idleThresholdSecond;
+    @Config(key = ID + ".idleEventMonitor.thresholdSeconds", defaultValue = "61", desc = "Idle timeout threshold in seconds before triggering an idle event (AppLifecycleHandler.onIdle(IdleEventMonitor idleEventMonitor)) when no incoming HTTP requests are received.")
+    protected volatile int idleThresholdSeconds;
 
     @Config(key = ID + ".defaultRequiredHealthChecks", format = "Leave blank or comment out | REQUIRE_ALL | @HealthCheck.name1, @HealthCheck.name2, ..., @HealthCheck.nameN",
             desc = "(restart required on change) This configuration can be overridden at code level by @Controller service methods or class with @RequiresHealthCheck annotation:\nLeave blank or comment out (default, ping response 200 OK even if any @HealthCheck fails),\nor REQUIRE_ALL (If any class annotated with @HealthCheck fails the check, ping response 502 Bad Gateway),\nor a list of @HealthCheck.name in CSV format (If any listed @HealthCheck fails the check, ping response 502 Bad Gateway)")
@@ -187,20 +209,35 @@ public class NioConfig extends BootConfig {
     protected String[] tlsGroups = {"X25519MLKEM768", "X25519", "secp256r1", "secp384r1"};
 
     // REF283-3.P1
-    @Config(key = ID + ".ssl.SessionTimeout.second", defaultValue = "0",
+    @Config(key = ID + ".ssl.SessionTimeoutSeconds", defaultValue = "0",
             desc = "TLS session cache lifetime in seconds, limits how long a session can be resumed without a new key exchange.\n"
-                    + "0 = use the SSL library default (OPENSSL/BoringSSL: 300, JDK: 86400).")
+                    + "0 = use the SSL library default (OPENSSL/BoringSSL: 300, JDK: 86400). REF284-minor2: must not be negative")
     protected long tlsSessionTimeoutSeconds = 0;
 
     @ConfigHeader(title = "2.2 NIO Security - Filter")
     @Config(key = ID + ".filter.CallerAddress.option", defaultValue = "HostAddress", desc = "Filters the caller's network address by type.\n" +
             "Valid values (select only one) = String, HostString, HostName, AddressString, HostAddress, AddrHostName, CanonicalHostName\n" +
-            "HostAddress (default) is the plain IP address, e.g. 10.0.0.5. String is InetSocketAddress.toString(), e.g. /10.0.0.5:54321, then a whitelist entry must match all of it (REF283-19.3).")
-    protected volatile GeoIpUtil.CallerAddressFilterOption CallerAddressFilterOption = GeoIpUtil.CallerAddressFilterOption.HostAddress;
-    @Config(key = ID + ".filter.CallerAddress.Whitelist", desc = "Caller network addr whitelist in CSV format of fixed values or regex patterns that must match the whole address (REF283-19.3), example: 127.0.0.1, 192\\\\.168\\\\.1\\\\..*")
+            "REF284-R3Minor4: the text of the address that the host name and the regex: entries of the whitelist and the blacklist are compared with. HostAddress (default) is the plain IP address, e.g. 10.0.0.5\n" +
+            "(an IPv6 address in its full form, 2001:db8:0:0:0:0:0:1), String is InetSocketAddress.toString(), e.g. /10.0.0.5:54321. HostName, AddrHostName and CanonicalHostName look the name of the caller up\n" +
+            "in the DNS (a host name entry needs one of them), they are applied when the request is processed. The IP address and the network entries do not depend on it.")
+    protected volatile GeoIpUtil.CallerAddressFilterOption callerAddressFilterOption = GeoIpUtil.CallerAddressFilterOption.HostAddress;
+    @Config(key = ID + ".filter.CallerAddress.Whitelist", desc = "Caller address whitelist in CSV format, a caller that matches no entry is refused. REF284-R3Minor4: an entry is one of\n"
+            + "- an IP address, the address of the connection is that address (an IPv6 address whatever way it is written), example: 127.0.0.1, ::1, 2001:db8::1\n"
+            + "- a network in the CIDR notation, example: 10.0.0.0/8, 192.168.1.0/24, 2001:db8::/32\n"
+            + "- a host name, the name of the caller is that name whatever the case (the option HostName, AddrHostName or CanonicalHostName), example: api.example.com\n"
+            + "- regex:<pattern>, the pattern matches the whole text of the address that the option gives, example: regex:.*\\\\.example\\\\.com\n"
+            + "Anything else fails the load (1.2.3.* is written 1.2.3.0/24). A comma separates the entries, a regex can not have one.")
     protected volatile Set<String> callerAddressFilterWhitelist;
-    @Config(key = ID + ".filter.CallerAddress.Blacklist", desc = "Caller network addr blacklist in CSV format of fixed values or regex patterns that are found anywhere in the address, example: 10.1.1.40, 192\\\\.168\\\\.2\\\\.")
+    @Config(key = ID + ".filter.CallerAddress.Blacklist", desc = "Caller address blacklist in CSV format, a caller that matches an entry is refused. REF284-R3Minor4: the entries are written as the ones of the whitelist,\n"
+            + "example: 10.1.1.40, 203.0.113.0/24, 2001:db8::1, regex:.*\\\\.example\\\\.net (the entry 10.1.1.40 blocks that address, not 10.1.1.41 or 110.1.1.40)")
     protected volatile Set<String> callerAddressFilterBlacklist;
+    /**
+     * REF284-R3Minor4: the entries of the whitelist and of the blacklist, parsed by {@link #loadCustomizedConfigs}
+     */
+    @JsonIgnore
+    protected volatile CallerAddressRules callerAddressFilterWhitelistRules = CallerAddressRules.NONE;
+    @JsonIgnore
+    protected volatile CallerAddressRules callerAddressFilterBlacklistRules = CallerAddressRules.NONE;
 
     @Config(key = ID + ".filter.Request.Whitelist", desc = "Http Request whitelist in CSV format", format = "CSV of regex patterns that must match the whole Method+Path (REF283-19.3)", example = "POST/myservice1/.* , GET/service1/action1/ , (GET|POST)/service1/action2")
     protected volatile Set<String> requestFilterWhitelist;
@@ -226,6 +263,12 @@ public class NioConfig extends BootConfig {
     @Config(key = ID + ".socket.SO_REUSEADDR", defaultValue = "true")
     protected volatile boolean soReuseAddr = true;
 
+    @Config(key = ID + ".socket.SO_REUSEPORT", defaultValue = "false",
+            desc = "REF284-minor5: Linux (epoll) only, the other transports ignore it. false (default): one process listens on an address and port, a second instance that is started on it stops with an address in use error. "
+                    + "true: several processes can listen on the same address and port, the kernel spreads the new connections between them, so a new version can start before the old one stops (all of them need it, and run as the same user). "
+                    + "Mind that with true a second instance, started by mistake, takes its share of the traffic without a word")
+    protected volatile boolean soReusePort = false;
+
     @Config(key = ID + ".socket.SO_KEEPALIVE", defaultValue = "true")
     protected volatile boolean soKeepAlive = true;
 
@@ -238,7 +281,7 @@ public class NioConfig extends BootConfig {
     //3.2 Socket Performance
     @ConfigHeader(title = "3.2 Socket Performance")
 
-    @Config(key = ID + ".ssl.HandshakeTimeout.second", defaultValue = "" + DEFAULT_SSL_HANDSHAKE_TIMEOUT_SECONDS,
+    @Config(key = ID + ".ssl.HandshakeTimeoutSeconds", defaultValue = "" + DEFAULT_SSL_HANDSHAKE_TIMEOUT_SECONDS,
             desc = "The time a client has to finish the TLS handshake, a connection that does not is closed, 0 = no limit (not recommended). "
                     + "REF284-M2: this key was read but never applied (the default of Netty, 10 seconds, was in effect whatever it said, the documented default was 30); now it is, and its default is 10")
     protected volatile int sslHandshakeTimeoutSeconds = DEFAULT_SSL_HANDSHAKE_TIMEOUT_SECONDS;
@@ -248,18 +291,16 @@ public class NioConfig extends BootConfig {
                     + "so a flood of handshakes stopped the connections that were already open. 0 = half of the available processors (at least 1). Restart required on change")
     protected volatile int sslHandshakeExecutorSize = 0;
 
-    @Config(key = ID + ".socket.CONNECT_TIMEOUT.second", defaultValue = "30")
-    protected volatile int soConnectionTimeoutSeconds = 30;
-
-    @Config(key = ID + ".socket.SO_BACKLOG", defaultValue = "1024")
+    @Config(key = ID + ".socket.SO_BACKLOG", defaultValue = "1024",
+            desc = "The connections that wait to be accepted (the operating system caps it, on Linux with net.core.somaxconn). REF284-minor2: must not be negative")
     protected volatile int soBacklog = 1024;
 
     @Config(key = ID + ".socket.SO_RCVBUF", defaultValue = "1048576",
-            desc = "cat /proc/sys/net/ipv4/tcp_rmem (max 1024k)")
+            desc = "cat /proc/sys/net/ipv4/tcp_rmem (max 1024k). REF284-minor2: must be positive")
     protected volatile int soRcvBuf = 1048576;
 
     @Config(key = ID + ".socket.SO_SNDBUF", defaultValue = "1048576",
-            desc = "cat /proc/sys/net/ipv4/tcp_smem (max 1024k)")
+            desc = "cat /proc/sys/net/ipv4/tcp_smem (max 1024k). REF284-minor2: must be positive")
     protected volatile int soSndBuf = 1048576;
 
     @Config(key = ID + ".socket.WRITE_BUFFER_LOW_WATER_MARK", defaultValue = "" + DEFAULT_WRITE_BUFFER_LOW_WATER_MARK,
@@ -273,7 +314,8 @@ public class NioConfig extends BootConfig {
     protected volatile int soWriteBufferHighWaterMark = DEFAULT_WRITE_BUFFER_HIGH_WATER_MARK;
 
     @Config(key = ID + ".HttpObjectAggregator.maxContentLength", defaultValue = "65536",
-            desc = "default - 64kb")
+            desc = "The largest request body in bytes, default - 64kb: a larger request is answered with 413 (Request Entity Too Large). 0 = no request body is accepted. "
+                    + "REF284-minor2: must not be negative, a value that Netty rejects fails the load of the cfg file, it used to fail every connection")
     protected volatile int httpObjectAggregatorMaxContentLength = 65536;
 
     //4.1 Netty api
@@ -282,66 +324,76 @@ public class NioConfig extends BootConfig {
     @Config(key = ID + ".multiplexer", defaultValue = "AVAILABLE")
     protected volatile IoMultiplexer multiplexer = IoMultiplexer.AVAILABLE;
 
-    @Config(key = ID + ".httpServerCodec.MaxInitialLineLength", defaultValue = "8192")
+    @Config(key = ID + ".httpServerCodec.MaxInitialLineLength", defaultValue = "8192",
+            desc = "The longest request line (method, URI and version) in bytes, a longer one is rejected. REF284-minor2: must be positive, the load of the cfg file fails otherwise (the server used to start, and close every connection)")
     protected volatile int httpServerCodec_MaxInitialLineLength = 8192;
 
-    @Config(key = ID + ".httpServerCodec.MaxHeaderSize", defaultValue = "8192")
+    @Config(key = ID + ".httpServerCodec.MaxHeaderSize", defaultValue = "8192",
+            desc = "The largest size of all the request headers together in bytes, a larger one is rejected. REF284-minor2: must be positive")
     protected volatile int httpServerCodec_MaxHeaderSize = 8192;
 
-    @Config(key = ID + ".httpServerCodec.MaxChunkSize", defaultValue = "5242880")
+    @Config(key = ID + ".httpServerCodec.MaxChunkSize", defaultValue = "5242880",
+            desc = "The largest chunk of a request body that the HTTP codec hands over in bytes (the request body that is accepted is limited by " + ID + ".HttpObjectAggregator.maxContentLength). REF284-minor2: must be positive")
     protected volatile int httpServerCodec_MaxChunkSize = 5242880;
 
     @ConfigHeader(title = "4.2 Netty Performance - NIO and Biz Executor Pool")
-    @Config(key = ID + ".EventLoopGroup.Acceptor.useVirtualThread", defaultValue = "false")
-    protected volatile boolean nioEventLoopGroupAcceptorUseVirtualThread = false;
     @Config(key = ID + ".EventLoopGroup.AcceptorSize", defaultValue = "0",
-            desc = "AcceptorSize 0 = number of bindings")
+            desc = "AcceptorSize 0 = number of bindings. The acceptor threads are always platform threads (REF284-4). REF284-minor2: must not be negative")
     protected volatile int nioEventLoopGroupAcceptorSize = 0;
 
-    @Config(key = ID + ".EventLoopGroup.Worker.useVirtualThread", defaultValue = "false")
-    protected volatile boolean nioEventLoopGroupWorkerUseVirtualThread = false;
     @Config(key = ID + ".EventLoopGroup.WorkerSize", predefinedValue = "0",
-            desc = "WorkerSize 0 = current computer/VM's available processors x 2 + 1")
+            desc = "WorkerSize 0 = current computer/VM's available processors x 2 + 1. The worker (I/O event loop) threads are always platform threads (REF284-4). REF284-minor2: must not be negative")
     protected volatile int nioEventLoopGroupWorkerSize = BootConstants.CPU_CORE * 2 + 1;
 
-    @Config(key = ID + ".BizExecutor.mode", defaultValue = "VirtualThread",
-            desc = "valid value = VirtualThread (default for Java 21+), CPU, IO and Mixed (default for old Java)\nuse CPU core + 1 when application is CPU bound\n"
-                    + "use CPU core x 2 + 1 when application is I/O bound\n"
-                    + "need to find the best value based on your performance test result when nio.server.BizExecutor.mode=Mixed\n"
-                    + "VirtualThread: every request is processed in its own virtual thread, at most " + ID + ".BizExecutor.MaxSize of them at the same time (REF284-C2)")
+    @Config(key = ID + ".BizExecutor.mode", defaultValue = "VirtualThread", desc = DESC_EXECUTOR_MODE)
     protected volatile ThreadingMode tpeThreadingMode = ThreadingMode.VirtualThread;
 
     @Config(key = ID + ".BizExecutor.CoreSize", predefinedValue = "0",
             desc = "CPU, IO and Mixed: CoreSize 0 = current computer/VM's available processors x 2 + 1\n"
-                    + "VirtualThread: keep 0 (default), the pool starts a virtual thread for a request and has no core threads, no waiting list and no idle thread (REF284-C2: it kept an idle thread for every request for 60 seconds). "
-                    + "A CoreSize above 0 is a classic pool (core threads, a waiting list, MaxSize)")
-    protected volatile int tpeCore = BootConstants.CPU_CORE * 2 + 1;// how many tasks running at the same time
+                    + "VirtualThread: keep 0 (default), it is not used: a virtual thread is started for every request, there are no core threads and no idle thread (REF284-C2: a pool kept an idle thread for every request for 60 seconds, "
+                    + "REF284-4: there is no pool). When MaxSize is 0 and CoreSize is above 0, CoreSize is the limit of the requests that are processed at the same time")
+    protected volatile int tpeCore = 0;// REF284-4: 0 = not set
 
     @Config(key = ID + ".BizExecutor.MaxSize", predefinedValue = "0",
             desc = "CPU, IO and Mixed: MaxSize 0 = current computer/VM's available processors x 2 + 1\n"
-                    + "VirtualThread (with CoreSize 0): the most requests that are processed at the same time, 0 = " + BootConfig.DEFAULT_VIRTUAL_THREAD_MAX_SIZE + ". A request above the limit is rejected at once with 429 Too Many Requests "
+                    + "VirtualThread: the most requests that are processed at the same time (the permits of a Semaphore, the larger of CoreSize and MaxSize), 0 = " + BootConfig.DEFAULT_VIRTUAL_THREAD_MAX_SIZE + ". A request above the limit is rejected at once with 429 Too Many Requests "
                     + "(REF284-C2: there was no limit). Raise it for a service that keeps thousands of requests open at the same time (long polling, slow downstream calls), and watch the memory that they hold")
-    protected volatile int tpeMax = BootConstants.CPU_CORE * 2 + 1;// how many tasks running at the same time
-
-    @Config(key = ID + ".BizExecutor.KeepAliveSec", defaultValue = "60")
-    protected volatile int tpeKeepAliveSeconds = 60;
+    protected volatile int tpeMax = 0;// how many tasks running at the same time
 
     @Config(key = ID + ".BizExecutor.QueueSize", defaultValue = "" + DEFAULT_TPE_QUEUE,
-            desc = "The waiting list size when the pool is full, a request that does not fit in is rejected with 429 Too Many Requests (REF283-V5-08: it was unlimited, Integer.MAX_VALUE, so an overload piled up requests and their bodies in memory). "
-                    + "It is not used when " + ID + ".BizExecutor.mode=VirtualThread (default) and " + ID + ".BizExecutor.CoreSize=0, there is no waiting list: a request above " + ID + ".BizExecutor.MaxSize is rejected. 0 or less = no waiting list")
+            desc = "CPU, IO and Mixed: the waiting list size when the pool is full, a request that does not fit in is rejected with 429 Too Many Requests (REF283-V5-08: it was unlimited, Integer.MAX_VALUE, so an overload piled up requests and their bodies in memory). "
+                    + "0 or less = no waiting list. VirtualThread does not use it (REF284-4: it has no waiting list, a request above " + ID + ".BizExecutor.MaxSize is rejected)")
     protected volatile int tpeQueue = DEFAULT_TPE_QUEUE;// waiting list size when the pool is full
 
-    @Config(key = ID + ".BizExecutor.prestartAllCoreThreads", defaultValue = "false")
-    protected boolean prestartAllCoreThreads = false;
+    @Config(key = ID + ".BizExecutor.KeepAliveSeconds", defaultValue = "60", desc = DESC_EXECUTOR_KEEP_ALIVE)
+    protected volatile int tpeKeepAliveSeconds = 60;
 
-    @Config(key = ID + ".BizExecutor.allowCoreThreadTimeOut", defaultValue = "false")
-    protected boolean allowCoreThreadTimeOut = false;
+    @Config(key = ID + ".BizExecutor.prestartAllCoreThreads", defaultValue = "false", desc = DESC_EXECUTOR_POOL_ONLY)
+    protected boolean tpePrestartAllCoreThreads = false;
+
+    @Config(key = ID + ".BizExecutor.allowCoreThreadTimeOut", defaultValue = "false", desc = DESC_EXECUTOR_POOL_ONLY)
+    protected boolean tpeAllowCoreThreadTimeOut = false;
+
+    @Config(key = ID + ".BizExecutor.RejectedRetryAfterSeconds", defaultValue = "" + DEFAULT_REJECTED_RETRY_AFTER_SECONDS,
+            desc = "REF284-4: the Retry-After header (seconds) of the 429 Too Many Requests answer to a request that the business executor rejects because it is at its limit (VirtualThread: " + ID + ".BizExecutor.MaxSize, "
+                    + "the other modes: the pool and its waiting list are full). 0 or less = no Retry-After header")
+    protected volatile int tpeRejectedRetryAfterSeconds = DEFAULT_REJECTED_RETRY_AFTER_SECONDS;
+
+    @Config(key = ID + ".BizExecutor.RejectedCloseConnection", defaultValue = "false",
+            desc = "REF284-4: true = overload protection, the connection is closed after the 429 answer: the client has to reconnect, so it also has to pass " + ID + ".MaxConnections and the TLS handshake again, "
+                    + "false = a keep-alive connection stays open after the 429 answer (a reconnect costs the overloaded server more than the 429 does). A connection that is not keep-alive is always closed")
+    protected volatile boolean tpeRejectedCloseConnection = false;
 
     //4.2 Netty Performance - NIO and Biz Executor Pool
-    protected ThreadPoolExecutor tpe = null;
+    protected ExecutorService tpe = null; // REF284-4: a BoundedVirtualThreadExecutor (VirtualThread), or a ThreadPoolExecutor of platform threads
 
     @Config(key = ID + ".BizExecutor.bizTimeoutWarnThresholdMs", defaultValue = "5000")
     protected volatile long bizTimeoutWarnThresholdMs = 5000L;
+
+    @Config(key = ID + ".BizExecutor.TaskTimeoutSeconds", defaultValue = "" + DEFAULT_TASK_TIMEOUT_SECONDS,
+            desc = DESC_EXECUTOR_TASK_TIMEOUT + ". The task is the processing of a request: a request that ends with an exception after the limit is answered 504 Gateway Timeout (the log of it is a warning, "
+                    + "and no alert is e-mailed for every one of them). " + ID + ".BizExecutor.bizTimeoutWarnThresholdMs only raises the level of the log of a slow request, it does not interrupt anything")
+    protected volatile int tpeTaskTimeoutSeconds = DEFAULT_TASK_TIMEOUT_SECONDS;
 
     //4.3 Netty Channel Handler
     @ConfigHeader(title = "4.3 Netty Channel Handler")
@@ -358,18 +410,21 @@ public class NioConfig extends BootConfig {
 
     @Config(key = ID + ".HttpRequestReadMinBytesPerSecond", defaultValue = "" + DEFAULT_HTTP_REQUEST_READ_MIN_BYTES_PER_SECOND,
             desc = "REF283-V6-04: the minimum speed of a client that sends a request, in bytes per second (see " + ID + ".HttpRequestReadTimeoutSeconds): the time to receive a request is extended by one second for this number of bytes. "
+                    + "REF284-R3Minor7: the bytes of the head of a request, then the content of its body (the chunk sizes, the chunk extensions and the trailers of a chunked body do not count). "
                     + "0 = the time is not extended: a request, an upload too, has to be received within the time")
     protected volatile int httpRequestReadMinBytesPerSecond = DEFAULT_HTTP_REQUEST_READ_MIN_BYTES_PER_SECOND;
 
     @Config(key = ID + ".ResponseWriteTimeoutSeconds", defaultValue = "" + DEFAULT_RESPONSE_WRITE_TIMEOUT_SECONDS,
-            desc = "REF284-C3: the time a client has to read what the server writes to it (a response, a chunk of a file, a WebSocket message): a connection whose client has not taken a write after this time is closed. "
-                    + "The time is extended by one second for every " + ID + ".ResponseWriteMinBytesPerSecond bytes of the write, so a client that reads at least that fast (a large response) is never cut. "
+            desc = "REF284-C3: the time a client has to start reading what the server writes to it (a response, a chunk of a file, a WebSocket message): while the server has something that the client has not taken, the client has this time "
+                    + "first (once, it is the grace period), then it has to take at least " + ID + ".ResponseWriteMinBytesPerSecond bytes for every second, a client that reads slower than that is closed, one that reads nothing after this time. "
                     + ID + ".HttpIdleTimeoutSeconds does not close a client that reads a few bytes every few seconds (slow read): it makes progress. 0 = no limit (not recommended). It also applies to WebSocket connections")
     protected volatile int responseWriteTimeoutSeconds = DEFAULT_RESPONSE_WRITE_TIMEOUT_SECONDS;
 
     @Config(key = ID + ".ResponseWriteMinBytesPerSecond", defaultValue = "" + DEFAULT_RESPONSE_WRITE_MIN_BYTES_PER_SECOND,
-            desc = "REF284-C3: the minimum speed of a client that reads, in bytes per second (see " + ID + ".ResponseWriteTimeoutSeconds): the time to take a write is extended by one second for this number of bytes. "
-                    + "0 = the time is not extended: a write has to be taken within the time")
+            desc = "REF284-C3: the minimum speed of a client that reads, in bytes per second (see " + ID + ".ResponseWriteTimeoutSeconds): the client has to take what the server wrote to it, from the moment that it did not take a write at once, "
+                    + "by the time + bytes / this speed, otherwise the connection is closed. It does not depend on the size of the response: a client that reads at least this fast is never cut, however large the response is. "
+                    + "A large write is written in pieces of 8 to 64 KB to see the progress of the client. "
+                    + "0 = no minimum speed: every write has to be taken within the time (a client that reads a large response slowly is cut)")
     protected volatile int responseWriteMinBytesPerSecond = DEFAULT_RESPONSE_WRITE_MIN_BYTES_PER_SECOND;
 
     @Config(key = ID + ".HttpPipeliningMaxQueued", defaultValue = "" + DEFAULT_HTTP_PIPELINING_MAX_QUEUED,
@@ -377,6 +432,13 @@ public class NioConfig extends BootConfig {
                     + "The requests that arrive before the response of the previous one is written wait, this is the most that wait: a client that sends more is closed. 0 = no pipelining: such a client is closed. "
                     + "The connection stops reading while requests wait")
     protected volatile int httpPipeliningMaxQueued = DEFAULT_HTTP_PIPELINING_MAX_QUEUED;
+
+    @Config(key = ID + ".HandlerExecutor.Size", defaultValue = "" + DEFAULT_HANDLER_EXECUTOR_SIZE,
+            desc = "REF284-M1: the number of single-thread executors (virtual threads when " + ID + ".BizExecutor.mode=VirtualThread) on which the handlers that the application registers with "
+                    + "@Service(type = ChannelHandlerType.FileUpload) and ChannelHandlerType.Business run, so that what they do (the disk, a database, a virus scan, a directory service) does not stop the other connections of the event loop. "
+                    + "All the handlers of a connection run on the same one, in order. 0 = they run on the event loop of the channel (before REF284-M1 they all did, a handler that blocks then stops every connection of its event loop). "
+                    + "A call that blocks still delays the connections that share its executor, so the more of them, the fewer connections are delayed. A connection whose executor is far behind is not read until it has caught up. Restart required on change")
+    protected volatile int handlerExecutorSize = DEFAULT_HANDLER_EXECUTOR_SIZE;
 
     @Config(key = ID + ".ReaderIdleSeconds", defaultValue = "0",
             desc = "rec Idle enabled only when value > 0: a connection that did not receive any byte for this time is closed, even when its request is still being processed. It is meant for the heartbeat of non-HTTP socket clients, use "
@@ -415,6 +477,22 @@ public class NioConfig extends BootConfig {
     @Config(key = ID + ".WebSocket.STOMP.subprotocol", defaultValue = "v10.stomp, v11.stomp, v12.stomp")
     protected volatile String webSocketStompSubprotocol = "v10.stomp, v11.stomp, v12.stomp";
 
+    @Config(key = ID + ".WebSocket.IdleTimeoutSeconds", defaultValue = "" + DEFAULT_WEBSOCKET_IDLE_TIMEOUT_SECONDS,
+            desc = "REF284-M6: a WebSocket connection that has received nothing (no message, no Pong) for this time is closed (status 1001). The server sends a Ping when it has written nothing for half of this time, "
+                    + "and a WebSocket peer answers it with a Pong by itself (browsers and the libraries do). It used to be that nothing closed a WebSocket whose peer was gone without a close until the TCP keep-alive of the "
+                    + "kernel did (2 hours by default). 0 = never (not recommended)")
+    protected volatile int webSocketIdleTimeoutSeconds = DEFAULT_WEBSOCKET_IDLE_TIMEOUT_SECONDS;
+
+    @Config(key = ID + ".WebSocket.MaxLifetimeSeconds", defaultValue = "0",
+            desc = "REF284-M6: the longest time a WebSocket connection stays open, then it is closed (status 1001) and the client connects again with a new one-time token, so what the caller may do is checked again: "
+                    + "the WebSocket of a caller that logged out, or whose token was revoked or expired, is not open for ever. 0 = no limit (default)")
+    protected volatile int webSocketMaxLifetimeSeconds = 0;
+
+    @Config(key = ID + ".WebSocket.MaxConnectionsPerUser", defaultValue = "" + DEFAULT_WEBSOCKET_MAX_CONNECTIONS_PER_USER,
+            desc = "REF284-M6: the most WebSocket connections that one caller may have open at the same time, a handshake above it is answered 429 (its one-time token is used up). A logged-in user could get one-time tokens "
+                    + "and open connections until the server ran out of file descriptors. 0 = unlimited. A caller that has no id and no uid is not counted")
+    protected volatile int webSocketMaxConnectionsPerUser = DEFAULT_WEBSOCKET_MAX_CONNECTIONS_PER_USER;
+
     // 4.4. Request/Response
     @ConfigHeader(title = "4.4. Request/Response ")
     @Config(key = ID + ".JAX-RS.deserialization.CaseInsensitive", defaultValue = "false")
@@ -439,6 +517,8 @@ public class NioConfig extends BootConfig {
 
     @Config(key = ID + ".default.response.Charset", desc = "Accept-Charset header is deprecated and no longer used by modern browsers,\nservers often default to a widely compatible encoding UTF-8 (for English/French only, like Canada set it to ISO-8859-1) or the resource's default encoding for better user experience.", defaultValue = "UTF-8")
     protected Charset defaultResponseCharset = StandardCharsets.UTF_8;
+
+    // REF284-R3M1: 4.5 Graceful shutdown (nio.server.Shutdown.DelaySeconds, nio.server.Shutdown.TimeoutSeconds) is in boot.conf now, for every server of the process: shutdown.DelaySeconds, shutdown.TimeoutSeconds
 
     //5. IO Communication logging filter
     @ConfigHeader(title = "5. IO Communication logging filter")
@@ -517,6 +597,21 @@ public class NioConfig extends BootConfig {
     @Config(key = ID + ".webserver.tempupload", defaultValue = "temp/upload")
     protected volatile String tempUpload = "temp/upload";
 
+    @Config(key = ID + ".webserver.upload.MaxConcurrent", defaultValue = "" + DEFAULT_UPLOAD_MAX_CONCURRENT,
+            desc = "REF284-M8: the most uploads (multipart requests of a BootHttpFileUploadHandler) that are in progress at the same time, all the connections together. Every one of them holds a file in "
+                    + ID + ".webserver.tempupload, of up to the size that the application allows for the caller, so this is also the most disk that the uploads can take. An upload above the limit is answered 429. 0 = unlimited")
+    protected volatile int uploadMaxConcurrent = DEFAULT_UPLOAD_MAX_CONCURRENT;
+
+    @Config(key = ID + ".webserver.upload.MaxConcurrentPerCaller", defaultValue = "" + DEFAULT_UPLOAD_MAX_CONCURRENT_PER_CALLER,
+            desc = "REF284-R3Minor7: the most uploads in progress of one caller (its tenant and its uid, the caller that BootHttpFileUploadHandler.authenticate gives), within " + ID
+                    + ".webserver.upload.MaxConcurrent: one caller can not take all the places (an upload keeps its place as long as it sends, however slowly). An upload above the limit is answered 429. 0 = unlimited")
+    protected volatile int uploadMaxConcurrentPerCaller = DEFAULT_UPLOAD_MAX_CONCURRENT_PER_CALLER;
+
+    @Config(key = ID + ".webserver.upload.MaxAttributeBytes", defaultValue = "" + DEFAULT_UPLOAD_MAX_ATTRIBUTE_BYTES,
+            desc = "REF284-M8: the largest value of a form field of an upload (a part of the multipart request that is not the file), in bytes: a larger one is answered 413 at once. "
+                    + "Only the file was measured, and the values of the form fields are read into the memory of the server, up to the size that the caller may upload. 0 = unlimited")
+    protected volatile long uploadMaxAttributeBytes = DEFAULT_UPLOAD_MAX_ATTRIBUTE_BYTES;
+
     protected volatile boolean downloadMode;
     protected volatile File rootFolder;
 
@@ -587,17 +682,9 @@ public class NioConfig extends BootConfig {
             throw new IllegalStateException("NioConfig with TLS is enabled by assigning TLS protocols, but " + KEY_kmf_key + " for TLS/SSL configuration is not properly configured");
         }
 
-        // pre-compile regexes for whitelist and blacklist
-        if (callerAddressFilterWhitelist != null) {
-            for (String regex : callerAddressFilterWhitelist) {
-                SecurityUtil.matches("", regex);
-            }
-        }
-        if (callerAddressFilterBlacklist != null) {
-            for (String regex : callerAddressFilterBlacklist) {
-                SecurityUtil.matches("", regex);
-            }
-        }
+        // REF284-R3Minor4: the entries of the caller address filter are parsed here, once: an IP address, a network, a host name or regex:<pattern> (it must match the whole address). They were texts that were
+        // all compared as they are and as a regex, found anywhere in the address in the blacklist: the entry 1.2.3.4 blocked 11.2.3.4
+        loadCallerAddressRules(isReal);
         if (requestFilterWhitelist != null) {
             for (String regex : requestFilterWhitelist) {
                 SecurityUtil.matches("", regex);
@@ -614,10 +701,10 @@ public class NioConfig extends BootConfig {
         } else {
             if (defaultRequiredHealthChecks.size() == 1) {
                 String requiredHealthCheck = defaultRequiredHealthChecks.iterator().next();
-              /*if (requiredHealthCheck.equalsIgnoreCase(HealthMonitor.EmptyHealthCheckPolicy.REQUIRE_NONE.name())) {
-                  emptyHealthCheckPolicy = HealthMonitor.EmptyHealthCheckPolicy.REQUIRE_NONE;
-                  defaultRequiredHealthChecks = null;
-              } else */
+               /*if (requiredHealthCheck.equalsIgnoreCase(HealthMonitor.EmptyHealthCheckPolicy.REQUIRE_NONE.name())) {
+                   emptyHealthCheckPolicy = HealthMonitor.EmptyHealthCheckPolicy.REQUIRE_NONE;
+                   defaultRequiredHealthChecks = null;
+               } else */
                 if (requiredHealthCheck.equalsIgnoreCase(HealthMonitor.EmptyHealthCheckPolicy.REQUIRE_ALL.name())) {
                     emptyHealthCheckPolicy = HealthMonitor.EmptyHealthCheckPolicy.REQUIRE_ALL;
                     defaultRequiredHealthChecks = null;
@@ -637,6 +724,9 @@ public class NioConfig extends BootConfig {
         serverDefaultResponseHeaders = parseDefaultResponseHeaders(props);
 
         //4.2 Netty Performance
+        if (nioEventLoopGroupAcceptorSize < 0 || nioEventLoopGroupWorkerSize < 0) { // REF284-minor2: checked before the zeros are replaced by the defaults
+            throw new IllegalArgumentException(ID + ".EventLoopGroup.AcceptorSize and " + ID + ".EventLoopGroup.WorkerSize must not be negative (0 = the default): " + nioEventLoopGroupAcceptorSize + ", " + nioEventLoopGroupWorkerSize);
+        }
         if (nioEventLoopGroupAcceptorSize < 1) {
             nioEventLoopGroupAcceptorSize = bindingAddresses.size();
         }
@@ -644,9 +734,10 @@ public class NioConfig extends BootConfig {
             nioEventLoopGroupWorkerSize = CPU_CORE * 2 + 1;
         }
 
-        tpe = buildThreadPoolExecutor(tpe, "Netty-HTTP.Biz", tpeThreadingMode,
+        tpe = buildExecutor(tpe, "Netty-HTTP.Biz", tpeThreadingMode, // REF284-4
                 tpeCore, tpeMax, tpeQueue, tpeKeepAliveSeconds, null,
-                prestartAllCoreThreads, allowCoreThreadTimeOut, false);
+                tpePrestartAllCoreThreads, tpeAllowCoreThreadTimeOut, false);
+        applyTaskTimeout(tpe, ID + ".BizExecutor.TaskTimeoutSeconds", tpeTaskTimeoutSeconds, tpeThreadingMode); // REF284-NM1
         // REF283-V5-08
         if (httpIdleTimeoutSeconds < 0) {
             throw new IllegalArgumentException(ID + ".HttpIdleTimeoutSeconds must not be negative: " + httpIdleTimeoutSeconds);
@@ -668,6 +759,21 @@ public class NioConfig extends BootConfig {
         if (soWriteBufferLowWaterMark < 1 || soWriteBufferHighWaterMark < soWriteBufferLowWaterMark) {
             throw new IllegalArgumentException(ID + ".socket.WRITE_BUFFER_LOW_WATER_MARK must be positive and not above " + ID + ".socket.WRITE_BUFFER_HIGH_WATER_MARK: " + soWriteBufferLowWaterMark + ", " + soWriteBufferHighWaterMark);
         }
+        // REF284-minor2: a value that Netty rejects fails the load, with the name of the key. It used to start the server and fail every connection (an exception in initChannel: the codec and the aggregator are built for each connection),
+        // or, for a socket option, to log a warning for every connection that it is set on
+        if (httpServerCodec_MaxInitialLineLength < 1 || httpServerCodec_MaxHeaderSize < 1 || httpServerCodec_MaxChunkSize < 1) {
+            throw new IllegalArgumentException(ID + ".httpServerCodec.MaxInitialLineLength, " + ID + ".httpServerCodec.MaxHeaderSize and " + ID + ".httpServerCodec.MaxChunkSize must be positive: "
+                    + httpServerCodec_MaxInitialLineLength + ", " + httpServerCodec_MaxHeaderSize + ", " + httpServerCodec_MaxChunkSize);
+        }
+        if (httpObjectAggregatorMaxContentLength < 0) {
+            throw new IllegalArgumentException(ID + ".HttpObjectAggregator.maxContentLength must not be negative: " + httpObjectAggregatorMaxContentLength);
+        }
+        if (soBacklog < 0 || soRcvBuf < 1 || soSndBuf < 1) {
+            throw new IllegalArgumentException(ID + ".socket.SO_BACKLOG must not be negative, " + ID + ".socket.SO_RCVBUF and " + ID + ".socket.SO_SNDBUF must be positive: " + soBacklog + ", " + soRcvBuf + ", " + soSndBuf);
+        }
+        if (tlsSessionTimeoutSeconds < 0) {
+            throw new IllegalArgumentException(ID + ".ssl.SessionTimeoutSeconds must not be negative (0 = the default of the SSL library): " + tlsSessionTimeoutSeconds);
+        }
         // REF284-M3
         if (httpPipeliningMaxQueued < 0) {
             throw new IllegalArgumentException(ID + ".HttpPipeliningMaxQueued must not be negative: " + httpPipeliningMaxQueued);
@@ -679,14 +785,31 @@ public class NioConfig extends BootConfig {
             warnAfterLoad("SECURITY WARNING: {}.MaxConnections=0: the number of connections is unlimited, a client that opens connections without sending anything uses up the file descriptors and the memory of the server", ID);
         }
         if (sslHandshakeTimeoutSeconds < 0 || sslHandshakeExecutorSize < 0) {
-            throw new IllegalArgumentException(ID + ".ssl.HandshakeTimeout.second and " + ID + ".ssl.HandshakeExecutor.Size must not be negative: " + sslHandshakeTimeoutSeconds + ", " + sslHandshakeExecutorSize);
+            throw new IllegalArgumentException(ID + ".ssl.HandshakeTimeoutSeconds and " + ID + ".ssl.HandshakeExecutor.Size must not be negative: " + sslHandshakeTimeoutSeconds + ", " + sslHandshakeExecutorSize);
         } else if (sslHandshakeTimeoutSeconds == 0 && isTLSEnabled()) {
-            warnAfterLoad("SECURITY WARNING: {}.ssl.HandshakeTimeout.second=0: a client that does not finish the TLS handshake keeps its connection for ever", ID);
+            warnAfterLoad("SECURITY WARNING: {}.ssl.HandshakeTimeoutSeconds=0: a client that does not finish the TLS handshake keeps its connection for ever", ID);
+        }
+        // REF284-M1, REF284-M8
+        if (handlerExecutorSize < 0) {
+            throw new IllegalArgumentException(ID + ".HandlerExecutor.Size must not be negative: " + handlerExecutorSize);
+        }
+        // REF284-M6
+        if (webSocketIdleTimeoutSeconds < 0 || webSocketMaxLifetimeSeconds < 0 || webSocketMaxConnectionsPerUser < 0) {
+            throw new IllegalArgumentException(ID + ".WebSocket.IdleTimeoutSeconds, " + ID + ".WebSocket.MaxLifetimeSeconds and " + ID + ".WebSocket.MaxConnectionsPerUser must not be negative: "
+                    + webSocketIdleTimeoutSeconds + ", " + webSocketMaxLifetimeSeconds + ", " + webSocketMaxConnectionsPerUser);
+        } else if (webSocketIdleTimeoutSeconds == 0) {
+            warnAfterLoad("SECURITY WARNING: {}.WebSocket.IdleTimeoutSeconds=0: a WebSocket whose peer is gone without a close is never closed by the server", ID);
+        }
+        if (uploadMaxConcurrent < 0 || uploadMaxAttributeBytes < 0 || uploadMaxConcurrentPerCaller < 0) {
+            throw new IllegalArgumentException(ID + ".webserver.upload.MaxConcurrent, " + ID + ".webserver.upload.MaxAttributeBytes and " + ID + ".webserver.upload.MaxConcurrentPerCaller must not be negative: "
+                    + uploadMaxConcurrent + ", " + uploadMaxAttributeBytes + ", " + uploadMaxConcurrentPerCaller);
+        } else if (uploadMaxConcurrent == 0) {
+            warnAfterLoad("SECURITY WARNING: {}.webserver.upload.MaxConcurrent=0: the number of uploads in progress is unlimited, each of them holds a file on the disk, of up to the size that the application allows", ID);
         }
         if (tpeQueue == Integer.MAX_VALUE && tpeThreadingMode != ThreadingMode.VirtualThread) {
             warnAfterLoad("SECURITY WARNING: {}.BizExecutor.QueueSize is unlimited: an overload piles up requests in memory instead of rejecting them with 429", ID);
         }
-        if (tpeThreadingMode == ThreadingMode.VirtualThread && tpeCore < 1 && tpeMax >= Integer.MAX_VALUE) { // REF284-C2
+        if (tpeThreadingMode == ThreadingMode.VirtualThread && virtualThreadLimit(tpeCore, tpeMax) >= Integer.MAX_VALUE) { // REF284-C2, REF284-4
             warnAfterLoad("SECURITY WARNING: {}.BizExecutor.MaxSize is unlimited: an overload starts a virtual thread (and holds a request, its body and its response) for every request instead of rejecting them with 429", ID);
         }
         BeanUtil.init(jsonParserTimeZone, deserializationFailOnUnknownProperties, deserializationCaseInsensitive, serializationPretty, serializationIgnoreEmptyArray, serializationIgnoreNull, showRefInServiceError);
@@ -730,7 +853,11 @@ public class NioConfig extends BootConfig {
         return tlsProtocols != null && tlsProtocols.length > 0;
     }
 
-    public ThreadPoolExecutor getBizExecutor() {
+    /**
+     * REF284-4: the executor of the requests: a {@link org.summerboot.jexpress.util.concurrent.BoundedVirtualThreadExecutor} for the mode VirtualThread, a {@link java.util.concurrent.ThreadPoolExecutor} for CPU, IO and
+     * Mixed. It was a {@code ThreadPoolExecutor} in every mode: the numbers of it are {@link org.summerboot.jexpress.util.concurrent.ExecutorStatus#of}.
+     */
+    public ExecutorService getBizExecutor() {
         return tpe;
     }
 
@@ -773,6 +900,27 @@ public class NioConfig extends BootConfig {
         return webSocketStompSubprotocol;
     }
 
+    /**
+     * REF284-M6: no message for this time closes a WebSocket connection, 0 = never
+     */
+    public int getWebSocketIdleTimeoutSeconds() {
+        return webSocketIdleTimeoutSeconds;
+    }
+
+    /**
+     * REF284-M6: the longest age of a WebSocket connection, 0 = no limit
+     */
+    public int getWebSocketMaxLifetimeSeconds() {
+        return webSocketMaxLifetimeSeconds;
+    }
+
+    /**
+     * REF284-M6: the most WebSocket connections of one caller, 0 = unlimited
+     */
+    public int getWebSocketMaxConnectionsPerUser() {
+        return webSocketMaxConnectionsPerUser;
+    }
+
     public List<InetSocketAddress> getBindingAddresses() {
         return bindingAddresses;
     }
@@ -781,8 +929,8 @@ public class NioConfig extends BootConfig {
         return autoStart;
     }
 
-    public int getIdleThresholdSecond() {
-        return idleThresholdSecond;
+    public int getIdleThresholdSeconds() {
+        return idleThresholdSeconds;
     }
 
     public Set<String> getDefaultRequiredHealthChecks() {
@@ -834,7 +982,7 @@ public class NioConfig extends BootConfig {
     }
 
     public GeoIpUtil.CallerAddressFilterOption getCallerAddressFilterOption() {
-        return CallerAddressFilterOption;
+        return callerAddressFilterOption;
     }
 
     public Set<String> getCallerAddressFilterWhitelist() {
@@ -843,6 +991,50 @@ public class NioConfig extends BootConfig {
 
     public Set<String> getCallerAddressFilterBlacklist() {
         return callerAddressFilterBlacklist;
+    }
+
+    /**
+     * REF284-R3Minor4
+     *
+     * @return the entries of {@code nio.server.filter.CallerAddress.Whitelist}, {@link CallerAddressRules#NONE} when there is none
+     */
+    public CallerAddressRules getCallerAddressFilterWhitelistRules() {
+        return callerAddressFilterWhitelistRules;
+    }
+
+    /**
+     * REF284-R3Minor4
+     *
+     * @return the entries of {@code nio.server.filter.CallerAddress.Blacklist}, {@link CallerAddressRules#NONE} when there is none
+     */
+    public CallerAddressRules getCallerAddressFilterBlacklistRules() {
+        return callerAddressFilterBlacklistRules;
+    }
+
+    /**
+     * REF284-R3Minor4: parses the entries of the caller address filter, the configuration is refused when one is not valid
+     */
+    private void loadCallerAddressRules(boolean isReal) {
+        final String whitelistKey = ID + ".filter.CallerAddress.Whitelist";
+        final String blacklistKey = ID + ".filter.CallerAddress.Blacklist";
+        final String optionKey = ID + ".filter.CallerAddress.option";
+        CallerAddressRules whitelistRules = CallerAddressRules.parse(whitelistKey, callerAddressFilterWhitelist);
+        CallerAddressRules blacklistRules = CallerAddressRules.parse(blacklistKey, callerAddressFilterBlacklist);
+        whitelistRules.requireLookup(whitelistKey, optionKey, callerAddressFilterOption);
+        blacklistRules.requireLookup(blacklistKey, optionKey, callerAddressFilterOption);
+        callerAddressFilterWhitelistRules = whitelistRules;
+        callerAddressFilterBlacklistRules = blacklistRules;
+        if (isReal) {
+            logCallerAddressRules(whitelistKey, whitelistRules);
+            logCallerAddressRules(blacklistKey, blacklistRules);
+        }
+    }
+
+    private void logCallerAddressRules(String key, CallerAddressRules rules) {
+        if (!rules.isEmpty()) {
+            infoAfterLoad("{}: {}", key, rules.summary());
+            debugAfterLoad(key + ": " + rules);
+        }
     }
 
     public Set<String> getRequestFilterWhitelist() {
@@ -855,6 +1047,13 @@ public class NioConfig extends BootConfig {
 
     public boolean isSoReuseAddr() {
         return soReuseAddr;
+    }
+
+    /**
+     * REF284-minor5: false (default), a second instance can not listen on the address and port of the first one
+     */
+    public boolean isSoReusePort() {
+        return soReusePort;
     }
 
     public boolean isSoKeepAlive() {
@@ -908,10 +1107,6 @@ public class NioConfig extends BootConfig {
         return soWriteBufferHighWaterMark;
     }
 
-    public int getSoConnectionTimeoutSeconds() {
-        return soConnectionTimeoutSeconds;
-    }
-
     public int getSoBacklog() {
         return soBacklog;
     }
@@ -948,16 +1143,8 @@ public class NioConfig extends BootConfig {
         return nioEventLoopGroupAcceptorSize;
     }
 
-    public boolean isNioEventLoopGroupAcceptorUseVirtualThread() {
-        return nioEventLoopGroupAcceptorUseVirtualThread;
-    }
-
     public int getNioEventLoopGroupWorkerSize() {
         return nioEventLoopGroupWorkerSize;
-    }
-
-    public boolean isNioEventLoopGroupWorkerUseVirtualThread() {
-        return nioEventLoopGroupWorkerUseVirtualThread;
     }
 
     public ThreadingMode getTpeThreadingMode() {
@@ -980,12 +1167,33 @@ public class NioConfig extends BootConfig {
         return tpeKeepAliveSeconds;
     }
 
-    public boolean isPrestartAllCoreThreads() {
-        return prestartAllCoreThreads;
+    /**
+     * REF284-NM1: the longest time that a request may be processed (VirtualThread only), 0 = no limit
+     */
+    public int getTpeTaskTimeoutSeconds() {
+        return tpeTaskTimeoutSeconds;
     }
 
-    public boolean isAllowCoreThreadTimeOut() {
-        return allowCoreThreadTimeOut;
+    /**
+     * REF284-4: the Retry-After (seconds) of the 429 answer of a request that the business executor rejected, 0 or less = none
+     */
+    public int getTpeRejectedRetryAfterSeconds() {
+        return tpeRejectedRetryAfterSeconds;
+    }
+
+    /**
+     * REF284-4: true = the connection is closed after the 429 answer of a request that the business executor rejected
+     */
+    public boolean isTpeRejectedCloseConnection() {
+        return tpeRejectedCloseConnection;
+    }
+
+    public boolean isTpePrestartAllCoreThreads() {
+        return tpePrestartAllCoreThreads;
+    }
+
+    public boolean isTpeAllowCoreThreadTimeOut() {
+        return tpeAllowCoreThreadTimeOut;
     }
 
     public long getBizTimeoutWarnThresholdMs() {
@@ -1019,7 +1227,7 @@ public class NioConfig extends BootConfig {
     }
 
     /**
-     * REF284-C3: 0 = the time of a write is not extended
+     * REF284-C3: 0 = no minimum speed, a write has to be taken within {@link #getResponseWriteTimeoutSeconds()}
      */
     public int getResponseWriteMinBytesPerSecond() {
         return responseWriteMinBytesPerSecond;
@@ -1030,6 +1238,13 @@ public class NioConfig extends BootConfig {
      */
     public int getHttpPipeliningMaxQueued() {
         return httpPipeliningMaxQueued;
+    }
+
+    /**
+     * REF284-M1: the number of executors for the handlers of the application, 0 = the event loop
+     */
+    public int getHandlerExecutorSize() {
+        return handlerExecutorSize;
     }
 
     public int getWriterIdleSeconds() {
@@ -1155,4 +1370,26 @@ public class NioConfig extends BootConfig {
     public String getTempUploadDir() {
         return tempUploadDir;
     }
+
+    /**
+     * REF284-M8: the most uploads in progress at the same time, 0 = unlimited
+     */
+    public int getUploadMaxConcurrent() {
+        return uploadMaxConcurrent;
+    }
+
+    /**
+     * REF284-R3Minor7: the most uploads in progress of one caller, 0 = unlimited
+     */
+    public int getUploadMaxConcurrentPerCaller() {
+        return uploadMaxConcurrentPerCaller;
+    }
+
+    /**
+     * REF284-M8: the largest value of a form field of an upload, in bytes, 0 = unlimited
+     */
+    public long getUploadMaxAttributeBytes() {
+        return uploadMaxAttributeBytes;
+    }
 }
+

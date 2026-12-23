@@ -52,4 +52,3 @@ public class AbortPolicyWithReport extends ThreadPoolExecutor.AbortPolicy {
         throw new RejectedExecutionException(threadName + " rejected a task: max=" + tpe.getMaximumPoolSize() + ", isShutdown=" + tpe.isShutdown());
     }
 }
-

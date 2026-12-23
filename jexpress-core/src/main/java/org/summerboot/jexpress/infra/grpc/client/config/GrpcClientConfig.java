@@ -22,6 +22,7 @@ import io.grpc.NameResolverProvider;
 import io.grpc.NameResolverRegistry;
 import io.grpc.netty.shaded.io.grpc.netty.GrpcSslContexts;
 import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder;
+import io.grpc.netty.shaded.io.netty.channel.EventLoopGroup;
 import io.grpc.netty.shaded.io.netty.channel.MultiThreadIoEventLoopGroup;
 import io.grpc.netty.shaded.io.netty.channel.epoll.EpollDomainSocketChannel;
 import io.grpc.netty.shaded.io.netty.channel.epoll.EpollIoHandler;
@@ -35,6 +36,7 @@ import org.summerboot.jexpress.annotation.config.Config;
 import org.summerboot.jexpress.annotation.config.ConfigHeader;
 import org.summerboot.jexpress.boot.config.BootConfig;
 import org.summerboot.jexpress.boot.config.ConfigUtil;
+import org.summerboot.jexpress.boot.lifecycle.app.ShutdownCoordinator;
 import org.summerboot.jexpress.infra.grpc.client.BootLoadBalancerProvider;
 import org.summerboot.jexpress.infra.grpc.client.GrpcClient;
 import org.summerboot.jexpress.security.ssl.SslUtil;
@@ -46,12 +48,18 @@ import java.io.File;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashSet;
+import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 /**
  * @author Changski Tie Zheng Zhang 张铁铮, 魏泽北, 杜旺财, 杜富贵
@@ -127,8 +135,8 @@ abstract public class GrpcClientConfig extends BootConfig {
 
     protected volatile NameResolverProvider nameResolverProvider;
 
-    @Config(key = ID + ".idleEventMonitor.threshold.second", defaultValue = "60", desc = "Idle timeout threshold in seconds before triggering an idle event (GrpcClient.onIdle(IdleEventMonitor idleEventMonitor)). Developers must manually call GrpcClient.resetIdleTimer(...) upon outgoing gRPC requests to reset the idle timer.")
-    protected volatile int idleThresholdSecond = 60;
+    @Config(key = ID + ".idleEventMonitor.thresholdSeconds", defaultValue = "60", desc = "Idle timeout threshold in seconds before triggering an idle event (GrpcClient.onIdle(IdleEventMonitor idleEventMonitor)). Developers must manually call GrpcClient.resetIdleTimer(...) upon outgoing gRPC requests to reset the idle timer.")
+    protected volatile int idleThresholdSeconds = 60;
     @Config(key = ID + ".idleEventMonitor.name", defaultValue = "GrpcClient")
     protected volatile String idleEventMonitorName = "GrpcClient";
 
@@ -162,7 +170,7 @@ abstract public class GrpcClientConfig extends BootConfig {
     @Config(key = KEY_kmf_key, StorePwdKey = KEY_kmf_StorePwdKey, AliasKey = KEY_kmf_AliasKey, AliasPwdKey = KEY_kmf_AliasPwdKey,
             desc = DESC_KMF_CLIENT,
             callbackMethodName4Dump = "generateTemplate_keystore")
-    //@JsonIgnore
+    @JsonIgnore // REF284-NM4: it was commented out, the dump had the 4.7 KB of the properties of the JSSE provider in it
     protected volatile KeyManagerFactory kmf;
 
     protected void generateTemplate_keystore(StringBuilder sb, Properties currentValues) {
@@ -235,21 +243,114 @@ abstract public class GrpcClientConfig extends BootConfig {
         createIfNotExist(FILENAME_SRC_TRUSTSTORE, FILENAME_TRUSTSTORE_4CLIENT);
     }
 
-    protected static int priority = 0;
+    /**
+     * REF284-R3Minor2: the scheme of the load balancing of every config file that uses one, and the file. gRPC takes the provider that was registered first for a scheme: two config files with the same scheme (the
+     * default is grpc) sent the calls of both to the servers of one of them, and a reload of that one turned them to the other
+     */
+    private static final Map<String, String> LOAD_BALANCING_SCHEMES = new ConcurrentHashMap<>();
+
+    /**
+     * REF284-R3Minor2: the scheme that this config file uses in {@link #LOAD_BALANCING_SCHEMES}, and the name of the file there
+     */
+    @JsonIgnore
+    private volatile String usedScheme;
+    @JsonIgnore
+    private volatile String usedSchemeBy;
+
+    /**
+     * REF284-R3Minor2: the scheme of the load balancing of this config file, and its provider: another config file can use the scheme (an application that is started again in the same JVM, a test)
+     */
+    @Override
+    public void shutdown() {
+        String scheme = usedScheme;
+        if (scheme != null) {
+            LOAD_BALANCING_SCHEMES.remove(scheme, usedSchemeBy);
+            usedScheme = null;
+        }
+        NameResolverProvider provider = nameResolverProvider;
+        if (provider != null) {
+            NameResolverRegistry.getDefaultRegistry().deregister(provider);
+            nameResolverProvider = null;
+        }
+    }
+
+    /**
+     * REF284-R3Minor2: the name of the shutdown of the event loops of the unix:// channels, in the RESOURCES phase of the shutdown of the process (after the channels, closed in the CLIENTS phase)
+     */
+    public static final String UDS_EVENT_LOOP_GROUP_SHUTDOWN = "gRPC client unix domain socket EventLoopGroup";
+
+    /**
+     * REF284-R3Minor2: builds the event loops of the unix:// channels (epoll, Linux only); a test gives another one
+     */
+    static Supplier<EventLoopGroup> udsEventLoopGroupFactory = () -> new MultiThreadIoEventLoopGroup(EpollIoHandler.newFactory());
+
+    private static EventLoopGroup udsEventLoopGroup; // guarded by GrpcClientConfig.class
+
+    /**
+     * REF284-R3Minor2: the event loops of the unix:// channels of all the gRPC clients of the JVM, created for the first one. It was a group for every load of a config (and every call of
+     * {@link #initNettyChannelBuilder}) that nobody shut down: gRPC does not shut down a group that it is given, and each of its 2 x CPU event loops opens 3 file descriptors (epoll, eventfd, timerfd) when it is
+     * created
+     *
+     * @return the group, a new one when the one before was shut down
+     */
+    protected static synchronized EventLoopGroup udsEventLoopGroup() {
+        EventLoopGroup group = udsEventLoopGroup;
+        if (group == null || group.isShuttingDown()) {
+            group = udsEventLoopGroupFactory.get();
+            udsEventLoopGroup = group;
+            final EventLoopGroup registered = group;
+            ShutdownCoordinator.JVM.register(ShutdownCoordinator.Phase.RESOURCES, UDS_EVENT_LOOP_GROUP_SHUTDOWN,
+                    timeLeftMillis -> registered.shutdownGracefully(0, Math.max(1, timeLeftMillis), TimeUnit.MILLISECONDS).await(Math.max(1, timeLeftMillis)));
+        }
+        return group;
+    }
+
+    /**
+     * REF284-R3Minor2: shuts the event loops of the unix:// channels down at once, the next unix:// channel gets new ones (a test)
+     */
+    static synchronized void shutdownUdsEventLoopGroup() {
+        EventLoopGroup group = udsEventLoopGroup;
+        udsEventLoopGroup = null;
+        if (group != null) {
+            group.shutdownGracefully(0, 0, TimeUnit.MILLISECONDS);
+        }
+    }
 
     @Override
     protected void loadCustomizedConfigs(File cfgFile, boolean isReal, ConfigUtil helper, Properties props) throws IOException {
+        // REF284-R3Minor2: a scheme of the load balancing that another config file uses fails the load, also the check of the file on a temporary instance before a reload
+        final String file = cfgFile == null ? getClass().getName() + "@" + Integer.toHexString(System.identityHashCode(this)) : cfgFile.getAbsolutePath();
+        final String scheme = loadBalancingServers == null || loadBalancingServers.isEmpty() || loadBalancingTargetScheme == null ? null : loadBalancingTargetScheme.toLowerCase(Locale.ROOT);
+        if (scheme != null) {
+            String other = isReal ? LOAD_BALANCING_SCHEMES.putIfAbsent(scheme, file) : LOAD_BALANCING_SCHEMES.get(scheme);
+            if (other != null && !other.equals(file)) {
+                helper.addError(ID + ".LoadBalancing.scheme=" + loadBalancingTargetScheme + " is used by " + other + " too: every config file of a gRPC client needs a scheme of its own, gRPC would send the calls of "
+                        + "both to the servers of one of them", null);
+                return;
+            }
+        }
         if (!isReal) {
             return;
         }
+        String previousScheme = usedScheme;
+        if (previousScheme != null && !previousScheme.equals(scheme)) {
+            LOAD_BALANCING_SCHEMES.remove(previousScheme, usedSchemeBy);
+        }
+        usedScheme = scheme;
+        usedSchemeBy = file;
         NameResolverRegistry nameResolverRegistry = NameResolverRegistry.getDefaultRegistry();// Use singleton instance in new API to replace deprecated channelBuilder.nameResolverFactory(new nameResolverRegistry().asFactory());
-        if (nameResolverProvider != null) {
-            nameResolverRegistry.deregister(nameResolverProvider);
+        // REF284-R3Minor2: the provider of the servers of this load, none without servers. The field kept the provider of the load before (it is not a @Config field): a reload that removed the servers registered
+        // it again (initNettyChannelBuilder), and the channel went on with the servers that were removed, the target url was not used until a restart.
+        // The priority is 0 (BootLoadBalancerProvider.priority()): it was a counter of the loads, not used
+        NameResolverProvider previous = nameResolverProvider;
+        NameResolverProvider next = loadBalancingServers == null || loadBalancingServers.isEmpty() ? null : new BootLoadBalancerProvider(loadBalancingTargetScheme, 0, loadBalancingServers);
+        if (previous != null) {
+            nameResolverRegistry.deregister(previous);
         }
-        if (loadBalancingServers != null && !loadBalancingServers.isEmpty()) {
-            nameResolverProvider = new BootLoadBalancerProvider(loadBalancingTargetScheme, ++priority, loadBalancingServers);
-            nameResolverRegistry.register(nameResolverProvider);
+        if (next != null) {
+            nameResolverRegistry.register(next);
         }
+        nameResolverProvider = next;
         if (tmf == null && defaultTrustStore == DefaultTrustStore.TrustAll) { // ignore Server Certificate
             // REF283-3.P0
             warnAfterLoad("SECURITY WARNING: {}.ssl.TrustStore.Default=TrustAll disables server certificate verification (MITM risk), use JDK or a truststore in production", ID); // REF283-17
@@ -259,9 +360,7 @@ abstract public class GrpcClientConfig extends BootConfig {
         channelBuilder = initNettyChannelBuilder(nameResolverProvider, loadBalancingPolicy.getValue(), uri, kmf, tmf, overrideAuthority, ciphers, sslProvider, tlsGroups, tlsProtocols);
 
         overrideDefaultConfig(channelBuilder);
-        for (GrpcClient listener : listeners) {
-            listener.updateChannelBuilder(channelBuilder);
-        }
+        updateListeners(channelBuilder);
     }
 
     public void overrideDefaultConfig(NettyChannelBuilder nettyChannelBuilder) {
@@ -314,11 +413,12 @@ abstract public class GrpcClientConfig extends BootConfig {
         //nettyChannelBuilder.initialFlowControlWindow(NettyChannelBuilder.DEFAULT_FLOW_CONTROL_WINDOW);
     }
 
-    @Override
-    public void shutdown() {
-    }
-
-    private Set<GrpcClient> listeners = new HashSet<>();
+    /**
+     * REF284-R3Minor2: the clients that a reload tells, weak (a client that the application dropped is not kept for ever) and safe for the threads (a client is created while a reload tells the others). It was a
+     * HashSet: the clients stayed, and one created during a reload failed it with a ConcurrentModificationException
+     */
+    @JsonIgnore
+    private final Set<GrpcClient> listeners = Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
 
     public void addConfigUpdateListener(GrpcClient listener) {
         if (listener == null) {
@@ -332,6 +432,24 @@ abstract public class GrpcClientConfig extends BootConfig {
             return;
         }
         listeners.remove(listener);
+    }
+
+    /**
+     * REF284-R3Minor2: tells the clients the new settings, each on its own: a client that fails (its stubs can not be built) is logged, the others get them. The exception left the reload, the clients after it kept
+     * the old settings
+     */
+    protected void updateListeners(NettyChannelBuilder newChannelBuilder) {
+        List<GrpcClient> clients;
+        synchronized (listeners) {
+            clients = new ArrayList<>(listeners);
+        }
+        for (GrpcClient client : clients) {
+            try {
+                client.updateChannelBuilder(newChannelBuilder);
+            } catch (RuntimeException ex) {
+                warnAfterLoad("a gRPC client of {} failed to connect with the new settings: {}", name(), ex.toString());
+            }
+        }
     }
 
     /**
@@ -378,7 +496,7 @@ abstract public class GrpcClientConfig extends BootConfig {
             switch (uri.getScheme()) {
                 case "unix": //https://github.com/grpc/grpc-java/issues/1539
                     channelBuilder = NettyChannelBuilder.forAddress(new DomainSocketAddress(uri.getPath()))
-                            .eventLoopGroup(new MultiThreadIoEventLoopGroup(EpollIoHandler.newFactory()))
+                            .eventLoopGroup(udsEventLoopGroup()) // REF284-R3Minor2: it was a new group for every call, that nobody shut down
                             .channelType(EpollDomainSocketChannel.class);
                     break;
                 default:
@@ -433,8 +551,8 @@ abstract public class GrpcClientConfig extends BootConfig {
         return nameResolverProvider;
     }
 
-    public int getIdleThresholdSecond() {
-        return idleThresholdSecond;
+    public int getIdleThresholdSeconds() {
+        return idleThresholdSeconds;
     }
 
     public String getIdleEventMonitorName() {
@@ -527,9 +645,5 @@ abstract public class GrpcClientConfig extends BootConfig {
 
     public Long getRetryBufferSize() {
         return retryBufferSize;
-    }
-
-    public static int getPriority() {
-        return priority;
     }
 }

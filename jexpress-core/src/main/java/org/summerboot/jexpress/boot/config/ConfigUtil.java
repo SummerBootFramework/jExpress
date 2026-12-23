@@ -25,6 +25,7 @@ import org.summerboot.jexpress.annotation.config.ConfigFilename;
 import org.summerboot.jexpress.boot.BackOffice;
 import org.summerboot.jexpress.boot.BootConstants;
 import org.summerboot.jexpress.boot.lifecycle.app.AppLifecycleListener;
+import org.summerboot.jexpress.boot.lifecycle.app.ShutdownCoordinator;
 import org.summerboot.jexpress.security.EncryptionUtil;
 import org.summerboot.jexpress.security.ssl.SslUtil;
 import org.summerboot.jexpress.util.concurrent.Timeout;
@@ -201,20 +202,23 @@ public class ConfigUtil {
         log.debug(() -> cfg.info());
         cfgUpdateTasks.put(configFile, () -> {
             Throwable cause = null;
-            if (cfgListener != null) {
-                cfgListener.onConfigChangeBefore(configFile, cfg);
-            }
-            log.warn(I18n.info.cfgChangedBefore.format(defaultRB, cfg.info()));
             try {
+                // REF284-NM3: the listener is code of the application and info() serializes the config, they were outside of the try: an exception of them ended the thread that watches the config files
+                if (cfgListener != null) {
+                    cfgListener.onConfigChangeBefore(configFile, cfg);
+                }
+                log.warn(I18n.info.cfgChangedBefore.format(defaultRB, cfg.info()));
                 //ConfigurationMonitor.cfgMonitor.stop();
-                updatePasswords(configFile, null, true);
+                if (updatePasswords(configFile, null, true) > 0) {
+                    ConfigurationMonitor.cfgMonitor.ignoreOwnWrite(configFile); // REF284-NM3: the file has a new version, it is the one that is loaded below
+                }
                 //ConfigurationMonitor.cfgMonitor.start();
                 JExpressConfig temp = cfg.temp();
                 if (temp != null) {
                     temp.load(configFile, false);// try it first on a temp vo to avoid bad CFG file damage the current settings
                 }
                 cfg.load(configFile, true);
-            } catch (Exception ex) {
+            } catch (Throwable ex) { // REF284-NM3: it was Exception, the listener below was told that an Error was a success
                 cause = ex;
                 log.error(configFile, ex);
             } finally {
@@ -224,12 +228,8 @@ public class ConfigUtil {
                 }
             }
         });
-        Runtime.getRuntime().addShutdownHook(
-                new Thread(() -> {
-                    cfg.shutdown();
-                    System.out.println(Thread.currentThread().getName() + ": shutdown - done!");
-                }, "ShutdownHook." + cfg.name())
-        );
+        // REF284-R3M1: the RESOURCES phase of the shutdown of the process, after the servers drained (it was a hook of its own, that released the database, Redis and the executors of the servers while they drained)
+        ShutdownCoordinator.JVM.register(ShutdownCoordinator.Phase.RESOURCES, "config " + cfg.name() + " (" + configFile.getName() + ")", timeLeftMillis -> cfg.shutdown());
         return updated;
     }
 

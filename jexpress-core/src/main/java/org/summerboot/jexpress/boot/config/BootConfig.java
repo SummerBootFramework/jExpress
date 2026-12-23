@@ -29,6 +29,7 @@ import org.summerboot.jexpress.boot.BootConstants;
 import org.summerboot.jexpress.infra.netty.util.AbortPolicyWithReport;
 import org.summerboot.jexpress.security.EncryptionUtil;
 import org.summerboot.jexpress.security.ssl.SslUtil;
+import org.summerboot.jexpress.util.concurrent.BoundedVirtualThreadExecutor;
 import org.summerboot.jexpress.util.concurrent.EmptyBlockingQueue;
 import org.summerboot.jexpress.util.concurrent.NamedDefaultThreadFactory;
 import org.summerboot.jexpress.util.lang.BeanUtil;
@@ -61,9 +62,9 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionHandler;
-import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -122,8 +123,10 @@ public abstract class BootConfig implements JExpressConfig {
 
     protected boolean generateTemplate = false;
 
+    @JsonIgnore // REF284-NM4: the raw keys and values of the file (the ENC ciphertexts, and the keys that no field wraps) are not in info(): it is in the logs and in the e-mails of a reload
     protected final Properties props = new Properties();
 
+    @JsonIgnore // REF284-NM4: the same properties, they were in info() twice, as "props" and as "properties"
     public Properties getProperties() {
         return props;
     }
@@ -181,7 +184,11 @@ public abstract class BootConfig implements JExpressConfig {
 
     @Override
     public String info() {
-        return BeanUtil.toJson(this, true, false);
+        try {
+            return BeanUtil.toJson(this, true, false);
+        } catch (RuntimeException ex) { // REF284-NM3: the text is for the logs and the e-mails of a reload: a config that can not be shown must not fail the reload (RedisConfig.info() does the same)
+            return getClass().getSimpleName() + ": the config can not be shown: " + ex;
+        }
     }
 
     protected void createIfNotExist(String srcFileName, String destFileName) {
@@ -301,10 +308,28 @@ public abstract class BootConfig implements JExpressConfig {
      * so use this (not logger) from loadCustomizedConfigs: the message is logged once the logging is initialized.
      */
     protected void warnAfterLoad(String message, Object... params) {
+        deferredLog().warn(message, params);
+    }
+
+    /**
+     * REF284-R3Minor4: the same as {@link #warnAfterLoad}, at the info level
+     */
+    protected void infoAfterLoad(String message, Object... params) {
+        deferredLog().info(message, params);
+    }
+
+    /**
+     * REF284-R3Minor4: the same as {@link #warnAfterLoad}, at the debug level
+     */
+    protected void debugAfterLoad(Object message) {
+        deferredLog().debug(message);
+    }
+
+    private DeferredLog deferredLog() {
         if (deferredLog == null) {
             deferredLog = DeferredLog.of(getClass());
         }
-        deferredLog.warn(message, params);
+        return deferredLog;
     }
 
     protected abstract void loadCustomizedConfigs(File cfgFile, boolean isReal, ConfigUtil helper, Properties props) throws Exception;
@@ -323,7 +348,7 @@ public abstract class BootConfig implements JExpressConfig {
                 return;
             }
             boolean isSpecifiedInCfgFile = props.containsKey(annotationKey);
-            if (isSpecifiedInCfgFile) {// 2. empty cfg value as null
+            if (isSpecifiedInCfgFile) {// 2. empty cfg value as null 
                 Object nullValue = ReflectionUtil.toStandardJavaType(null, false, field.getType(), false, false, null);
                 field.set(this, nullValue);
                 return;
@@ -438,18 +463,18 @@ public abstract class BootConfig implements JExpressConfig {
     }
 
     public static String generateTemplate(Class configClass, Properties currentConfig, List<String> currentContentLines, String BR) {
-       /*final Map<String, String> configMap;
-       if (currentContentLines == null) {
-           configMap = Map.of();
-       } else {
-           configMap = currentContentLines.stream()
-                   .filter(line -> line.contains("="))
-                   .collect(Collectors.toMap(
-                           line -> line.split("=")[0].trim(), // Key
-                           line -> line.split("=")[1].trim(), // Value
-                           (existing, replacement) -> existing // 遇到重复Key保留第一个
-                   ));
-       }*/
+        /*final Map<String, String> configMap;
+        if (currentContentLines == null) {
+            configMap = Map.of();
+        } else {
+            configMap = currentContentLines.stream()
+                    .filter(line -> line.contains("="))
+                    .collect(Collectors.toMap(
+                            line -> line.split("=")[0].trim(), // Key
+                            line -> line.split("=")[1].trim(), // Value
+                            (existing, replacement) -> existing // 遇到重复Key保留第一个
+                    ));
+        }*/
 
         Object objectInstance = null;
         if (JExpressConfig.class.isAssignableFrom(configClass)) {
@@ -659,20 +684,19 @@ public abstract class BootConfig implements JExpressConfig {
                         i++;
                     }
                 }
-               /*if (hasDesc) {
-                   sb.append(BR);
-               }*/
+                /*if (hasDesc) {
+                    sb.append(BR);
+                }*/
             }
         }
 
         return hasConfig ? sb.substring(BR.length() * 2) : sb.toString();
     }
 
-
-   /*protected String getCurrentValue(String key, Properties currentValues, String defaultValue) {
-       String value = currentValues == null ? null : currentValues.getProperty(key);
-       return key + "=" + (value == null ? defaultValue : value) + BootConstant.BR;
-   }*/
+    /*protected String getCurrentValue(String key, Properties currentValues, String defaultValue) {
+        String value = currentValues == null ? null : currentValues.getProperty(key);
+        return key + "=" + (value == null ? defaultValue : value) + BootConstant.BR;
+    }*/
 
     protected static void preserveCommentedoutConfigurationItem(List<String> lines, String target, StringBuilder sb, String BR) {
         if (lines == null || lines.size() == 0) {
@@ -753,52 +777,178 @@ public abstract class BootConfig implements JExpressConfig {
         VirtualThread, CPU, IO, Mixed
     }
 
-    public static ThreadPoolExecutor buildThreadPoolExecutor(String tpeName) {
-        return buildThreadPoolExecutor(null, tpeName, ThreadingMode.VirtualThread, 0, 0, Integer.MAX_VALUE, 60, null, false, true, false);
-    }
+    /**
+     * REF284-4: the description of the {@code mode} key of an executor ({@code nio.server.BizExecutor.mode}, {@code gRpc.server.BizExecutor.mode}, {@code backoffice.executor.mode},
+     * {@code HttpClient.responseCallback.executor.mode}). The executors have the same keys ({@code mode}, {@code CoreSize}, {@code MaxSize}, {@code QueueSize}, {@code KeepAliveSeconds},
+     * {@code prestartAllCoreThreads}, {@code allowCoreThreadTimeOut}), so they have the same words.
+     */
+    protected static final String DESC_EXECUTOR_MODE = "valid value = VirtualThread (default), CPU, IO and Mixed\n"
+            + "VirtualThread: every task runs in its own virtual thread, nothing is pooled, a Semaphore limits how many of them run at the same time (the larger of CoreSize and MaxSize permits), "
+            + "QueueSize, KeepAliveSeconds, prestartAllCoreThreads and allowCoreThreadTimeOut are not used (REF284-C2, REF284-4)\n"
+            + "CPU: a thread pool of platform threads, processors + 1 of them, for CPU bound tasks\n"
+            + "IO: a thread pool of platform threads, processors x 2 + 1 of them, for I/O bound tasks\n"
+            + "Mixed: a thread pool of platform threads, CoreSize and MaxSize are yours to set (0 = processors x 2 + 1), find the best values with a performance test";
 
-    public static ThreadPoolExecutor buildThreadPoolExecutor(String tpeName, ThreadingMode threadingMode, int core, int max, int queue, long keepAliveSec) {
-        return buildThreadPoolExecutor(null, tpeName, threadingMode, core, max, queue, keepAliveSec, null, false, false, false);
+    /**
+     * REF284-4: the description of the {@code KeepAliveSeconds} key of an executor
+     */
+    protected static final String DESC_EXECUTOR_KEEP_ALIVE = "CPU, IO and Mixed only: how long an idle thread of the pool waits for a task. VirtualThread does not use it, a virtual thread ends with its task (REF284-4)";
+
+    /**
+     * REF284-4: the description of the keys {@code prestartAllCoreThreads} and {@code allowCoreThreadTimeOut} of an executor
+     */
+    protected static final String DESC_EXECUTOR_POOL_ONLY = "CPU, IO and Mixed only. VirtualThread does not use it (REF284-4)";
+
+    /**
+     * REF284-NM1: the default of the key {@code TaskTimeoutSeconds} of the executor of a server
+     */
+    public static final int DEFAULT_TASK_TIMEOUT_SECONDS = 120;
+
+    /**
+     * REF284-NM1: the description of the key {@code TaskTimeoutSeconds} of the executor of a server ({@code nio.server.BizExecutor.TaskTimeoutSeconds}, {@code gRpc.server.BizExecutor.TaskTimeoutSeconds}),
+     * the description of a server adds what it does with the task that is cut short
+     */
+    protected static final String DESC_EXECUTOR_TASK_TIMEOUT = "VirtualThread only, the other modes do not use it. REF284-NM1: the longest time that a task may run, counted from the moment it starts. "
+            + "A task that runs for longer has its thread interrupted (again every second until the task ends: a library may clear the interrupt), which sets free a call that waits on a socket, a sleep, a lock or a Future: "
+            + "the task ends with an exception. Before, a task that never returned (a dependency that does not answer: an LDAP server, a database, an HTTP service that is called without a timeout) kept its virtual thread "
+            + "and its permit for ever, and when all the permits (MaxSize) were kept, every request was rejected while nothing was overloaded. Code that never looks at the interrupt (a loop) keeps its permit. "
+            + "0 = no limit (a SECURITY WARNING is logged). Raise it for a service that has tasks that really run longer (a report). A reload applies the new value to the tasks that run under a limit too";
+
+    /**
+     * REF284-NM1: checks the limit of the time of a task and gives it to the executor of a server.
+     *
+     * @param executor the executor that {@link #buildExecutor} returned, only a {@link BoundedVirtualThreadExecutor} (VirtualThread) has the limit
+     * @param key      the key of the limit, for the messages
+     */
+    protected void applyTaskTimeout(ExecutorService executor, String key, int seconds, ThreadingMode mode) {
+        if (seconds < 0) {
+            throw new IllegalArgumentException(key + " must not be negative (0 = no limit): " + seconds);
+        }
+        if (seconds == 0 && mode == ThreadingMode.VirtualThread) {
+            warnAfterLoad("SECURITY WARNING: {}=0: a task that never ends (a dependency that does not answer) keeps its permit for ever, when all the permits are kept every request is rejected", key);
+        }
+        if (executor instanceof BoundedVirtualThreadExecutor virtualThreads) {
+            virtualThreads.setTaskTimeout(seconds, TimeUnit.SECONDS);
+        }
     }
 
     /**
-     * @param core VirtualThread mode with a core size less than 1 (the default, 0) is a pool of one virtual thread per task, see REF284-C2 below: it has no core threads, no waiting list and no idle
-     *             thread, and runs at most {@code max} tasks at the same time ({@link #DEFAULT_VIRTUAL_THREAD_MAX_SIZE} if max is less than 1), a task above that limit is rejected
-     *             ({@link java.util.concurrent.RejectedExecutionException}, 429 for an HTTP request). The queue size and the keep alive time are not used by it.
+     * REF284-4: the executor of the tasks of a server ({@code nio.server.BizExecutor.*}, {@code gRpc.server.BizExecutor.*}, ...), what a mode of {@link ThreadingMode} means:
+     * <ul>
+     * <li>{@code VirtualThread} (the default): a {@link BoundedVirtualThreadExecutor}, one virtual thread for every task and a {@link java.util.concurrent.Semaphore} that limits how many of them run at the same time:
+     * {@code max(core, max)} permits ({@link #DEFAULT_VIRTUAL_THREAD_MAX_SIZE} if both are less than 1, see {@link #virtualThreadLimit}). Nothing is pooled, so the queue size, the keep alive time, the rejection
+     * handler, {@code prestartAllCoreThreads} and {@code allowCoreThreadTimeOut} are not used by it.</li>
+     * <li>{@code CPU}, {@code IO}, {@code Mixed}: a {@link ThreadPoolExecutor} of platform threads, see {@link #buildThreadPoolExecutor}.</li>
+     * </ul>
+     * A reload ({@code current} is the executor that the last load built): a virtual thread executor gets its new limit, the tasks that run are not touched; a mode that changes builds the new executor and shuts the old
+     * one down (it finishes what it runs), except for {@code isSingleton}: a server holds that executor, it can not be replaced while the server runs, so it stays (the caller warns that a restart is needed).
+     * A task above the limit of a virtual thread executor is rejected ({@link java.util.concurrent.RejectedExecutionException}, 429 for an HTTP request).
      */
-    public static ThreadPoolExecutor buildThreadPoolExecutor(ThreadPoolExecutor tpe, String tpeName, ThreadingMode threadingMode,
-                                                             int core, int max, int queue, long keepAliveSec, RejectedExecutionHandler rejectedExecutionHandler,
-                                                             boolean prestartAllCoreThreads, boolean allowCoreThreadTimeOut, boolean isSingleton) {
-        boolean useVirtualThread = false;
-        boolean threadPerTask = false;
-        switch (threadingMode) {
-            case VirtualThread -> { // Java 21+ only
-                useVirtualThread = true;
-                if (core < 1) {
-                    // REF284-C2: it was core = Integer.MAX_VALUE with allowCoreThreadTimeOut: ThreadPoolExecutor starts a new worker for every task while it has fewer workers than the core size, and never reuses an
-                    // idle one, so every request left an idle virtual thread behind for the keep alive time (60 s): 5 000 requests per second held 300 000 of them, and there was no limit of the tasks that run at the same time
-                    // (the waiting list and the 429 of REF283-V5-08 were never reached). Now: no core threads, a SynchronousQueue (a task is handed to a waiting worker or gets a new virtual thread), a worker that has
-                    // no more task ends at once (keep alive 0), and the maximum size is a real limit.
-                    threadPerTask = true;
-                    core = 0;
-                    if (max < 1) {
-                        max = DEFAULT_VIRTUAL_THREAD_MAX_SIZE;
-                    }
-                    queue = 0;
-                    keepAliveSec = 0;
-                    prestartAllCoreThreads = false;
-                    allowCoreThreadTimeOut = false;
-                } else {
-                    if (max < 1) {
-                        max = Integer.MAX_VALUE;
-                    }
-                    if (max < core) {
-                        //helper.addError("BizExecutor.MaxSize should not less than BizExecutor.CoreSize");
-                        max = core;
-                    }
-                }
+    public static ExecutorService buildExecutor(ExecutorService current, String tpeName, ThreadingMode threadingMode,
+                                                int core, int max, int queue, long keepAliveSeconds, RejectedExecutionHandler rejectedExecutionHandler,
+                                                boolean prestartAllCoreThreads, boolean allowCoreThreadTimeOut, boolean isSingleton) {
+        return buildExecutor(current, tpeName, threadingMode, core, max, queue, keepAliveSeconds, rejectedExecutionHandler, prestartAllCoreThreads, allowCoreThreadTimeOut, isSingleton, BoundedVirtualThreadExecutor.Overflow.REJECT);
+    }
+
+    /**
+     * @param overflow what a virtual thread executor does with a task above its limit: reject it (a server: its caller must not wait), or let it wait for a permit (the tasks that must not be lost)
+     */
+    public static ExecutorService buildExecutor(ExecutorService current, String tpeName, ThreadingMode threadingMode,
+                                                int core, int max, int queue, long keepAliveSeconds, RejectedExecutionHandler rejectedExecutionHandler,
+                                                boolean prestartAllCoreThreads, boolean allowCoreThreadTimeOut, boolean isSingleton, BoundedVirtualThreadExecutor.Overflow overflow) {
+        return buildExecutor(current, tpeName, threadingMode, core, max, queue, keepAliveSeconds, rejectedExecutionHandler, prestartAllCoreThreads, allowCoreThreadTimeOut, isSingleton, overflow, true);
+    }
+
+    /**
+     * @param shutdownReplaced REF284-R3Minor2: false, an executor that is replaced (the mode changed, the queue of a thread pool changed) is not shut down: the caller shuts it down when what uses it is done with
+     *                         it (the HTTP client: the JDK aborts a client whose executor rejects a task, its requests in progress fail)
+     */
+    public static ExecutorService buildExecutor(ExecutorService current, String tpeName, ThreadingMode threadingMode,
+                                                int core, int max, int queue, long keepAliveSeconds, RejectedExecutionHandler rejectedExecutionHandler,
+                                                boolean prestartAllCoreThreads, boolean allowCoreThreadTimeOut, boolean isSingleton, BoundedVirtualThreadExecutor.Overflow overflow,
+                                                boolean shutdownReplaced) {
+        final boolean virtual = ThreadingMode.VirtualThread.equals(threadingMode);
+        final boolean currentIsRunning = current != null && !current.isShutdown();
+        if (currentIsRunning && isSingleton && virtual != (current instanceof BoundedVirtualThreadExecutor)) {
+            return current;
+        }
+        ExecutorService built;
+        if (virtual) {
+            final int limit = virtualThreadLimit(core, max);
+            if (currentIsRunning && current instanceof BoundedVirtualThreadExecutor vt && vt.getOverflow() == overflow) {
+                vt.setMaxConcurrency(limit);
+                return vt;
             }
-            case Mixed/*, VirtualThread*/ -> {// manual config is required when it is mixed
+            built = new BoundedVirtualThreadExecutor(tpeName, limit, overflow);
+        } else {
+            ThreadPoolExecutor reusable = currentIsRunning && current instanceof ThreadPoolExecutor tpe ? tpe : null;
+            built = buildThreadPoolExecutor(reusable, tpeName, threadingMode, core, max, queue, keepAliveSeconds, rejectedExecutionHandler, prestartAllCoreThreads, allowCoreThreadTimeOut, isSingleton,
+                    shutdownReplaced);
+            if (built == current) {
+                return built;
+            }
+        }
+        if (shutdownReplaced && currentIsRunning && current != built && !current.isShutdown()) {
+            current.shutdown();
+        }
+        return built;
+    }
+
+    public static ExecutorService buildExecutor(String tpeName) {
+        return buildExecutor(null, tpeName, ThreadingMode.VirtualThread, 0, 0, 0, 0, null, false, false, false);
+    }
+
+    public static ExecutorService buildExecutor(String tpeName, ThreadingMode threadingMode, int core, int max, int queue, long keepAliveSeconds) {
+        return buildExecutor(null, tpeName, threadingMode, core, max, queue, keepAliveSeconds, null, false, false, false);
+    }
+
+    /**
+     * REF284-4: the most tasks that a virtual thread executor runs at the same time: the larger of the core size and the maximum size of the configuration (the limit that a thread pool would have had), and
+     * {@link #DEFAULT_VIRTUAL_THREAD_MAX_SIZE} when neither is set (0).
+     */
+    public static int virtualThreadLimit(int core, int max) {
+        int limit = Math.max(core, max);
+        return limit < 1 ? DEFAULT_VIRTUAL_THREAD_MAX_SIZE : limit;
+    }
+
+    /**
+     * REF284-5: stops an executor that a configuration owns, when it still runs: what runs is finished, nothing new is accepted ({@link ExecutorService#shutdown()}). It is said on the console, the logs may be stopped
+     * already when the JVM exits.
+     *
+     * @param what     what the executor is, for the message
+     * @param executor null, or stopped already: nothing is done
+     */
+    protected static void shutdownExecutor(String what, ExecutorService executor) {
+        if (executor != null && !executor.isShutdown()) {
+            System.out.println(Thread.currentThread().getName() + ": shutdown " + what + ": " + executor);
+            executor.shutdown();
+        }
+    }
+
+    /**
+     * REF284-4: a thread pool of platform threads, for the modes CPU, IO and Mixed. A virtual thread is not pooled: {@code ThreadingMode.VirtualThread} is an
+     * {@link IllegalArgumentException} here, build it with {@link #buildExecutor} (a thread pool that is given the factory of virtual threads keeps idle threads behind, and needs a queue, a keep alive time and
+     * three sizes to say what one number says: how many tasks run at the same time).
+     */
+    public static ThreadPoolExecutor buildThreadPoolExecutor(String tpeName, ThreadingMode threadingMode, int core, int max, int queue, long keepAliveSeconds) {
+        return buildThreadPoolExecutor(null, tpeName, threadingMode, core, max, queue, keepAliveSeconds, null, false, false, false);
+    }
+
+    public static ThreadPoolExecutor buildThreadPoolExecutor(ThreadPoolExecutor tpe, String tpeName, ThreadingMode threadingMode,
+                                                             int core, int max, int queue, long keepAliveSeconds, RejectedExecutionHandler rejectedExecutionHandler,
+                                                             boolean prestartAllCoreThreads, boolean allowCoreThreadTimeOut, boolean isSingleton) {
+        return buildThreadPoolExecutor(tpe, tpeName, threadingMode, core, max, queue, keepAliveSeconds, rejectedExecutionHandler, prestartAllCoreThreads, allowCoreThreadTimeOut, isSingleton, true);
+    }
+
+    /**
+     * @param shutdownReplaced REF284-R3Minor2: false, the pool that a new one replaces (its queue changed) is not shut down, see {@link #buildExecutor}
+     */
+    private static ThreadPoolExecutor buildThreadPoolExecutor(ThreadPoolExecutor tpe, String tpeName, ThreadingMode threadingMode,
+                                                              int core, int max, int queue, long keepAliveSeconds, RejectedExecutionHandler rejectedExecutionHandler,
+                                                              boolean prestartAllCoreThreads, boolean allowCoreThreadTimeOut, boolean isSingleton, boolean shutdownReplaced) {
+        switch (threadingMode) {
+            case VirtualThread -> throw new IllegalArgumentException("ThreadingMode.VirtualThread is not a thread pool, use BootConfig.buildExecutor: " + tpeName);
+            case Mixed -> {// manual config is required when it is mixed
                 if (core < 1) {
                     core = CPU_CORE * 2 + 1;
                 }
@@ -823,22 +973,22 @@ public abstract class BootConfig implements JExpressConfig {
         boolean isQueueChanged = false;
         if (tpe != null && !isSingleton) {
             int currentQueue = tpe.getQueue().size() + tpe.getQueue().remainingCapacity();
-            isQueueChanged = currentQueue != queue || (tpe.getQueue() instanceof SynchronousQueue) != threadPerTask;
+            isQueueChanged = currentQueue != queue;
         }
 
         if (tpe == null || isQueueChanged) {
             //backup old
             ThreadPoolExecutor old = tpe;
             //create new
-            ThreadFactory factory = NamedDefaultThreadFactory.build(tpeName, useVirtualThread);
-            BlockingQueue<Runnable> workQueue = threadPerTask ? new SynchronousQueue<>() : queue > 0 ? new LinkedBlockingQueue<>(queue) : new EmptyBlockingQueue();
+            ThreadFactory factory = NamedDefaultThreadFactory.build(tpeName, false);
+            BlockingQueue<Runnable> workQueue = queue > 0 ? new LinkedBlockingQueue<>(queue) : new EmptyBlockingQueue();
             if (rejectedExecutionHandler == null) {
                 rejectedExecutionHandler = new AbortPolicyWithReport(tpeName);
             }
-            tpe = new ThreadPoolExecutor(core, max, keepAliveSec, TimeUnit.SECONDS, workQueue,
+            tpe = new ThreadPoolExecutor(core, max, keepAliveSeconds, TimeUnit.SECONDS, workQueue,
                     factory, rejectedExecutionHandler);//.DiscardOldestPolicy()
             // then shotdown old tpe
-            if (old != null) {
+            if (old != null && shutdownReplaced) {
                 old.shutdown();
             }
         }
@@ -853,8 +1003,8 @@ public abstract class BootConfig implements JExpressConfig {
             tpe.setMaximumPoolSize(max);
         }
 
-        tpe.allowCoreThreadTimeOut(false); // REF284-C2: a keep alive time of 0 (the pool of a virtual thread per task) is only allowed while the core threads do not time out
-        tpe.setKeepAliveTime(keepAliveSec, TimeUnit.SECONDS);
+        tpe.allowCoreThreadTimeOut(false); // a keep alive time of 0 is only allowed while the core threads do not time out
+        tpe.setKeepAliveTime(keepAliveSeconds, TimeUnit.SECONDS);
         if (prestartAllCoreThreads) {
             tpe.prestartAllCoreThreads();
         }

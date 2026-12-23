@@ -68,6 +68,11 @@ public class AuthConfig extends BootConfig {
      */
     public static final String DEFAULT_LDAP_PASSWORD_ALGORITHM = BackOffice.agent.getAlgorithmPasswordDigest();
 
+    // REF284-NM1: the defaults of ldap.connect.timeout.seconds, ldap.read.timeout.seconds and ldap.maxConcurrent (constants: LdapAgent uses them without loading this class)
+    public static final int DEFAULT_LDAP_CONNECT_TIMEOUT_SECONDS = 5;
+    public static final int DEFAULT_LDAP_READ_TIMEOUT_SECONDS = 10;
+    public static final int DEFAULT_LDAP_MAX_CONCURRENT = 200;
+
     public static final AuthConfig cfg = new AuthConfig();
 
     private volatile JwtAgent jwtAgent = JwtAgentFactory.create(JwtAgentFactory.DEFAULT);
@@ -87,10 +92,6 @@ public class AuthConfig extends BootConfig {
         AuthConfig current = cfg;//AuthConfig.instance(AuthConfig.class);
         temp.addDeclareRoles(current.getDeclareRoles());
         return temp;
-    }
-
-    @Override
-    public void shutdown() {
     }
 
     //1.1 LDAP settings
@@ -128,6 +129,25 @@ public class AuthConfig extends BootConfig {
 
     @Config(key = "ldap.schema.TenantGroup.ou")
     protected volatile String ldapSchemaTenantGroupOU;
+
+    // REF284-NM1
+    @Config(key = "ldap.connect.timeout.seconds", defaultValue = "" + DEFAULT_LDAP_CONNECT_TIMEOUT_SECONDS,
+            desc = "REF284-NM1: the time that the connection to the directory server may take (com.sun.jndi.ldap.connect.timeout: the TCP connection, and the answer to the bind of the connection), 0 = no limit (SECURITY WARNING). "
+                    + "There was no limit: a directory that did not answer (a firewall that drops the packets, a node that hangs) kept every login that waited for it, with its virtual thread, its permit of the business executor, "
+                    + "and a platform thread of the JNDI connection, for ever, and when all the permits were kept the server answered 429 to every request")
+    protected volatile int ldapConnectTimeoutSeconds = DEFAULT_LDAP_CONNECT_TIMEOUT_SECONDS;
+
+    @Config(key = "ldap.read.timeout.seconds", defaultValue = "" + DEFAULT_LDAP_READ_TIMEOUT_SECONDS,
+            desc = "REF284-NM1: the time that the directory server may take to answer a request after the connection is made (a search, the bind of the user; com.sun.jndi.ldap.read.timeout), 0 = no limit (SECURITY WARNING). "
+                    + "It is also the time limit that a search asks the directory server to keep (SearchControls.setTimeLimit, in whole seconds). A login makes four requests (bind, two searches, the bind of the user): "
+                    + "with the defaults it can take up to " + (DEFAULT_LDAP_CONNECT_TIMEOUT_SECONDS * 2 + DEFAULT_LDAP_READ_TIMEOUT_SECONDS * 3) + " seconds in the worst case, nio.server.BizExecutor.TaskTimeoutSeconds is the limit of the whole request")
+    protected volatile int ldapReadTimeoutSeconds = DEFAULT_LDAP_READ_TIMEOUT_SECONDS;
+
+    @Config(key = "ldap.maxConcurrent", defaultValue = "" + DEFAULT_LDAP_MAX_CONCURRENT,
+            desc = "REF284-NM1: the most LDAP connections that are open at the same time in this application (the logins, and the code that builds an LdapAgent), 0 = no limit (SECURITY WARNING). "
+                    + "Every connection has a platform thread of the JNDI provider that reads from the socket, a directory that does not answer keeps one for every login that waits for it. "
+                    + "An LdapAgent above the limit fails at once with a ServiceUnavailableException, a login is answered 503 Service Unavailable with Retry-After: the other requests of the server are not affected")
+    protected volatile int ldapMaxConcurrent = DEFAULT_LDAP_MAX_CONCURRENT;
 
     //1.2 LDAP Client keystore
     protected final static String ID = "ldap";
@@ -393,6 +413,17 @@ public class AuthConfig extends BootConfig {
             }
         }
         // 1. LDAP Client keystore
+        if (ldapConnectTimeoutSeconds < 0 || ldapReadTimeoutSeconds < 0 || ldapMaxConcurrent < 0) { // REF284-NM1
+            helper.addError("Invalid ldap.connect.timeout.seconds / ldap.read.timeout.seconds / ldap.maxConcurrent: they must not be negative (0 = no limit): "
+                    + ldapConnectTimeoutSeconds + ", " + ldapReadTimeoutSeconds + ", " + ldapMaxConcurrent, null);
+        } else if (ldapHost != null) {
+            if (ldapConnectTimeoutSeconds == 0 || ldapReadTimeoutSeconds == 0) {
+                warnAfterLoad("SECURITY WARNING: ldap.connect.timeout.seconds={} and ldap.read.timeout.seconds={}: 0 is no limit, a directory server that does not answer keeps every login that waits for it for ever", ldapConnectTimeoutSeconds, ldapReadTimeoutSeconds);
+            }
+            if (ldapMaxConcurrent == 0) {
+                warnAfterLoad("SECURITY WARNING: ldap.maxConcurrent=0: the number of the LDAP connections is unlimited, a directory server that does not answer keeps one (and its thread) for every login that waits for it");
+            }
+        }
         if (ldapHost != null) {
             // 1.1 LDAP Client keystore
             boolean isSSLEnabled = !StringUtils.isBlank(ldapTLSProtocol);
@@ -424,7 +455,7 @@ public class AuthConfig extends BootConfig {
                 }
             }
             //1.2 LDAP info
-            ldapConfig = LdapAgent.buildCfg(ldapHost, ldapPort, isSSLEnabled, ldapSSLConnectionFactoryClassName, ldapTLSProtocol, bindingUserDN, bindingPassword);
+            ldapConfig = LdapAgent.buildCfg(ldapHost, ldapPort, isSSLEnabled, ldapSSLConnectionFactoryClassName, ldapTLSProtocol, bindingUserDN, bindingPassword, ldapConnectTimeoutSeconds, ldapReadTimeoutSeconds);
         }
 
         // 2. --- JWT ---
@@ -530,6 +561,27 @@ public class AuthConfig extends BootConfig {
 
     public String getLdapSchemaTenantGroupOU() {
         return ldapSchemaTenantGroupOU;
+    }
+
+    /**
+     * REF284-NM1
+     */
+    public int getLdapConnectTimeoutSeconds() {
+        return ldapConnectTimeoutSeconds;
+    }
+
+    /**
+     * REF284-NM1
+     */
+    public int getLdapReadTimeoutSeconds() {
+        return ldapReadTimeoutSeconds;
+    }
+
+    /**
+     * REF284-NM1: the most LDAP connections that are open at the same time, 0 = no limit
+     */
+    public int getLdapMaxConcurrent() {
+        return ldapMaxConcurrent;
     }
 
     public String getPasswordAlgorithm() {

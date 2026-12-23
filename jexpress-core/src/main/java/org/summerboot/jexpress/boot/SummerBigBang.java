@@ -165,8 +165,8 @@ abstract public class SummerBigBang extends SummerSingularity {
         cliOptions.addOption(arg);
 
         arg = Option.builder(BootConstants.CLI_CONFIG_MONITOR_INTERVAL)
-                .desc("configuration monitoring interval in second (default " + userSpecifiedCfgMonitorThrottleMillis + " seconds)")
-                .hasArg().argName("second")
+                .desc("the time in milliseconds that a config file has to be quiet before it is reloaded (default " + userSpecifiedCfgMonitorThrottleMillis + " milliseconds)") // REF284-NM3: it said seconds, the value is milliseconds
+                .hasArg().argName("milliseconds")
                 .get();
         cliOptions.addOption(arg);
 

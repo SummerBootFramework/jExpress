@@ -2071,8 +2071,7 @@ public class EncryptionUtil {
     public static void decrypt(Key asymmetricKey, SecretKey symmetricKey, String encryptedFileName, String plainDataFileName, Key digitalSignatureKey, @Nullable EncryptionMeta meta, String md5Algorithm) throws IOException, NoSuchAlgorithmException, NoSuchPaddingException, InvalidKeyException, InvalidAlgorithmParameterException, IllegalBlockSizeException, BadPaddingException {
         try (DataInputStream dis = new DataInputStream(new FileInputStream(encryptedFileName));) {
             //0. metadata
-            byte[] metadata = new byte[dis.readInt()];
-            dis.readFully(metadata);
+            byte[] metadata = readHeaderBlock(dis, "metadata");
             if (digitalSignatureKey != null) {
                 try {
                     metadata = decrypt(digitalSignatureKey, metadata);
@@ -2088,13 +2087,11 @@ public class EncryptionUtil {
             //1. read md5
             byte[] decryptedMD5 = null;
             if (asymmetricKey != null) {
-                byte[] encryptedMD5 = new byte[dis.readInt()];
-                dis.readFully(encryptedMD5);
+                byte[] encryptedMD5 = readHeaderBlock(dis, "digest");
                 decryptedMD5 = decrypt(asymmetricKey, encryptedMD5);
             }
             //2. read iv
-            byte[] asymmetricEncryptedIV = new byte[dis.readInt()];
-            dis.readFully(asymmetricEncryptedIV);
+            byte[] asymmetricEncryptedIV = readHeaderBlock(dis, "IV");
             byte[] iv;
             if (asymmetricKey == null) {
                 iv = asymmetricEncryptedIV;
@@ -2102,12 +2099,10 @@ public class EncryptionUtil {
                 //3. read session key
                 iv = decrypt(asymmetricKey, asymmetricEncryptedIV);
                 if (symmetricKey == null) {//decrypt with asymmetric encrypted random session
-                    byte[] asymmetricEncryptedSymmetricKeyAlgorithm = new byte[dis.readInt()];
-                    dis.readFully(asymmetricEncryptedSymmetricKeyAlgorithm);
+                    byte[] asymmetricEncryptedSymmetricKeyAlgorithm = readHeaderBlock(dis, "key algorithm");
                     byte[] symmetricKeyAlgorithm = decrypt(asymmetricKey, asymmetricEncryptedSymmetricKeyAlgorithm);
                     String keyAlgorithm = new String(symmetricKeyAlgorithm, StandardCharsets.ISO_8859_1);
-                    byte[] asymmetricEncryptedSessionKey = new byte[dis.readInt()];
-                    dis.readFully(asymmetricEncryptedSessionKey);
+                    byte[] asymmetricEncryptedSessionKey = readHeaderBlock(dis, "session key");
                     byte[] sessionKey = decrypt(asymmetricKey, asymmetricEncryptedSessionKey);
                     symmetricKey = loadSymmetricKey(sessionKey, keyAlgorithm);
                 }
@@ -2189,8 +2184,7 @@ public class EncryptionUtil {
         byte[] ret;
         try (DataInputStream dis = new DataInputStream(new ByteArrayInputStream(encryptedData));) {
             //0. metadata
-            byte[] metadata = new byte[dis.readInt()];
-            dis.readFully(metadata);
+            byte[] metadata = readHeaderBlock(dis, "metadata");
             if (digitalSignatureKey != null) {
                 try {
                     metadata = decrypt(digitalSignatureKey, metadata);
@@ -2206,13 +2200,11 @@ public class EncryptionUtil {
             //1. read md5
             byte[] decryptedMD5 = null;
             if (asymmetricKey != null) {
-                byte[] encryptedMD5 = new byte[dis.readInt()];
-                dis.readFully(encryptedMD5);
+                byte[] encryptedMD5 = readHeaderBlock(dis, "digest");
                 decryptedMD5 = decrypt(asymmetricKey, encryptedMD5);
             }
             //2. read iv
-            byte[] asymmetricEncryptedIV = new byte[dis.readInt()];
-            dis.readFully(asymmetricEncryptedIV);
+            byte[] asymmetricEncryptedIV = readHeaderBlock(dis, "IV");
             byte[] iv;
             if (asymmetricKey == null) {
                 iv = asymmetricEncryptedIV;
@@ -2220,12 +2212,10 @@ public class EncryptionUtil {
                 //3. read session key
                 iv = decrypt(asymmetricKey, asymmetricEncryptedIV);
                 if (symmetricKey == null) {//decrypt with asymmetric encrypted random session
-                    byte[] asymmetricEncryptedSymmetricKeyAlgorithm = new byte[dis.readInt()];
-                    dis.readFully(asymmetricEncryptedSymmetricKeyAlgorithm);
+                    byte[] asymmetricEncryptedSymmetricKeyAlgorithm = readHeaderBlock(dis, "key algorithm");
                     byte[] symmetricKeyAlgorithm = decrypt(asymmetricKey, asymmetricEncryptedSymmetricKeyAlgorithm);
                     String keyAlgorithm = new String(symmetricKeyAlgorithm, StandardCharsets.ISO_8859_1);
-                    byte[] asymmetricEncryptedSessionKey = new byte[dis.readInt()];
-                    dis.readFully(asymmetricEncryptedSessionKey);
+                    byte[] asymmetricEncryptedSessionKey = readHeaderBlock(dis, "session key");
                     byte[] sessionKey = decrypt(asymmetricKey, asymmetricEncryptedSessionKey);
                     symmetricKey = loadSymmetricKey(sessionKey, keyAlgorithm);
                 }
@@ -2255,5 +2245,29 @@ public class EncryptionUtil {
             }
         }
         return ret;
+    }
+
+    /**
+     * REF284-Minor5: the most bytes that a block of the header of a hybrid ciphertext may have. A block is the metadata text ("time, host"), or what an asymmetric key made of a digest, an IV, the name of a key
+     * algorithm or a session key (an RSA-16384 block is 2 KiB, an ML-KEM-1024 one is less than 2 KiB): 64 KiB is far above all of them.
+     */
+    private static final int MAX_HEADER_BLOCK_BYTES = 64 * 1024;
+
+    /**
+     * REF284-Minor5: reads a block of the header of a hybrid ciphertext: its length (4 bytes, big-endian), then its bytes. The length is a part of the data that is being decrypted, it is not trusted: it was given to
+     * {@code new byte[dis.readInt()]}, so 8 bytes of input that declare 1.8 GiB were an {@code OutOfMemoryError} (an {@code Error}: the {@code catch (Exception)} of the caller does not catch it), and a negative
+     * length was a {@code NegativeArraySizeException}.
+     *
+     * @param what the block, for the message
+     * @throws IOException the length is negative or over {@link #MAX_HEADER_BLOCK_BYTES} (a corrupt ciphertext), or the data ends before the block does (EOFException)
+     */
+    private static byte[] readHeaderBlock(DataInputStream dis, String what) throws IOException {
+        int length = dis.readInt();
+        if (length < 0 || length > MAX_HEADER_BLOCK_BYTES) {
+            throw new IOException("corrupt ciphertext: the length of the " + what + " is " + length + " bytes, a block of the header has at most " + MAX_HEADER_BLOCK_BYTES);
+        }
+        byte[] block = new byte[length];
+        dis.readFully(block);
+        return block;
     }
 }

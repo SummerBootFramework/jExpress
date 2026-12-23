@@ -47,12 +47,16 @@ import java.util.concurrent.TimeUnit;
  * stops reading (the rest stays in the socket buffer of the kernel, the client is slowed down by TCP) and reads again when the last of them is handed over. A client that does not pipeline never waits and
  * never sees the reading stopped: its next request arrives after the response.
  * <p>
- * A request that is not keep-alive ({@code Connection: close}, HTTP/1.0) is the last one that is served on the connection, what comes after it is dropped (RFC 7230 6.6).
- * What it knows about a response: the last content that is written through it (a {@code FullHttpResponse} is one, a streamed response ends with {@code LastHttpContent}); a response that is not ended by one
- * (the raw stream of {@code NioHttpUtil.sendData}) is followed by the close of the connection. A {@code 101} response (WebSocket) ends the HTTP of the connection, this handler does nothing after it.
+ * A request that is not keep-alive ({@code Connection: close}, HTTP/1.0) is the last one that is served on the connection, what comes after it is dropped (RFC 7230 6.6). So is a response that is not keep-alive
+ * (REF284-R3M5: {@code Connection: close}, the server closes the connection after it).
+ * What it knows about a response: the last content that is written through it (a {@code FullHttpResponse} is one, a streamed response ends with {@code LastHttpContent}, as the ones of {@code NioHttpUtil.sendFile} and
+ * {@code NioHttpUtil.sendData} do, REF284-minor4); a response that is not ended by one (a raw stream of a handler of the application) is followed by the close of the connection. A {@code 101} response (WebSocket) ends
+ * the HTTP of the connection, this handler does nothing after it.
  * <p>
  * It has to be added right after the {@code HttpObjectAggregator}, before the handlers that answer (ping, the business handler, the WebSocket handshake): they must not see a request while another one is in
- * progress. A handler before the aggregator (the file upload handlers) answers on its own, it is not serialized with the others. All of it runs on the event loop of the channel.
+ * progress. What the aggregator writes by itself does not pass this handler (a write goes from the handler that makes it towards the socket): {@link InOrderHttpObjectAggregator} is the aggregator that does not write
+ * the answer to a request that is too large, it hands that request over (REF284-Minor3). A handler before the aggregator (the file upload handlers) answers on its own, it is not serialized with the others:
+ * {@link PipelinedUploadGuard} refuses an upload that is pipelined behind a request that is not answered yet (REF284-M3). All of it runs on the event loop of the channel.
  */
 public class HttpPipeliningHandler extends ChannelDuplexHandler {
 
@@ -120,6 +124,13 @@ public class HttpPipeliningHandler extends ChannelDuplexHandler {
                 int code = response.status().code();
                 switched = code == HttpResponseStatus.SWITCHING_PROTOCOLS.code();
                 last = msg instanceof LastHttpContent && code >= HttpResponseStatus.OK.code(); // 1xx is an interim response, the final one follows
+                if (code >= HttpResponseStatus.OK.code() && !switched && !HttpUtil.isKeepAlive(response)) {
+                    // REF284-R3M5: a response that ends the connection (Connection: close) is the last one: RFC 7230 6.6, the server does not process the requests that the client sent after it. The one that
+                    // waited was handed over when the response was written, while the connection was being closed (the last resort of a request, the 429 of RejectedCloseConnection, a server that shuts down)
+                    closing = true;
+                    clearQueue();
+                    resume(ctx);
+                }
             } else {
                 last = msg instanceof LastHttpContent;
             }

@@ -111,6 +111,10 @@ public class BootLoadBalancerProvider extends NameResolverProvider {
         return true;
     }
 
+    /**
+     * REF284-R3Minor2: 0, below the provider of the DNS (5), and the priority of the constructor is not used: the provider with the highest priority gives the scheme of the targets that have none, of all the
+     * channels of the JVM (they would be sent to these servers). For a scheme, gRPC takes the provider that was registered first, see GrpcClientConfig.LOAD_BALANCING_SCHEMES
+     */
     @Override
     protected int priority() {
         return 0;

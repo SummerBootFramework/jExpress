@@ -57,6 +57,11 @@ You can still use `org.summerboot:jexpress` for smooth upgrades, but new project
 
 PDF and template features were split to `jexpress-pdf` (ADR-0001). Add it only when needed.
 
+### 2.5 Netty modules (REF284-minor8)
+
+`jexpress-core` depends on the Netty modules that it uses (transport, handler, `codec-http`, `codec-stomp`, the epoll and kqueue transports with their native libraries, netty-tcnative), not on `netty-all`.
+An application that needs another Netty module (HTTP/2, DNS, QUIC ...) adds it, and takes its version from `netty.version` of `jexpress-dependencies` (the BOM has no entry for the modules that the framework does not use).
+
 ## 3. Module topology (ADR-0001)
 
 | Module                    | Purpose                                  |
@@ -119,6 +124,19 @@ Log and plugin directories are siblings of the config directory: `log`, `plugin`
 
 - Config classes extend `BootConfig` and map fields via `@Config`.
 - `ConfigUtil` handles loading, validation, and hot-reload monitoring.
+- Hot reload (REF284-NM3): `ConfigurationMonitor` watches the config folder. A config file is reloaded once, `default.ConfigChangeMonitor.Throttle.Milliseconds` (default `100`, the command line option `-monitorInterval` sets it)
+  after its last change, with what it has by then: an editor, `cp` and `kubectl cp` truncate a file and write it after that, it used to be reloaded empty and the second event was dropped. A change is a different time or a different
+  content of the file: the second event of a write, and the write that the reload itself does when it encrypts a `DEC()` password, are not reloaded again; a `touch` reloads. The `pause` file is handled at once. An exception of a
+  reload, or of a listener (`AppLifecycleListener.onConfigChangeBefore`, `onConfigChangedAfter`), is logged and the watcher goes on: a listener that throws in `onConfigChangeBefore` makes the reload fail (`onConfigChangedAfter` gets the
+  exception as the cause, the settings stay as they were). The watcher ends, and logs it, only when its folder cannot be watched any more. When the events of the operating system overflow, the config files are compared with what was loaded.
+- The dump of a config (REF284-NM4): `JExpressConfig.info()` is written at the start (`DEBUG`), twice at every reload (`WARN`), and sent in the "Config Changed" e-mails of `AppLifecycleHandler`. It has the fields of the config. It does
+  not have the raw keys and values of the file (`BootConfig.props`: the `ENC()` ciphertexts, and every key that no field wraps), a key store, a trust store or a password: mark such a field of your own config class `@JsonIgnore`
+  (`BootConfigInfoTest` fails for the ones of the framework). A config that cannot be serialized gives the reason instead of failing the reload.
+- The reload of the config of a client (REF284-R3Minor2): the `HttpClient` that a reload of `HttpClientConfig` (or `updateBuilder`) replaces still takes requests for `5` s, then no new one, and is closed when its
+  requests are done, at the latest after `120` s (`retireMinWait()`, `retireMaxWait()`): read the client of `getHttpClient()` for every request. A connected `GrpcClient` connects again with the new settings, the
+  channel that it replaces serves its calls in progress (the same times); a client that is not connected is not connected by a reload, and `close()` takes it off its config. Two config files of gRPC clients with
+  load balancing need two `gRpc.client.LoadBalancing.scheme`: the same scheme fails the load. The JDK reads `networkaddress.cache.ttl`, `networkaddress.cache.negative.ttl`, `jdk.httpclient.keepalive.timeout` and
+  `jdk.httpclient.keepalive.timeout.h2` once: a reload that changes one logs a WARN, the service has to be restarted.
 
 ### 6.2 Typical auto-generated config files
 
@@ -140,7 +158,7 @@ Common CLI:
 
 - `-encrypt`, `-decrypt`, `-format`
 - `-psv <envId>`
-- `-monitorInterval <seconds>`
+- `-monitorInterval <milliseconds>`: the time that a config file has to be quiet before it is reloaded, default `100` (REF284-NM3: it said seconds, the value was always milliseconds)
 
 ## 7. Key and certificate templates (REF283-19.6)
 
@@ -243,12 +261,30 @@ Upgrade note: if old sample key files still exist in a deployment, remove them a
 - Moving from older versions: `@PermitAll` or `@DenyAll` on a controller class used to be ignored (the methods were public), now they apply. The class-level `@RolesAllowed` of a base controller now
   also applies to its subclasses.
 
+### 8.5 LDAP: a directory server that does not answer (REF284-NM1)
+
+- `ldap.connect.timeout.seconds` (default `5`: the TCP connection and the answer to the bind of the connection) and `ldap.read.timeout.seconds` (default `10`: the answer to a request after it, a search, the bind of the
+  user; it is also the time limit that a search asks the directory server for), `0` = no limit (a SECURITY WARNING is logged). A login makes four requests (bind, two searches, the bind of the user): it can take up
+  to about 40 s with the defaults, `nio.server.BizExecutor.TaskTimeoutSeconds` (9.5) is the limit of the whole request.
+- `ldap.maxConcurrent` (default `200`, `0` = unlimited, a SECURITY WARNING is logged): the most LDAP connections that are open at the same time, the logins and the code that builds an `LdapAgent` together. Every
+  connection has a platform thread of the JNDI provider, a directory server that does not answer keeps one for every login that waits for it. An `LdapAgent` above the limit fails at once with a
+  `ServiceUnavailableException` (a login is answered `503` with `Retry-After`, the other requests of the server are not affected): close every `LdapAgent` (try-with-resources), a connection that is not closed keeps its permit.
+- The lookup of the user of a login asks the directory server for at most 10 entries (`LdapAgent.LOGIN_MATCH_LIMIT`): more entries of one login name is a `SizeLimitExceededException`, not a login as the first of them.
+  `query(...)` and `queryPerson(...)` of your own code are not limited, `query(filter, countLimit)` and `queryPerson(key, value, countLimit)` limit them. An `LdapAgent` is for one login: `authenticateUser` leaves its connection
+  bound as the user.
+
 ## 9. HTTP/NIO and gRPC boundary settings
 
 ### 9.1 NIO request-body size limit
 
-- Config key: `nio.server.HttpObjectAggregator.maxContentLength` (default `65536` bytes)
+- Config key: `nio.server.HttpObjectAggregator.maxContentLength` (default `65536` bytes, `0` = no request body is accepted, must not be negative)
 - `NioServerHttpRequestHandler` has no independent payload-limit option; it handles already-aggregated `FullHttpRequest`
+- REF284-Minor3: a request whose body is over this limit is answered `413` (the error says "HTTP content length exceeded 65536 bytes.") and the connection is closed after the answer. The answer is written in its turn, after the
+  responses of the requests that the connection has before it: the aggregator of Netty wrote it at once, so a client that pipelined `GET /slow` and a body that is too large took the 413 for the answer to `/slow`
+  (`InOrderHttpObjectAggregator`). `Expect: 100-continue` with a `Content-Length` over the limit is answered the same way; `100 Continue` itself is still written at once (an interim response).
+- REF284-minor2: a value that Netty rejects fails the load of the cfg file, with the name of the key in the message (the server used to start, and every connection failed with an exception in `initChannel`):
+  `nio.server.httpServerCodec.MaxInitialLineLength`, `MaxHeaderSize` and `MaxChunkSize` must be positive, `nio.server.HttpObjectAggregator.maxContentLength` must not be negative, `nio.server.socket.SO_BACKLOG` must
+  not be negative, `SO_RCVBUF` and `SO_SNDBUF` must be positive, `nio.server.EventLoopGroup.AcceptorSize`, `WorkerSize` and `nio.server.ssl.SessionTimeoutSeconds` must not be negative
 
 ### 9.2 File upload path
 
@@ -261,30 +297,148 @@ Upgrade note: if old sample key files still exist in a deployment, remove them a
       the request).
       More than one file part: `400`, the method is not called. No file part: `400`. Send several files in separate requests. The media type `multipart/form-data` is matched case-insensitively.
 - Under keep-alive, request-scoped `params/caller` state is reset for each new request.
+- REF284-M1: `authenticate`, `isValidRequestPath`, `getCallerFileUploadSizeLimit_Bytes` and `onFileUploaded` are called by a thread of the handler executor (`nio.server.HandlerExecutor.Size`, default `64`,
+  `0` = the event loop), they may block. The `file` of `onFileUploaded` is a temp file that is deleted when the method returns: move or copy it inside the method.
+- REF284-M8: the temp folder (`nio.server.webserver.tempupload`) is checked when the server starts (an unusable folder stops the start). `nio.server.webserver.upload.MaxAttributeBytes` (default `1048576`) is the
+  largest value of a form field (`413`), `nio.server.webserver.upload.MaxConcurrent` (default `100`) the most uploads in progress (`429`); `0` = unlimited. A body that is not valid multipart is answered `400`
+  (`500` for a disk error), and so is an exception of the application's methods (`500`), a multipart `Content-Type` whose boundary has no value (`400`).
+- REF284-M3: an upload is not accepted behind a request of the same connection that has no response yet (HTTP/1.1 pipelining): the upload handlers answer on their own, the response would come before the ones
+  of the requests that were sent first. The upload is refused (nothing of it reaches `onFileUploaded`), the responses that are owed are written, and the connection is closed a second later: the client sends the
+  upload again on a connection of its own (RFC 7230 6.3.2). A client that waits for a response before it sends the upload (a browser, curl) is not affected.
+- REF284-R3Minor7: a multipart request whose head the HTTP codec could not read (two `Content-Length` that differ, `Content-Length` with `Transfer-Encoding`, ...) is answered `400` and its connection is closed,
+  before `authenticate` and without a place of the uploads. A part of the body that the codec could not read: `400`, the connection is closed, `onFileUploaded` is not called.
+- REF284-R3Minor7: `nio.server.webserver.upload.MaxConcurrentPerCaller` (default `10`, `0` = unlimited) is the most uploads in progress of one caller (its tenant and its uid, the caller of `authenticate`;
+  `callerKey(Caller)` can be overridden), within `MaxConcurrent`: `429` above it. Raise it for an integration that uploads many files at the same time with the same credentials.
+- REF284-R3Minor7: an upload that is refused before its body is read (`400`, `401`, `413`, `429`, `500` of the precheck) is answered with `Connection: close`, nothing more is read from its connection, and the
+  connection is closed a second after the answer (the client is still sending the body: a close at once can reset the connection before the client has read the answer).
 
 ### 9.3 Caller filtering
 
 - NIO: `nio.server.filter.CallerAddress.*`
-- gRPC: `gRpc.server.CallerAddressFilter.*`
-- Unified semantics: whitelist requires full match; blacklist rejects on match
+- gRPC: `gRpc.server.filter.CallerAddress.*`
+- REF284-R3Minor4: an entry of the whitelist or the blacklist is one of these, and it is compared in that one way:
+  - an IP address (`10.0.0.5`, `2001:db8::1`, `[::1]`, `fe80::1%eth0`): the address of the connection is that address, an IPv6 address whatever way it is written and without its scope, `::ffff:a.b.c.d` as its
+    IPv4 address. The blacklist entry `1.2.3.4` blocks that address only (not `11.2.3.4`);
+  - a network in the CIDR notation (`10.0.0.0/8`, `192.168.1.0/24`, `2001:db8::/32`);
+  - a host name (`api.example.com`): the name of the caller, whatever the case. It needs `*.filter.CallerAddress.option` `HostName`, `AddrHostName` or `CanonicalHostName` (a DNS lookup);
+  - `regex:<pattern>`: the pattern matches the whole text of the address that the option gives (`HostAddress`: `10.0.0.5`, an IPv6 address in its full form `2001:db8:0:0:0:0:0:1`), in the whitelist and in the
+    blacklist; `regex:.*\\.example\\.com` in the cfg file for a part. A comma separates the entries, a regex can not have one.
+
+  The entries are parsed when the config is loaded (the log has them by kind), anything else stops the start with the way to write it: `1.2.3.*` is `1.2.3.0/24`, `192\\.168\\.1\\..*` is `192.168.1.0/24` or
+  `regex:192\\.168\\.1\\..*`. A caller that an entry of the blacklist matches is refused, then a caller that no entry of a whitelist matches.
+- The address and network entries are applied when the connection is accepted, before the TLS handshake (NIO), whatever the option is; the host name and regex entries too, unless the option looks the name of the
+  caller up in the DNS: then when the request is processed (a lookup would block the event loop). The request filter (`nio.server.filter.Request.*`) and the JWT filters keep their regexes (REF283-19.3).
 
 ### 9.4 gRPC inbound message size
 
 - Server: `gRpc.server.channel.maxInboundMessageBytes` (gRPC default 4MB if unset)
 - Client: `gRpc.client.channel.maxInboundMessageSize` (gRPC default 4MB if unset)
+- Call report (REF284-NC4): `gRpc.server.log.maxBodyChars` (default `8192`) is the most characters of text that the report of a call (written when the call ends, while the logger `GrpcServerCallListener`
+  is at `INFO`) keeps of the request messages, and the same of the response message. A message is logged whole or not at all: the first request message that does not fit, and the ones after it, are left out
+  and the report says how many messages and bytes (the size in the report is the size of the protobuf messages); a call with several response messages logs the last one. `0` = no message is logged, they are
+  still counted; a value above `65536` logs a SECURITY WARNING. The memory that the calls that run can take is their number (`gRpc.server.BizExecutor.MaxSize`) x 2 x this value (a client streaming call
+  that does not end used to keep the text of all its messages), so it is not for a whole message: the limit of one message is `gRpc.server.channel.maxInboundMessageBytes`.
 
-### 9.5 Connection and resource limits (REF283-V5-01, REF283-V5-07, REF283-V5-08)
+### 9.5 Connection and resource limits (REF283-V5-01, REF283-V5-07, REF283-V5-08, REF284-C2, REF284-C3, REF284-M1, REF284-M2, REF284-M3, REF284-M6, REF284-M7, REF284-minor4, REF284-minor5)
 
 - Idle connections: `nio.server.HttpIdleTimeoutSeconds` (default `60`, `0` = never) closes an HTTP connection that has had no read, no write and no request in progress for that time. A request that is
   being processed and a
   response that is being sent keep it open; WebSocket connections are not affected. `nio.server.ReaderIdleSeconds` / `WriterIdleSeconds` (default `0`) are the heartbeat of non-HTTP socket clients (the
   writer idle writes the raw text `ping`).
-- Business executor queue: `nio.server.BizExecutor.QueueSize` (default `1000`, not used by the default `VirtualThread` mode): a request that does not fit in gets `429`. A cfg file generated by an
-  earlier version has `2147483647`, change it.
+- Business executor queue: `nio.server.BizExecutor.QueueSize` (default `1000`, used by `CPU`, `IO` and `Mixed` only, not by the default `VirtualThread` mode): a request that does not fit in gets `429`. A cfg
+  file generated by an earlier version has `2147483647`, change it.
+- Business executor limit (REF284-C2, REF284-4): in the default `VirtualThread` mode every request runs in its own virtual thread, nothing is pooled, and a `Semaphore` limits how many of them run at the same
+  time: the larger of `nio.server.BizExecutor.CoreSize` and `nio.server.BizExecutor.MaxSize` (both `0`, or not in the cfg file, = `10000`). `QueueSize`, `KeepAliveSeconds`, `prestartAllCoreThreads` and
+  `allowCoreThreadTimeOut` are not used in this mode. A request above the limit gets `429` at once (the event loop takes the permit with a non-blocking `tryAcquire()` and never waits, no thread is created for
+  the request, and a request body is not even decoded), with `Content-Length`, `Content-Type` and `Retry-After` (`nio.server.BizExecutor.RejectedRetryAfterSeconds`, default `1`, `0` = none). The connection stays
+  open after the `429`, unless the request is not keep-alive or `nio.server.BizExecutor.RejectedCloseConnection=true` (overload protection: the client has to reconnect). The same for the gRPC server, with the
+  same keys: `gRpc.server.BizExecutor.MaxSize` (and `gRpc.server.BizExecutor.QueueSize`, default `1000`, for the other modes); a gRPC call above the limit is reset at once, the client gets the status `INTERNAL`. The log of the
+  rejected requests is one line per second. In code, `BootConfig.buildExecutor(...)` builds these executors (`BoundedVirtualThreadExecutor`) and `ExecutorStatus.of(executor)` reads their numbers.
+- Business executor, the time of a task (REF284-NM1): the permit of a task goes back when the task returns, so a call that never returns (a dependency that does not answer: LDAP, a database, an HTTP service that is called
+  without a timeout) kept its permit for ever, and when all the permits were kept every request was answered `429`. `nio.server.BizExecutor.TaskTimeoutSeconds` (default `120`, `0` = no limit, a SECURITY WARNING is
+  logged, `VirtualThread` mode only) is the longest time that a request may be processed: a request that runs for longer has its thread interrupted (again every second until it ends), which sets free a call that waits on a socket, a
+  sleep, a lock or a `Future`, is logged (a WARN per second, with the stack of the thread) and answered `504 Gateway Timeout` (error `SERVICE_TIMEOUT`, no alert e-mail) when it ends with an exception; a request that ends with a
+  normal answer keeps it. Code that never looks at the interrupt (a loop) keeps its permit. Raise the limit for a service that has requests that really take longer (a report). `gRpc.server.BizExecutor.TaskTimeoutSeconds`
+  is the same for the gRPC server, the call is closed with `DEADLINE_EXCEEDED`; its task is what the executor runs for a call (the callbacks of a call that are run one after the other), a stream whose messages always wait is one long task.
+  In code: `BoundedVirtualThreadExecutor.setTaskTimeout(...)`, `isCurrentTaskTimedOut()` and `getTimedOutCount()`; `nio.server.BizExecutor.bizTimeoutWarnThresholdMs` only raises the level of the log of a slow request.
+- Connections (REF284-M2): `nio.server.MaxConnections` (default `10000`, `0` = unlimited) is the most connections that the server has open, `nio.server.MaxConnectionsPerAddress` (default `0` = unlimited;
+  an IPv6 client counts by its /64 network) the most of one client address. A connection above a limit, and a connection from an address that `nio.server.filter.CallerAddress.*` blocks (its address and network
+  entries; its host name and regex entries unless the option needs a DNS lookup, REF284-R3Minor4), is closed before the TLS handshake. Set `MaxConnectionsPerAddress` when clients connect directly, leave `0` behind a load balancer or a NAT (all the
+  connections have its address). The TLS handshakes are computed by their own threads (`nio.server.ssl.HandshakeExecutor.Size`, `0` = half of the processors), not on the event loop, and
+  `nio.server.ssl.HandshakeTimeoutSeconds` (default `10`) is applied.
+- Slow senders (REF283-V6-04, REF284-R3Minor7): a request has `nio.server.HttpRequestReadTimeoutSeconds` (default `30`, `0` = no limit) from its first byte, extended by a second for every
+  `nio.server.HttpRequestReadMinBytesPerSecond` (default `1024`) bytes: the bytes of its head, then the content of its body. The chunk sizes, chunk extensions and trailers of a chunked body, and the bytes that
+  the codec drops after a request that it could not decode, do not extend it.
+- Slow readers (REF284-C3): while a client has not taken what the server wrote to it, it has `nio.server.ResponseWriteTimeoutSeconds` (default `30`, `0` = never) first, once, then it has to take at least
+  `nio.server.ResponseWriteMinBytesPerSecond` (default `10240`) bytes for every second, whatever the size of the response: a client that reads slower is closed, one that reads nothing after the 30 seconds
+  (`0` for the speed: no minimum speed, every write has the 30 seconds); it also applies to WebSocket messages. `Channel.isWritable()` turns false above
+  `nio.server.socket.WRITE_BUFFER_HIGH_WATER_MARK` (default `131072`) and true again below `WRITE_BUFFER_LOW_WATER_MARK` (default `32768`): a handler that pushes messages (WebSocket) must check it
+  before it writes, a message that is written to a client that does not read stays in the memory of the server.
+- Pipelining (REF284-M3): a connection is served one request at a time, in order; the requests that a client sends before it has the response of the previous one wait, at most
+  `nio.server.HttpPipeliningMaxQueued` (default `16`), a client that sends more is closed. An upload that is pipelined behind a request that is not answered is refused (9.2).
 - WebSocket compression: `nio.server.WebSocket.Compress.maxAllocation` (default `0` = the same as `nio.server.WebSocket.maxFrameSize`) limits the inflated size of a frame, a larger frame closes the
   connection.
+- WebSocket connections (REF284-M6): `nio.server.WebSocket.IdleTimeoutSeconds` (default `120`, `0` = never): the server pings a quiet connection after half of it, and closes (`1001`) a connection that has read
+  nothing, not even the Pong that a peer sends by itself, for that time. `nio.server.WebSocket.MaxLifetimeSeconds` (default `0` = no limit) closes a connection that is that old, the client connects again with a
+  new one-time token and is authenticated again. `nio.server.WebSocket.MaxConnectionsPerUser` (default `20`, `0` = unlimited) is the most connections of one caller, a handshake above it gets `429`. A
+  message that a peer sends in fragments (Continuation frames) is one STOMP frame, and one `TextWebSocketFrame` or `BinaryWebSocketFrame` for a handler of `WebSocketFrame` (its size is limited by
+  `nio.server.WebSocket.maxFrameSize`, a larger message raises a `TooLongFrameException` to the handler).
+- Handler executor (REF284-M1): the upload handlers and the `@Service(type = Business)` handlers run on `nio.server.HandlerExecutor.Size` executors (default `64`, `0` = the event loop), the handler of the framework,
+  the ping handler and the WebSocket handlers stay on the event loop. A connection whose executor is far behind (more than 128 tasks wait) is not read until it has caught up.
+- Handlers of the application (REF284-Minor7): a handler that is a Guice singleton (`@Singleton` on a `@Service(binding = ChannelHandler.class)` class, whatever its `type`) must be `@ChannelHandler.Sharable`: the same
+  instance is added to the pipeline of every connection, and Netty refuses a handler that is not sharable from the second connection on. The server does not start (the message has the name of the handler, its class and
+  its type) instead of serving the first connection only. A handler that is not a singleton is made for every connection, it is not looked at and not created at the start.
+- Exceptions (REF284-M7): the connection of an exception that no handler handled is closed, it is a debug message when the peer is gone (`IOException`), otherwise one warning per second without the stack trace
+  (with it at the debug level or `-debug`). An answer that ends the connection (a request that failed to decode, `Connection: close`, a server that is shutting down) says `Connection: close`.
+- Failed answers (REF284-R3M5): a request whose service or whose answer fails, also with an `Error` (`StackOverflowError`, `NoClassDefFoundError`, `AssertionError`), is answered with its error (`500`, `504` when it ran
+  over `nio.server.BizExecutor.TaskTimeoutSeconds`); what the service had set as its answer (a text, data, a file) is not sent. When the answer of the error fails too (`beforeSendingError` of the application, the
+  serialization of the error, a `ResponseEncoder`), the last resort is sent: the status of the error, the body `{"ref":"…","errors":[{"errorDesc":"Internal Server Error"}]}` (no code of the application runs,
+  `beforeSendingError` is not called), `Connection: close`, and the connection is closed; the requests pipelined behind it are not processed (the client sends them again). The failure is logged (ERROR, at most one
+  per second) and is in the report of the request (memo `lastResort`). An `OutOfMemoryError` is answered, then it goes on to the uncaught exception handler of the thread.
 - Web resource cache: `default.web.resource.cache.maxEntries` (boot.conf, default `10000`, `0` = unlimited); only an existing file is cached, a new file is served without being cached when the cache
   is full.
+- Downloads (REF284-minor4): a file (`sendFile`) and a `byte[]` (`sendData`) are answered with the headers of the server, and the connection of a keep-alive request stays open after them (it was closed after every
+  download). A transfer that fails closes the connection. A `byte[]` (`SessionContext.response(byte[])`, or returned by a JAX-RS method) has the content type that was set on the context (`contentType(...)`,
+  `application/octet-stream` when none, REF284-R3Minor6); it is an attachment named by `downloadFleName(...)` (the reference of the request when none), or shown when `downloadMode(false)` was set before.
+- Port sharing (REF284-minor5): `nio.server.socket.SO_REUSEPORT` (default `false`, epoll on Linux only). With `false` a second instance on the same address and port stops with an address in use error. With `true`
+  several processes listen on it and the kernel spreads the new connections, so a new version can start before the old one stops; all of them need it, and a second instance that is started by mistake then
+  takes its share of the traffic without a word.
+
+### 9.5.1 Graceful shutdown (REF284-M5, REF284-R3M1, REF284-R3M4)
+
+- When the JVM is asked to stop (SIGTERM, Ctrl+C, `System.exit`), its one hook `ShutdownHook.jExpress` (`ShutdownCoordinator`) runs the phases of the shutdown one after the other:
+  1. The ping of the HTTP server answers `503` and the one of the gRPC server (a method whose name ends with `/ping`) `UNAVAILABLE` (a load balancer takes the instance out), the HTTP answers end their connections
+     (`Connection: close`), the scheduler fires no new job, the watcher of the config files stops.
+  2. The servers keep serving for `shutdown.DelaySeconds` (boot.conf, default `0`; a little more than the health check interval of the load balancer, e.g. `5`).
+  3. All the servers at the same time stop listening and answer what is in progress, for at most `shutdown.TimeoutSeconds` (boot.conf, default `30`, `0` = no waiting): an HTTP connection that has no request in
+     progress is closed at once, the others when the answer of their request is written (REF284-R3Minor9; a WebSocket gets `1001`); a gRPC call that is not done then is cancelled. The scheduled jobs that run are
+     waited for too.
+  4. `AppLifecycleListener.onApplicationStop`, then the BackOffice executor, the HTTP and gRPC clients, what the configurations hold (JPA, Redis, the executors), the health monitor and JMX, and Log4j last.
+- A phase that does not end in its time is left behind, the next one starts: the JVM exits at most `DelaySeconds + TimeoutSeconds + 55` s after it was asked to stop, a few seconds when everything stops at once.
+  In Kubernetes keep `terminationGracePeriodSeconds` above `DelaySeconds + TimeoutSeconds + 15` (its default `30` is the default `TimeoutSeconds`).
+- An application releases its own resources in a phase with `ShutdownCoordinator.JVM.register(phase, name, task)` (a hook of its own runs at the same time as all this). `NioServer.shutdown()`,
+  `GrpcServer.shutdown()` and `SummerApplication.shutdown()` stop the servers only, with the same times (the gRPC server without the delay), and they can be started again. An interrupt of the thread that calls
+  them does not cut the drain short, it is set again after it (REF284-R3Minor9).
+- The framework turns the shutdown hook of Log4j off (`log4j2.shutdownHookEnabled=false`, unless the command line sets it): the logs of the shutdown are written. When Log4j was started before the framework (a static
+  `Logger` in the main class) a WARN says to add `-Dlog4j2.shutdownHookEnabled=false` to the command line.
+
+### 9.5.2 gRPC transport limits (REF284-NM5)
+
+The REST port has a limit of the connections, a handshake time, an idle time and the times of the read and the write (9.5). The gRPC server has the options of the Netty builder, and they were all off. The keys are
+`gRpc.server.channel.*`, they are applied when the server starts (a change needs a restart), `0` = off (a SECURITY WARNING is logged), and a value that gRPC would refuse fails the load:
+
+| Key                                                   | Default | What it limits                                                                                                                                                                                                      |
+|-------------------------------------------------------|---------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `gRpc.server.channel.maxConcurrentCallsPerConnection` | `100`   | the calls that one connection has in progress (HTTP/2 `MAX_CONCURRENT_STREAMS`), a client waits for a free place. With no limit one connection can take all the places of the executor (`gRpc.server.BizExecutor.MaxSize`) |
+| `gRpc.server.channel.maxRstFrames`                    | `1000`  | the `RST_STREAM` frames that one connection sends in `gRpc.server.channel.maxRstWindowSeconds` (default `30`), a connection above it is closed: HTTP/2 rapid reset (CVE-2023-44487)                                    |
+| `gRpc.server.channel.handshakeTimeoutSeconds`         | `10`    | the TLS handshake and the HTTP/2 negotiation (it was `120`), blank = the gRPC default                                                                                                                              |
+| `gRpc.server.channel.maxConnectionIdleSeconds`        | `300`   | a connection with no call, counted from its start or from the end of its last call: it gets a `GOAWAY`, the client connects again when it needs it (it was never closed)                                               |
+
+- A client sends `RST_STREAM` when it cancels a call (its deadline is over), so a connection that serves many clients (a proxy) and has many timeouts can reach `maxRstFrames`: the connection is closed with its calls, and the client
+  gets `GOAWAY` with `ENHANCE_YOUR_CALM` and `too_many_rststreams`. Raise it for such a connection.
+- The number of connections has no option in the gRPC builder (a `ServerTransportFilter` sees a connection, it cannot refuse it). Limit it in the load balancer, with `iptables connlimit`, or with the limit of file descriptors, and
+  keep `maxConnectionIdleSeconds` and the handshake time short.
+- The calls limit and the `RST_STREAM` limit are options of the Netty builder of `grpc-netty-shaded`; for another builder a WARN says that they are not applied.
 
 ### 9.6 Request path and query string (REF283-D7)
 
@@ -304,6 +458,8 @@ Notes:
 
 - Effective use of `X25519MLKEM768` depends on runtime JDK capability (full support requires JDK 25.0.5+).
 - If gRPC client uses `gRpc.client.ssl.TrustStore.Default=TrustAll`, server certificate validation is disabled and a security warning is emitted.
+- A gRPC server that has no key store (`gRpc.server.ssl.KeyStore` is not set) listens in plaintext: the calls, their messages and the tokens of their metadata are not encrypted. A SECURITY WARNING with its address is
+  logged when the server is made (REF284-Minor7); a server with a key store says nothing.
 
 ## 11. Logging and sensitive-data masking (REF283-18.2)
 
@@ -312,6 +468,15 @@ Notes:
 - Even when `nio.server.verbose.aspect.ReqHeader/RespHeader` is enabled, those header values are still masked
 - HTTP RPC response-header logs also apply masking
 - `-debug` mode disables this masking behavior (local debugging only)
+- Data fields (REF284-Minor2): `@Log(maskDataFields = ...)` masks the whole value of a JSON string field, also when the value has a quote or a backslash, in the JSON as it is (the response body) and in the request body as the log has it
+  (`SecurityUtil.sanitizeCRLF` escapes it before it is put in the report). The mask stopped at the first quote, and the rest of the value was written to the log. A value that is not closed (a body that is not valid JSON) is
+  masked to the end of its line in the log.
+- REF284-R3Minor3: at the debug level, the body of a request is in the report of the request only (with `@Log` and the masking), `NioHttpUtil` does not log it. With its logger (`io.netty.handler.logging.LoggingHandler`,
+  or the root logger) at `DEBUG`, the `LoggingHandler` of Netty is in the pipeline of the HTTP server: it logs the events of a connection and the size of what it reads and writes (`READ: 512B`), not the bytes. It
+  is behind the TLS handler, the bytes are the requests and the responses as they are (the `Authorization` header, the cookies, the passwords).
+- Log4j is initialized by the framework once `etc/boot.conf` is loaded, with the `log4j2.xml` of the config folder (REF284-logging). A class that the loading of the boot config or of a config uses must not create a
+  Log4j `Logger` in a static initializer, or log, before that: Log4j would start with its default configuration and the application would have no logs. Use `org.summerboot.jexpress.boot.config.DeferredLog`
+  (REF283-17), the messages are logged after the logging is initialized.
 
 ## 12. Plugin extension (external JARs)
 

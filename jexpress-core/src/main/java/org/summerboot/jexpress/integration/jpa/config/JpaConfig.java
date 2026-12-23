@@ -55,9 +55,24 @@ public abstract class JpaConfig extends BootConfig {
         return entityClasses;
     }
 
+    /**
+     * REF284-R3C1: an instance that is loaded with {@code isReal == false} only checks the file (the reload of {@code ConfigUtil} tries the file on a temporary instance first): the SessionFactory that it built, and
+     * its connection pool, are closed when the check is done, as {@code BootConfig.load(File, boolean)} does for the other configurations. This method overrides that one, and it kept them open: a SessionFactory
+     * and a connection pool for every reload of the file
+     *
+     * @param cfgFile the file
+     * @param isReal  false: a temporary instance that checks the file
+     * @throws IOException when the file cannot be read
+     */
     @Override
     public void load(File cfgFile, boolean isReal) throws IOException {
-        load(cfgFile);
+        try {
+            load(cfgFile);
+        } finally {
+            if (!isReal) {
+                shutdown();
+            }
+        }
     }
 
     /**
@@ -71,6 +86,7 @@ public abstract class JpaConfig extends BootConfig {
         }
         this.cfgFile = cfgFile.getAbsoluteFile();
 
+        props.clear(); // REF284-R3C1: a key that was removed from the file was still in the settings after a reload
         try (InputStream is = new FileInputStream(cfgFile);) {
             props.load(is);
         }

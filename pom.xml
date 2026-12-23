@@ -228,6 +228,7 @@
                         <fileset>
                             <directory>${project.basedir}</directory>
                             <includes>
+                                <include>**/lib/**</include>
                                 <include>gc.*</include>
                                 <include>*.hprof</include>
                                 <include>etc/*</include>
@@ -317,12 +318,12 @@
                         <exclude>**/*IT.java</exclude>
                     </excludes>
                     <argLine>-Djava.awt.headless=true -Xms2G -Xmx2G -XX:+UseZGC -XX:ZUncommitDelay=300
-                        -XX:+AlwaysPreTouch -XX:+PerfDisableSharedMem -XX:+EnableDynamicAgentLoading
+                        -XX:+ZGenerational -XX:+AlwaysPreTouch -XX:+PerfDisableSharedMem -XX:+EnableDynamicAgentLoading
                         -XX:+ZUncommit -XX:-DisableExplicitGC -XX:MaxDirectMemorySize=1g -XX:+HeapDumpOnOutOfMemoryError
                         -XX:HeapDumpPath=heapdump.hprof -XX:-ExitOnOutOfMemoryError
                         -Xlog:gc*:file=gc.log:time,level,tags:filecount=5,filesize=10M -Dfile.encoding=UTF-8
                         -Duser.timezone=America/Toronto
-                        -Dio.netty.handler.ssl.openssl.engine.enable=true -Dio.netty.leakDetectionLevel=SIMPLE
+                        -Dio.netty.handler.ssl.openssl.engine.enable=true -Dio.netty.leakDetection.level=paranoid
                         -Dio.netty.native.workdir=lib
                         -Dlog4j2.contextSelector=org.apache.logging.log4j.core.async.AsyncLoggerContextSelector
                     </argLine>
@@ -345,14 +346,14 @@
                     <argLine>
                         -Djava.awt.headless=true
                         -Xms512m -Xmx1G
-                        -XX:+UseZGC
+                        -XX:+UseZGC -XX:+ZGenerational
                         -XX:-DisableExplicitGC
                         -XX:-ExitOnOutOfMemoryError
                         -XX:+EnableDynamicAgentLoading
                         -Dfile.encoding=UTF-8
                         -Duser.timezone=America/Toronto
                         -Dio.netty.handler.ssl.openssl.engine.enable=true
-                        -Dio.netty.leakDetectionLevel=SIMPLE
+                        -Dio.netty.leakDetection.level=paranoid
                         -Dio.netty.native.workdir=lib
                         -Dlog4j2.contextSelector=org.apache.logging.log4j.core.async.AsyncLoggerContextSelector
                         --add-opens java.base/java.lang=ALL-UNNAMED

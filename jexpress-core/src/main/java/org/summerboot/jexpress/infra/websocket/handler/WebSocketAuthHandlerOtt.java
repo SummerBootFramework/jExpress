@@ -34,6 +34,7 @@ import io.netty.handler.codec.http.HttpResponseStatus;
 import io.netty.handler.codec.http.HttpUtil;
 import io.netty.handler.codec.http.HttpVersion;
 import io.netty.handler.codec.http.websocketx.WebSocketFrame;
+import io.netty.handler.codec.http.websocketx.WebSocketFrameAggregator;
 import io.netty.handler.codec.http.websocketx.WebSocketServerProtocolHandler;
 import io.netty.handler.codec.stomp.StompFrame;
 import io.netty.handler.codec.stomp.StompSubframeAggregator;
@@ -221,11 +222,28 @@ public class WebSocketAuthHandlerOtt extends ChannelInboundHandlerAdapter {
     }
 
     /**
+     * REF284-M6: the WebSocket connections of every caller, all the connections of the server
+     */
+    protected static final WebSocketConnectionLimiter CONNECTIONS = new WebSocketConnectionLimiter();
+
+    /**
      * the token is valid: sets up the WebSocket pipeline of the URI and hands the request over to it
      */
     private void accept(ChannelHandlerContext ctx, FullHttpRequest request, String uriRequested, Caller caller) {
         boolean handedOver = false;
         try {
+            // REF284-M6: a caller has a limited number of WebSocket connections, the place is given back when the connection is closed (whatever the reason)
+            final String userKey = WebSocketConnectionLimiter.userKey(caller);
+            final int maxPerUser = NioConfig.cfg.getWebSocketMaxConnectionsPerUser();
+            if (userKey != null && maxPerUser > 0) {
+                if (!CONNECTIONS.tryAcquire(userKey, maxPerUser)) {
+                    log.warn("WebSocket {}: the caller has {} connections open, the handshake is rejected", uriRequested, maxPerUser);
+                    reject(ctx, request, HttpResponseStatus.TOO_MANY_REQUESTS);
+                    return;
+                }
+                ctx.channel().closeFuture().addListener(f -> CONNECTIONS.release(userKey));
+            }
+
             // save OTT result to channel attr
             ctx.channel().attr(USER_ID_KEY).set(caller);
 
@@ -271,10 +289,14 @@ public class WebSocketAuthHandlerOtt extends ChannelInboundHandlerAdapter {
                 // 6. STOMP business logic
                 pipeline.addAfter("stomp-subframe-aggregator", "stomp-biz-handler", ch); // Extends SimpleChannelInboundHandler<FullStompFrame>
             } else if (type == WebSocketFrame.class) {
-                // 1) Upgrade to websocket with STOMP subprotocol
+                // 1) Upgrade to websocket
                 pipeline.addAfter(BASENAME, "ws-protocol", new WebSocketServerProtocolHandler(uriRequested, null, allowExtensions, maxFrameSize, allowMaskMismatch, checkStartsWith, dropPongFrames, handshakeTimeoutMillis));
-                // 2) STOMP business logic
-                pipeline.addAfter("ws-protocol", "ws-biz", ch); // Extends SimpleChannelInboundHandler<WebSocketFrame>
+                // 2) REF284-M6: a message that the peer (or a proxy) sends in fragments (RFC 6455 5.4: a Text or Binary frame with FIN=0, then Continuation frames) is one frame for the handler, as it is for the STOMP
+                // handler. The handler got the fragments one by one, and a handler that looks for Text and Binary frames dropped the rest of the message without a trace. The size of the message is limited like the size of a frame
+                // (the handler that collected the fragments itself had no limit). The control frames (Ping, Pong, Close) pass.
+                pipeline.addAfter("ws-protocol", "ws-aggregator", new WebSocketFrameAggregator(maxFrameSize));
+                // 3) business logic
+                pipeline.addAfter("ws-aggregator", "ws-biz", ch); // Extends SimpleChannelInboundHandler<WebSocketFrame>
             } else {
                 WebSocketPipelinesInitializer initializer = null;
                 try {
@@ -287,6 +309,13 @@ public class WebSocketAuthHandlerOtt extends ChannelInboundHandlerAdapter {
                     return;
                 }
                 initializer.initCustomizedPipelines(ctx, BASENAME, type, uriRequested, caller);
+            }
+
+            // REF284-M6: the keep-alive and the end of the connection, in front of what was added (it must see the Pong frames that the protocol handler drops)
+            int idleSeconds = nioCfg.getWebSocketIdleTimeoutSeconds();
+            int lifetimeSeconds = nioCfg.getWebSocketMaxLifetimeSeconds();
+            if (idleSeconds > 0 || lifetimeSeconds > 0) {
+                pipeline.addAfter(BASENAME, WebSocketIdleHandler.NAME, new WebSocketIdleHandler(idleSeconds, lifetimeSeconds));
             }
 
             handedOver = true;

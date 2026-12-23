@@ -23,8 +23,11 @@ import org.summerboot.jexpress.annotation.config.ConfigHeader;
 import org.summerboot.jexpress.boot.BootConstants;
 import org.summerboot.jexpress.boot.config.BootConfig;
 import org.summerboot.jexpress.boot.config.ConfigUtil;
+import org.summerboot.jexpress.boot.lifecycle.app.ShutdownCoordinator;
 import org.summerboot.jexpress.infra.metrics.HttpClientStatusListener;
 import org.summerboot.jexpress.security.ssl.SslUtil;
+import org.summerboot.jexpress.util.concurrent.BoundedVirtualThreadExecutor;
+import org.summerboot.jexpress.util.concurrent.ExecutorStatus;
 import org.summerboot.jexpress.util.concurrent.NamedDefaultThreadFactory;
 import org.summerboot.jexpress.util.lang.BeanUtil;
 import tools.jackson.databind.json.JsonMapper;
@@ -51,10 +54,11 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.TimeZone;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Semaphore;
-import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
@@ -105,16 +109,12 @@ abstract public class HttpClientConfig extends BootConfig {
 
     @Override
     public void shutdown() {
-        String tn = Thread.currentThread().getName();
-        if (responseCallbackTpe != null && !responseCallbackTpe.isShutdown()) {
-            System.out.println(tn + ": shutdown tpe: " + responseCallbackTpe);
-            responseCallbackTpe.shutdown();
-        } else {
-            System.out.println(tn + ": already shutdown tpe: " + responseCallbackTpe);
-        }
-        if (ses != null && !ses.isShutdown()) {
-            System.out.println(tn + ": shutdown ses: " + ses);
-            ses.shutdown();
+        shutdownExecutor("tpe", responseCallbackTpe);
+        shutdownExecutor("ses", ses);
+        for (ExecutorService replaced : List.copyOf(replacedCallbackExecutors)) { // REF284-R3Minor2: the ones that a reload replaced, that a client that it replaced still used
+            if (replacedCallbackExecutors.remove(replaced)) {
+                shutdownExecutor("tpe replaced by a reload", replaced);
+            }
         }
     }
 
@@ -212,13 +212,13 @@ abstract public class HttpClientConfig extends BootConfig {
 
     //3.2 HTTP Client Performance
     @ConfigHeader(title = "2. HTTP Client Performance")
-    @Config(key = "networkaddress.cache.ttl", desc = "The time-to-live for DNS cache entries, default is 30 seconds, min is -1.")
+    @Config(key = "networkaddress.cache.ttl", desc = "The time-to-live for DNS cache entries, default is 30 seconds, min is -1. The JDK reads it once: a change needs a restart")
     protected volatile Integer dnsCacheTtlSeconds = null;
-    @Config(key = "networkaddress.cache.negative.ttl", desc = "The time-to-live for negative DNS cache entries, default is 10 seconds, min is -1.")
+    @Config(key = "networkaddress.cache.negative.ttl", desc = "The time-to-live for negative DNS cache entries, default is 10 seconds, min is -1. The JDK reads it once: a change needs a restart")
     protected volatile Integer dnsCacheNegativeTtlSeconds = null;
-    @Config(key = "jdk.httpclient.keepalive.timeout", desc = "Control the lifetime of idle connections in the HTTP/1.1 connection pool, default 30 seconds since JDK 20+")
+    @Config(key = "jdk.httpclient.keepalive.timeout", desc = "Control the lifetime of idle connections in the HTTP/1.1 connection pool, default 30 seconds since JDK 20+. The JDK reads it once: a change needs a restart")
     protected volatile Long keepAliveTimeoutSeconds = null;
-    @Config(key = "jdk.httpclient.keepalive.timeout.h2", desc = "Control the lifetime of idle connections in the HTTP/2 connection pool, default 30 seconds since JDK 20+")
+    @Config(key = "jdk.httpclient.keepalive.timeout.h2", desc = "Control the lifetime of idle connections in the HTTP/2 connection pool, default 30 seconds since JDK 20+. The JDK reads it once: a change needs a restart")
     protected volatile Long keepAliveH2TimeoutSeconds = null;
 
     @Config(key = ID + ".connection.timeout.ms", defaultValue = "3000", desc = "The maximum time to wait for only the connection to be established, should be less than http.timeout.ms")
@@ -235,19 +235,16 @@ abstract public class HttpClientConfig extends BootConfig {
     @Config(key = ID + ".request.limiter.queuing.timeout.ms", defaultValue = "3000", desc = "The maximum time to wait for a concurrent request slot, default is 3000 ms, no timeout if the value is 0 or blank or Long.MAX_VALUE. If the request cannot get a slot within this time, it will be rejected with an error.")
     protected volatile Long concurrentRequestQueuingTimeoutMs = 3000L;
 
-    @Config(key = ID + ".request.idleEventMonitor.threshold.second", defaultValue = "60", desc = "Idle timeout threshold in seconds before triggering an idle event (HttpRpcClient.onIdle(IdleEventMonitor idleEventMonitor)) when no outgoing HTTP requests are sent.")
-    protected volatile int idleThresholdSecond = 60;
+    @Config(key = ID + ".request.idleEventMonitor.thresholdSeconds", defaultValue = "60", desc = "Idle timeout threshold in seconds before triggering an idle event (HttpRpcClient.onIdle(IdleEventMonitor idleEventMonitor)) when no outgoing HTTP requests are sent.")
+    protected volatile int idleThresholdSeconds = 60;
     @Config(key = ID + ".request.idleEventMonitor.name", defaultValue = "HttpClient")
     protected volatile String idleEventMonitorName = "HttpClient";
 
     @Config(key = ID + ".responseCallback.executor.enabled", defaultValue = "false", desc = "enable/disable the responseCallback.executor, default is false for quick and small response body, enable it when response is slow and large, and the responseCallback is CPU bound")
     protected volatile boolean isResponseCallbackTpeEnabled = false;
-    @Config(key = "responseCallback.executor.mode", defaultValue = "VirtualThread",
-            desc = "valid value = VirtualThread (default), CPU, IO and Mixed\n"
-                    + "use CPU core + 1 when application is CPU bound\n"
-                    + "use CPU core x 2 + 1 when application is I/O bound\n"
-                    + "need to find the best value based on your performance test result when nio.server.BizExecutor.mode=Mixed")
-    protected volatile ThreadingMode responseCallbackThreadingMode = ThreadingMode.VirtualThread;
+    @Config(key = ID + ".responseCallback.executor.mode", defaultValue = "VirtualThread",
+            desc = DESC_EXECUTOR_MODE + "\nThe callbacks are not rejected: with VirtualThread the others wait for a permit in their own virtual thread (REF284-4)")
+    protected volatile ThreadingMode responseCallbackTpeThreadingMode = ThreadingMode.VirtualThread;
 
     @Config(key = ID + ".responseCallback.executor.CoreSize", defaultValue = "" + Integer.MAX_VALUE,
             desc = "CoreSize 0 = Integer.MAX_VALUE")
@@ -261,16 +258,16 @@ abstract public class HttpClientConfig extends BootConfig {
             desc = "The waiting list size when the pool is full")
     protected volatile int responseCallbackTpeQueueSize = Integer.MAX_VALUE;// waiting list size when the pool is full
 
-    @Config(key = ID + ".responseCallback.executor.KeepAliveSec", defaultValue = "60")
+    @Config(key = ID + ".responseCallback.executor.KeepAliveSeconds", defaultValue = "60", desc = DESC_EXECUTOR_KEEP_ALIVE)
     protected volatile int responseCallbackTpeKeepAliveSeconds = 60;
 
-    @Config(key = ID + ".responseCallback.executor.prestartAllCoreThreads", defaultValue = "false")
+    @Config(key = ID + ".responseCallback.executor.prestartAllCoreThreads", defaultValue = "false", desc = DESC_EXECUTOR_POOL_ONLY)
     protected boolean responseCallbackTpePrestartAllCoreThreads = false;
 
-    @Config(key = ID + ".responseCallback.executor.allowCoreThreadTimeOut", defaultValue = "false")
+    @Config(key = ID + ".responseCallback.executor.allowCoreThreadTimeOut", defaultValue = "false", desc = DESC_EXECUTOR_POOL_ONLY)
     protected boolean responseCallbackTpeAllowCoreThreadTimeOut = false;
 
-    protected ThreadPoolExecutor responseCallbackTpe;
+    protected ExecutorService responseCallbackTpe; // REF284-4: a BoundedVirtualThreadExecutor (VirtualThread), or a ThreadPoolExecutor of platform threads
     @JsonIgnore
     protected ScheduledExecutorService ses;
 
@@ -298,6 +295,50 @@ abstract public class HttpClientConfig extends BootConfig {
 
     @JsonIgnore
     protected volatile HttpClient.Builder httpClientBuilder;
+
+    /**
+     * REF284-R3Minor2: the clients that a reload (or {@link #updateBuilder}) replaced, they finish the requests that they were given, see {@link #retire(HttpClient)}
+     */
+    @JsonIgnore
+    protected final Set<HttpClient> retiredHttpClients = ConcurrentHashMap.newKeySet();
+
+    /**
+     * REF284-R3Minor2: the executors of the callbacks that a reload replaced: one is shut down when no client uses it any more (the JDK aborts a client whose executor rejects a task: its requests fail)
+     */
+    @JsonIgnore
+    protected final Set<ExecutorService> replacedCallbackExecutors = ConcurrentHashMap.newKeySet();
+
+    /**
+     * REF284-R3Minor2: how often a client that a reload replaced is looked at, until its minimum time is over
+     */
+    protected static final long RETIRE_POLL_MILLIS = 200;
+
+    /**
+     * REF284-R3Minor2: the properties of the JVM that the first load set ({@code networkaddress.cache.ttl} ...), "" when the file did not have it
+     */
+    @JsonIgnore
+    protected final Map<String, String> appliedJvmProperties = new ConcurrentHashMap<>();
+
+    /**
+     * REF284-R3Minor2: sets a property of the JVM at the first load; at a reload, a value that is not the one of the first load is logged (a restart is needed), the property is not set again
+     *
+     * @param security a property of {@link java.security.Security}, else a system property
+     */
+    private void applyJvmProperty(boolean security, String name, Number value) {
+        final String text = value == null ? "" : value.toString();
+        final String applied = appliedJvmProperties.putIfAbsent(name, text);
+        if (applied == null) {
+            if (!text.isEmpty()) {
+                if (security) {
+                    java.security.Security.setProperty(name, text);
+                } else {
+                    System.setProperty(name, text);
+                }
+            }
+        } else if (!applied.equals(text)) {
+            warnAfterLoad("{}={}: the JDK reads it once, {} is in use until a restart", name, text.isEmpty() ? "(removed)" : text, applied.isEmpty() ? "the value of the JDK" : applied);
+        }
+    }
 
     protected HttpClientStatusListener listener = null;
 
@@ -344,33 +385,19 @@ abstract public class HttpClientConfig extends BootConfig {
             concurrentRequestQueuingTimeoutMs = null;
         }
 
-        if (dnsCacheTtlSeconds != null) {
-            if (dnsCacheTtlSeconds >= -1) {
-                java.security.Security.setProperty("networkaddress.cache.ttl", dnsCacheTtlSeconds.toString());
-            } else {
-                helper.addError("Invalid networkaddress.cache.ttl configured: " + dnsCacheTtlSeconds + " (must be >= -1)", null);
-            }
+        // REF284-R3Minor2: checked here, set after the check of the whole file on the instance in use only (applyJvmProperty): a file that failed its check, and the check of a reload on a temporary instance,
+        // changed them
+        if (dnsCacheTtlSeconds != null && dnsCacheTtlSeconds < -1) {
+            helper.addError("Invalid networkaddress.cache.ttl configured: " + dnsCacheTtlSeconds + " (must be >= -1)", null);
         }
-        if (dnsCacheNegativeTtlSeconds != null) {
-            if (dnsCacheNegativeTtlSeconds >= -1) {
-                java.security.Security.setProperty("networkaddress.cache.negative.ttl", dnsCacheNegativeTtlSeconds.toString());
-            } else {
-                helper.addError("Invalid networkaddress.cache.negative.ttl configured: " + dnsCacheNegativeTtlSeconds + " (must be >= -1)", null);
-            }
+        if (dnsCacheNegativeTtlSeconds != null && dnsCacheNegativeTtlSeconds < -1) {
+            helper.addError("Invalid networkaddress.cache.negative.ttl configured: " + dnsCacheNegativeTtlSeconds + " (must be >= -1)", null);
         }
-        if (keepAliveTimeoutSeconds != null) {
-            if (keepAliveTimeoutSeconds >= 0) {
-                System.setProperty("jdk.httpclient.keepalive.timeout", keepAliveTimeoutSeconds.toString());
-            } else {
-                helper.addError("Invalid jdk.httpclient.keepalive.timeout configured: " + keepAliveTimeoutSeconds + " (must be >= 0)", null);
-            }
+        if (keepAliveTimeoutSeconds != null && keepAliveTimeoutSeconds < 0) {
+            helper.addError("Invalid jdk.httpclient.keepalive.timeout configured: " + keepAliveTimeoutSeconds + " (must be >= 0)", null);
         }
-        if (keepAliveH2TimeoutSeconds != null) {
-            if (keepAliveH2TimeoutSeconds >= 0) {
-                System.setProperty("jdk.httpclient.keepalive.timeout.h2", keepAliveH2TimeoutSeconds.toString());
-            } else {
-                helper.addError("Invalid jdk.httpclient.keepalive.timeout.h2 configured: " + keepAliveH2TimeoutSeconds + " (must be >= 0)", null);
-            }
+        if (keepAliveH2TimeoutSeconds != null && keepAliveH2TimeoutSeconds < 0) {
+            helper.addError("Invalid jdk.httpclient.keepalive.timeout.h2 configured: " + keepAliveH2TimeoutSeconds + " (must be >= 0)", null);
         }
 
         jsonMapper = BeanUtil.buildJsonMapper(jsonParserTimeZone, deserializationFailOnUnknownProperties, deserializationCaseInsensitive, false, true, true).build();
@@ -402,18 +429,28 @@ abstract public class HttpClientConfig extends BootConfig {
         if (!isReal) {
             return;
         }
+        // REF284-R3Minor2: the JDK reads them once (the cache of the DNS when it is first used, the HTTP client when the first one is built): the first load sets them, a reload that changes one says that a restart
+        // is needed. A reload set them again, and nothing changed
+        applyJvmProperty(true, "networkaddress.cache.ttl", dnsCacheTtlSeconds);
+        applyJvmProperty(true, "networkaddress.cache.negative.ttl", dnsCacheNegativeTtlSeconds);
+        applyJvmProperty(false, "jdk.httpclient.keepalive.timeout", keepAliveTimeoutSeconds);
+        applyJvmProperty(false, "jdk.httpclient.keepalive.timeout.h2", keepAliveH2TimeoutSeconds);
 
-        ThreadPoolExecutor old = responseCallbackTpe;
-        int currentTpeHashCode = old == null ? -1 : old.hashCode();
+        ExecutorService old = responseCallbackTpe;
         if (isResponseCallbackTpeEnabled) {
-            responseCallbackTpe = buildThreadPoolExecutor(old, "HttpClient", responseCallbackThreadingMode,
+            // REF284-4: the callbacks of the HTTP client are not rejected (its own threads hand them over and must not wait): VirtualThread = one virtual thread for every callback, a Semaphore with the larger of
+            // CoreSize and MaxSize permits limits how many of them run at the same time, the others wait for a permit in their own virtual thread
+            // REF284-R3Minor2: an executor that this replaces (the mode changed) is not shut down here (false), the client that uses it may have requests in progress, see retire(HttpClient)
+            responseCallbackTpe = buildExecutor(old, "HttpClient", responseCallbackTpeThreadingMode,
                     responseCallbackTpeCoreSize, responseCallbackTpeMaxSize, responseCallbackTpeQueueSize, responseCallbackTpeKeepAliveSeconds, null,
-                    responseCallbackTpePrestartAllCoreThreads, responseCallbackTpeAllowCoreThreadTimeOut, false);
+                    responseCallbackTpePrestartAllCoreThreads, responseCallbackTpeAllowCoreThreadTimeOut, false, BoundedVirtualThreadExecutor.Overflow.WAIT, false);
         } else {
             responseCallbackTpe = null;
         }
-        int newTpeHashCode = responseCallbackTpe == null ? -1 : responseCallbackTpe.hashCode();
-        boolean isHttpClientSettingsChanged = newTpeHashCode != currentTpeHashCode;
+        if (old != null && old != responseCallbackTpe) {
+            // REF284-R3Minor2: shut down after the last client that uses it. It was shut down at once (a new mode, the callbacks turned off): the JDK aborted the client, its requests in progress failed
+            replacedCallbackExecutors.add(old);
+        }
         // 1. save
         ScheduledExecutorService sesold = ses;
 
@@ -506,20 +543,25 @@ abstract public class HttpClientConfig extends BootConfig {
         } else {
             httpClientBuilder.proxy(ProxySelector.of((InetSocketAddress) Proxy.NO_PROXY.address()));
         }
-        httpClient = httpClientBuilder.build();
+        HttpClient built = httpClientBuilder.build();
+        // REF284-R3Minor2: the client that this replaces is closed when its requests are done. It was never closed (old above is the executor of the callbacks): its thread and its connections stayed until a GC,
+        // System.gc() was called for it at every load. Retired before it is replaced: the executor that it uses is never seen unused
+        retire(httpClient);
+        httpClient = built;
         // 3. register new
         if (isResponseCallbackTpeEnabled) {
-            ses = Executors.newSingleThreadScheduledExecutor(NamedDefaultThreadFactory.build("HttpClient.QPS_SERVICE", true));
+            ses = Executors.newSingleThreadScheduledExecutor(NamedDefaultThreadFactory.buildDaemon("HttpClient.QPS_SERVICE")); // REF284-4: the timer of the report is a platform thread of the daemon kind
             ses.scheduleAtFixedRate(() -> {
-                int queue = responseCallbackTpe.getQueue().size();
-                int active = responseCallbackTpe.getActiveCount();
+                ExecutorStatus status = ExecutorStatus.of(responseCallbackTpe); // REF284-4: a thread pool, or a virtual thread executor
+                long queue = status.queue();
+                long active = status.active();
                 if (active > 0 || queue > 0) {
-                    long task = responseCallbackTpe.getTaskCount();
-                    long completed = responseCallbackTpe.getCompletedTaskCount();
-                    long pool = responseCallbackTpe.getPoolSize();
-                    int core = responseCallbackTpe.getCorePoolSize();
-                    long max = responseCallbackTpe.getMaximumPoolSize();
-                    long largest = responseCallbackTpe.getLargestPoolSize();
+                    long task = status.task();
+                    long completed = status.completed();
+                    long pool = status.pool();
+                    long core = status.core();
+                    long max = status.max();
+                    long largest = status.largest();
                     if (listener != null) {
                         listener.onHTTPClientAccessReportUpdate(task, completed, queue, active, pool, core, max, largest);
                     }
@@ -529,22 +571,122 @@ abstract public class HttpClientConfig extends BootConfig {
         }
 
         // 4. shutdown old
-        if (old != null && isHttpClientSettingsChanged) {
-            old.shutdown();
-        }
         if (sesold != null) {
             sesold.shutdown();
         }
-        System.gc();
+        shutdownUnusedCallbackExecutors(); // REF284-R3Minor2: one that no client uses (the replaced client was given another one by updateBuilder)
 
-        // REF283-7
-        Thread shutdownHook = new Thread(() -> {
-            try {
-                getHttpClient().shutdownNow();
-            } catch (Exception ignore) {
+        // REF283-7, REF284-R3M1: the CLIENTS phase of the shutdown of the process, after the servers drained (it was a hook for every load, that ran while they drained: the calls of their requests were aborted).
+        // The name is the one of this config: a reload replaces the registration, the client of the time of the shutdown is closed. REF284-R3Minor2: and the clients that a reload replaced
+        ShutdownCoordinator.JVM.register(ShutdownCoordinator.Phase.CLIENTS, "HttpClient " + getClass().getName(), timeLeftMillis -> closeClients());
+    }
+
+    /**
+     * REF284-R3Minor2: the CLIENTS phase of the shutdown of the process: the client, and the clients that a reload replaced (they do not wait for their requests any more), at once
+     */
+    protected void closeClients() {
+        for (HttpClient retired : List.copyOf(retiredHttpClients)) {
+            if (retiredHttpClients.remove(retired)) {
+                retired.shutdownNow();
             }
-        }, this.getClass() + ".shutdown");
-        Runtime.getRuntime().addShutdownHook(shutdownHook);
+        }
+        HttpClient client = getHttpClient();
+        if (client != null) {
+            client.shutdownNow();
+        }
+    }
+
+    /**
+     * REF284-R3Minor2: closes a client that a reload (or {@link #updateBuilder}) replaced, when the requests that it was given are done. After {@link #retireMinWait()} it takes no new request
+     * ({@link HttpClient#shutdown()}: a request that read the client just before the reload has been sent), its requests and the bodies of their responses go on, until {@link #retireMaxWait()} at the latest
+     * ({@link HttpClient#shutdownNow()}). The executor of the callbacks that it used is shut down after it, when no other client uses it. The CLIENTS phase of the shutdown of the process closes it at once.
+     *
+     * @param replaced the client that is replaced, null: none
+     */
+    protected void retire(HttpClient replaced) {
+        if (replaced == null) {
+            return;
+        }
+        retiredHttpClients.add(replaced);
+        Thread.ofVirtual().name("HttpClientRetire." + name()).start(() -> closeWhenDone(replaced));
+    }
+
+    private void closeWhenDone(HttpClient replaced) {
+        final long start = System.nanoTime();
+        boolean forced = false;
+        try {
+            final long minWait = retireMinWait().toNanos();
+            long waited;
+            while (retiredHttpClients.contains(replaced) && (waited = System.nanoTime() - start) < minWait) {
+                Thread.sleep(Math.max(1, Math.min(RETIRE_POLL_MILLIS, TimeUnit.NANOSECONDS.toMillis(minWait - waited))));
+            }
+            if (retiredHttpClients.contains(replaced)) {
+                replaced.shutdown(); // no new request, the requests in progress go on
+                long left = retireMaxWait().toNanos() - (System.nanoTime() - start);
+                if (!replaced.awaitTermination(Duration.ofNanos(Math.max(1, left)))) {
+                    forced = true;
+                    replaced.shutdownNow();
+                    replaced.awaitTermination(Duration.ofSeconds(1)); // its requests are failed, through its executor
+                }
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            replaced.shutdownNow();
+        } finally {
+            if (retiredHttpClients.remove(replaced)) { // not closed by the shutdown of the process
+                if (forced) {
+                    warnAfterLoad("the HTTP client replaced by a reload is closed after {}, some of its requests were not done", retireMaxWait());
+                } else {
+                    infoAfterLoad("the HTTP client replaced by a reload is closed");
+                }
+            }
+            shutdownUnusedCallbackExecutors();
+        }
+    }
+
+    /**
+     * REF284-R3Minor2: shuts down an executor of the callbacks that a reload replaced, when no client uses it any more
+     */
+    private void shutdownUnusedCallbackExecutors() {
+        for (ExecutorService executor : List.copyOf(replacedCallbackExecutors)) {
+            if (!isUsedByAClient(executor) && replacedCallbackExecutors.remove(executor)) {
+                executor.shutdown();
+            }
+        }
+    }
+
+    private boolean isUsedByAClient(ExecutorService executor) {
+        if (usesExecutor(httpClient, executor)) {
+            return true;
+        }
+        for (HttpClient retired : retiredHttpClients) {
+            if (usesExecutor(retired, executor)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean usesExecutor(HttpClient client, ExecutorService executor) {
+        return client != null && client.executor().orElse(null) == executor;
+    }
+
+    /**
+     * REF284-R3Minor2: a client that a reload replaced still takes requests for this time: a request that read it just before the reload is sent
+     *
+     * @return 5 seconds
+     */
+    protected Duration retireMinWait() {
+        return Duration.ofSeconds(5);
+    }
+
+    /**
+     * REF284-R3Minor2: a client that a reload replaced is closed after this time even when some of its requests, or the bodies of their responses, are not done
+     *
+     * @return 120 seconds, the default time limit of a task of the business executor ({@code nio.server.BizExecutor.TaskTimeoutSeconds})
+     */
+    protected Duration retireMaxWait() {
+        return Duration.ofSeconds(120);
     }
 
     // 3. HttpClient
@@ -557,9 +699,11 @@ abstract public class HttpClientConfig extends BootConfig {
     }
 
     public HttpClient updateBuilder(HttpClient.Builder builder) {
+        HttpClient built = builder.build();
+        retire(this.httpClient); // REF284-R3Minor2: the client that it replaced was left open
         this.httpClientBuilder = builder;
-        this.httpClient = builder.build();
-        return this.httpClient;
+        this.httpClient = built;
+        return built;
     }
 
     public Map<String, String> getHttpClientDefaultRequestHeaders() {
@@ -702,16 +846,16 @@ abstract public class HttpClientConfig extends BootConfig {
         return concurrentRequestQueuingTimeoutMs;
     }
 
-    public int getIdleThresholdSecond() {
-        return idleThresholdSecond;
+    public int getIdleThresholdSeconds() {
+        return idleThresholdSeconds;
     }
 
     public String getIdleEventMonitorName() {
         return idleEventMonitorName;
     }
 
-    public ThreadingMode getResponseCallbackThreadingMode() {
-        return responseCallbackThreadingMode;
+    public ThreadingMode getResponseCallbackTpeThreadingMode() {
+        return responseCallbackTpeThreadingMode;
     }
 
     public int getResponseCallbackTpeKeepAliveSeconds() {
@@ -726,7 +870,11 @@ abstract public class HttpClientConfig extends BootConfig {
         return responseCallbackTpeAllowCoreThreadTimeOut;
     }
 
-    public ThreadPoolExecutor getResponseCallbackTpe() {
+    /**
+     * REF284-4: the executor of the callbacks: a {@link BoundedVirtualThreadExecutor} for the mode VirtualThread, a {@link java.util.concurrent.ThreadPoolExecutor} for CPU, IO and Mixed (it was a
+     * {@code ThreadPoolExecutor} in every mode), null when {@code responseCallback.executor.enabled} is false
+     */
+    public ExecutorService getResponseCallbackTpe() {
         return responseCallbackTpe;
     }
 

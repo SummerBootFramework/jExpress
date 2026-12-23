@@ -59,7 +59,7 @@ public abstract class HttpRpcClient implements RpcClient, IdleEventMonitor.IdleE
     protected final IdleEventMonitor idleEventMonitor = new IdleEventMonitor(getConfig().getIdleEventMonitorName()) {
         @Override
         public long getIdleIntervalMillis() {
-            return TimeUnit.SECONDS.toMillis(getConfig().getIdleThresholdSecond());
+            return TimeUnit.SECONDS.toMillis(getConfig().getIdleThresholdSeconds());
         }
     };
 
@@ -256,7 +256,9 @@ public abstract class HttpRpcClient implements RpcClient, IdleEventMonitor.IdleE
         }
         msg = requestId + "rpc: " + msg;
         if (updateContext && context != null) {
-            Err e = new Err(errorCode, null, msg, ex);
+            // REF284-R3M2: the URI (with its query), the addresses of the host and the exception are the internalInfo, in the log of the server only (the report of the request, Err.toStringEx(true)); the client
+            // gets the error code and the ref. They were the errorDesc, in the response to the client
+            Err e = new Err(errorCode, null, null, ex, msg);
             context.status(status).error(e);
         }
 

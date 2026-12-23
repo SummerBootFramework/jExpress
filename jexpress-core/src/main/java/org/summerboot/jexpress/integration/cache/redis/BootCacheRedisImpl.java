@@ -29,6 +29,7 @@ import org.summerboot.jexpress.api.mail.PostOffice;
 import org.summerboot.jexpress.boot.config.BootConfig;
 import org.summerboot.jexpress.integration.cache.domain.FlashSale;
 import org.summerboot.jexpress.integration.mail.config.SmtpClientConfig;
+import org.summerboot.jexpress.util.concurrent.BoundedVirtualThreadExecutor;
 import org.summerboot.jexpress.util.lang.BeanUtil;
 import redis.clients.jedis.Jedis;
 import redis.clients.jedis.Pipeline;
@@ -43,7 +44,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -91,9 +91,8 @@ public class BootCacheRedisImpl implements AuthTokenCache, BootCache {
 
     protected static final Logger log = LogManager.getLogger(BootCacheRedisImpl.class.getName());
 
-    protected static final ThreadPoolExecutor tpe = BootConfig.buildThreadPoolExecutor(null, "Redis", BootConfig.ThreadingMode.VirtualThread,
-            1, 1, 1, 60, null,
-            false, false, false);
+    // REF284-4: the failover of the master runs one at a time: a Semaphore with one permit, a second one is rejected (it was a pool of one virtual thread with a waiting list of one)
+    protected static final BoundedVirtualThreadExecutor tpe = new BoundedVirtualThreadExecutor("Redis", 1, BoundedVirtualThreadExecutor.Overflow.REJECT);
 
     protected static final RuntimeException REDIS_MASTER_NULL_EX = new RuntimeException("Redis master is null");
 
@@ -312,10 +311,16 @@ public class BootCacheRedisImpl implements AuthTokenCache, BootCache {
 
     /**
      * REF283-16.10: atomic GETDEL of "ws:token:" + oneTimeToken, so a token can be redeemed once even by concurrent requests or nodes.
-     * Returns null (fail closed) if the token is unknown, expired, already used, or Redis is unavailable.
+     * Returns null (fail closed) if the token is unknown, expired or already used.
+     * <p>
+     * REF284-C4: one call, no retry, no sleep. The token of a WebSocket handshake is verified before the caller has any credentials, and the call used to retry 6 times with 500 ms between them while Redis did not
+     * answer (3 seconds and more of a business thread for every handshake request); a retry of GETDEL is not safe either, the first call may have consumed the token and lost its answer. Redis that does not answer
+     * is an error, not a token that is unknown: it throws (the handshake is answered 503, not 401), a connection that is not available is waited for at most {@code redis.Pool.MaxWait.Millis}.
      *
      * @param key
      * @return the caller, or null
+     * @throws redis.clients.jedis.exceptions.JedisException Redis can not be reached or does not answer
+     * @throws IllegalStateException                         there is no Redis master
      */
     @Override
     public Caller oneTimeTokenVerifyAndDestroy(String key) {
@@ -323,7 +328,14 @@ public class BootCacheRedisImpl implements AuthTokenCache, BootCache {
             return null;
         }
         final Holder<String> holder = new Holder<>(null);
-        execute(true, jedis -> holder.value(jedis.getDel(OTT_KEY_PREFIX + key)));
+        final boolean[] called = {false};
+        execute(false, jedis -> {
+            called[0] = true;
+            holder.value(jedis.getDel(OTT_KEY_PREFIX + key));
+        });
+        if (!called[0]) { // there is no master: executeEx has told onRedisDown, and returned without a call
+            throw new IllegalStateException("Redis is not available: no master");
+        }
         String json = holder.value();
         return json == null ? null : BeanUtil.fromJson(json, User.class);
     }

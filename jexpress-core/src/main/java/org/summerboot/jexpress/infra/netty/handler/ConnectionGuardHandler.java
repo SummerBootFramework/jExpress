@@ -30,7 +30,6 @@ import org.summerboot.jexpress.util.net.GeoIpUtil;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.util.HexFormat;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -42,7 +41,8 @@ import java.util.function.Supplier;
  * handshake, the decoding of the request, a thread of the business executor).
  * <ol>
  *     <li>the caller address filter ({@code nio.server.filter.CallerAddress.*}): an address that is blocked was only refused after the handshake, the decoding and the dispatch of its request. The filter
- *     is applied here only for the address options that do not need a DNS lookup (a lookup would block the event loop), the others are still applied to the request;</li>
+ *     is applied here without a DNS lookup (a lookup would block the event loop): its address and network entries always, its host name and regex entries when the option needs no lookup (REF284-R3Minor4),
+ *     the request is filtered again with all of them;</li>
  *     <li>{@code nio.server.MaxConnections}: the number of the connections of the server (all its bindings) at the same time;</li>
  *     <li>{@code nio.server.MaxConnectionsPerAddress}: the number of the connections of one client address (an IPv6 client counts by its /64 network, it can use any address of it).</li>
  * </ol>
@@ -125,26 +125,13 @@ public class ConnectionGuardHandler extends ChannelInboundHandlerAdapter {
     }
 
     /**
+     * REF284-R3Minor4: the address and the network entries of the filter are compared here whatever the option is (they need no DNS lookup); the host name and the regex entries too when the option does not
+     * look the name of the caller up in the DNS (a lookup would block the event loop), they are compared when the request is processed otherwise. The whole filter is applied to the request again.
+     *
      * @return the reason why the address is blocked, null = it is not
      */
     protected String filter(NioConfig cfg, SocketAddress remote) {
-        Set<String> whitelist = cfg.getCallerAddressFilterWhitelist();
-        Set<String> blacklist = cfg.getCallerAddressFilterBlacklist();
-        if ((whitelist == null || whitelist.isEmpty()) && (blacklist == null || blacklist.isEmpty())) {
-            return null;
-        }
-        GeoIpUtil.CallerAddressFilterOption option = cfg.getCallerAddressFilterOption();
-        if (option == null) {
-            option = GeoIpUtil.CallerAddressFilterOption.HostAddress;
-        }
-        switch (option) {
-            case HostName, AddrHostName, CanonicalHostName -> {
-                return null; // a reverse DNS lookup blocks the event loop: the address is filtered when the request is processed
-            }
-            default -> {
-                return GeoIpUtil.callerAddressFilter(remote, whitelist, blacklist, option);
-            }
-        }
+        return GeoIpUtil.callerAddressFilter(remote, cfg.getCallerAddressFilterWhitelistRules(), cfg.getCallerAddressFilterBlacklistRules(), cfg.getCallerAddressFilterOption(), false);
     }
 
     private boolean acquireTotal(int max) {

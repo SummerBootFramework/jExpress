@@ -594,6 +594,18 @@ public class FormatterUtil {
 
     private static final Map<String, Pattern> patternCache = new ConcurrentHashMap<>();
 
+    /**
+     * REF284-Minor2: what is between the quotes of a JSON string, up to its closing quote: characters, and escape sequences ({@code \"}, {@code \\}, {@code \n}, {@code \u00e9}...) in which a quote or a backslash does
+     * not end the string. The quantifiers are possessive: the matcher does not go back, and does not recurse for every character of the value (a body is as long as the limit of the aggregator, a response is longer).
+     */
+    private static final String JSON_STRING_CONTENT = "[^\"\\\\]*+(?:\\\\.[^\"\\\\]*+)*+";
+
+    /**
+     * REF284-Minor2: the same in the text that {@link org.summerboot.jexpress.security.SecurityUtil#sanitizeCRLF(String)} made of the JSON (the request body in the log): every quote of it is {@code \"}, every backslash is {@code \\}, a control character or one
+     * that is not ASCII is {@code \n}, {@code \t}, {@code \u00e9}... A backslash of the JSON (two characters now) takes the character that it escapes with it. The body is one line of the log: there is no line break in it.
+     */
+    private static final String SANITIZED_JSON_STRING_CONTENT = "(?:[^\\\\\"\\r\\n]++|\\\\[^\\\\\"\\r\\n]|\\\\\\\\(?:\\\\\\\\|\\\\\"|\\\\?[^\\\\\"\\r\\n]))*+";
+
     public enum RegexType {
         jsonNumber, jsonString, jsonArray,
         jsonNumberSanitized, jsonStringSanitized, jsonArraySanitized,
@@ -607,8 +619,9 @@ public class FormatterUtil {
             String regex = switch (type) {
                 case jsonNumber -> "(\"" + dataFieldName + "\"\\s*:\\s*)(\\d+)";
                 case jsonNumberSanitized -> "(\"" + dataFieldName + "\\\\\"\\s*:\\s*)(\\d+)";
-                case jsonString -> "(\"" + dataFieldName + "\"\\s*:\\s*\")[^\"]*(\")";//("key"\s*:\s*")[^"]*(")
-                case jsonStringSanitized -> "(\"" + dataFieldName + "\\\\\"\\s*:\\s*\\\\\")[^\"]*(\\\\\")";//("key"\s*:\s*")[^"]*(")
+                case jsonString -> "(\"" + dataFieldName + "\"\\s*:\\s*\")" + JSON_STRING_CONTENT + "(\")";//("key"\s*:\s*")content(")
+                // a value that is not closed (a body that is not JSON, or is cut) ends with its line: it is masked to the end of it, nothing of it is left in the log
+                case jsonStringSanitized -> "(\"" + dataFieldName + "\\\\\"\\s*:\\s*\\\\\")" + SANITIZED_JSON_STRING_CONTENT + "(\\\\\"|(?=[\\r\\n])|\\z)";//("key\"\s*:\s*\")content(\"|end of the line)
                 case jsonArray -> "(\"" + dataFieldName + "\"\\s*:\\s*\\[)[^\\[]*(\\])";
                 case jsonArraySanitized -> "(\"" + dataFieldName + "\\\\\"\\s*:\\s*\\[)[^\\[]*(\\])";
                 case xml -> String.format("(<%1$s>)(.*?)(</%1$s>)", Pattern.quote(dataFieldName));

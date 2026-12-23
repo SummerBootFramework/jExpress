@@ -36,5 +36,10 @@ public interface JExpressConfig {
 
     void load(File cfgFile, boolean isReal) throws Exception;
 
-    void shutdown();
+    /**
+     * REF284-5: releases what the configuration holds (a thread pool, a connection pool). It is called when the JVM exits (the hook that {@code ConfigUtil.loadConfig} registers for every configuration), and for an
+     * instance that was only loaded to check a file ({@code BootConfig.load(file, false)}). A configuration that holds nothing does not override it.
+     */
+    default void shutdown() {
+    }
 }

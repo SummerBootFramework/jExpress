@@ -54,4 +54,17 @@ public class NamedDefaultThreadFactory implements ThreadFactory {
                 ? Thread.ofVirtual().name(namePrefix, 0).factory() // Java 21+ only
                 : new NamedDefaultThreadFactory(namePrefix);
     }
+
+    /**
+     * REF284-4: the threads of the timers (a status report every second): a platform thread of the daemon kind, as a virtual thread is. A virtual thread has nothing to give to a scheduled executor that has
+     * one thread and sleeps between two runs, and the JDK has no scheduled executor of a virtual thread per task, so it was a pool of virtual threads for nothing.
+     */
+    public static ThreadFactory buildDaemon(String tpeName) {
+        final ThreadFactory factory = build(tpeName, false);
+        return r -> {
+            Thread t = factory.newThread(r);
+            t.setDaemon(true);
+            return t;
+        };
+    }
 }

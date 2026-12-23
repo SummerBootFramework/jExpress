@@ -169,9 +169,9 @@ abstract public class BootController extends PingController {
     //@CaptureTransaction("user.signJWT")
     @Log(requestBody = false, maskDataFields = BootUri.X_AUTH_TOKEN)
     @Anonymous // REF283-V5-D1: public on purpose (stays reachable with security.defaultDeny=true)
-    public Caller longin_jSecurityCheck(@Parameter(required = true) @Nonnull @FormParam("j_username") String userId,
-                                        @FormParam("j_password") String password,
-                                        @Parameter(hidden = true) final SessionContext context) throws NamingException {
+    public Caller login_jSecurityCheck(@Parameter(required = true) @Nonnull @FormParam("j_username") String userId,
+                                       @FormParam("j_password") String password,
+                                       @Parameter(hidden = true) final SessionContext context) throws NamingException {
         return login(auth, userId, password, context);
     }
 
@@ -203,8 +203,8 @@ abstract public class BootController extends PingController {
     //@CaptureTransaction("user.signJWT")
     @Log(requestBody = false, maskDataFields = BootUri.X_AUTH_TOKEN)
     @Anonymous // REF283-V5-D1
-    public Caller longin_JSON(@Valid @Nonnull LoginVo loginVo,
-                              @Parameter(hidden = true) final SessionContext context) throws NamingException {
+    public Caller login_JSON(@Valid @Nonnull LoginVo loginVo,
+                             @Parameter(hidden = true) final SessionContext context) throws NamingException {
         return login(auth, loginVo.getUsername(), loginVo.getPassword(), context);
     }
 

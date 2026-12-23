@@ -31,13 +31,13 @@ import org.summerboot.jexpress.api.common.ProcessorSettings;
 import org.summerboot.jexpress.api.common.ServiceError;
 import org.summerboot.jexpress.api.common.SessionContext;
 import org.summerboot.jexpress.boot.BootConstants;
+import org.summerboot.jexpress.infra.grpc.server.config.GrpcServerConfig;
 import org.summerboot.jexpress.infra.netty.NioServerHttpRequestHandler;
 import org.summerboot.jexpress.security.SecurityUtil;
 import org.summerboot.jexpress.util.format.FormatterUtil;
 import org.summerboot.jexpress.util.time.TimeUtil;
 
 import java.time.ZoneId;
-import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -57,8 +57,10 @@ public class GrpcServerCallListener<ReqT> extends ForwardingServerCallListener.S
     private final SessionContext sessionContext;
     private final Caller caller;
 
-    private List<String> httpPostRequestBodyList; // null until first message
-    private long totalBodyLength = 0L; // O(1) real-time recording of total length
+    /**
+     * REF284-NC4: the request messages that the report keeps, within gRpc.server.log.maxBodyChars: the text of every message was kept until the call ended. null when the logger is not at INFO: nothing is kept
+     */
+    private final BodyLogBudget requestBodyLog;
 
     private final Long hit;
 
@@ -81,6 +83,15 @@ public class GrpcServerCallListener<ReqT> extends ForwardingServerCallListener.S
      * @param isBusinessRequest
      */
     public GrpcServerCallListener(ServerCall.Listener<ReqT> delegate, Context ctx, String fullMethodName, boolean isBusinessRequest, Metadata metadata, SessionContext sessionContext, Caller caller) {
+        this(delegate, ctx, fullMethodName, isBusinessRequest, metadata, sessionContext, caller, GrpcServerConfig.cfg.getLogMaxBodyChars());
+    }
+
+    /**
+     * REF284-NC4
+     *
+     * @param maxBodyChars gRpc.server.log.maxBodyChars: the characters of the request messages that the report keeps
+     */
+    GrpcServerCallListener(ServerCall.Listener<ReqT> delegate, Context ctx, String fullMethodName, boolean isBusinessRequest, Metadata metadata, SessionContext sessionContext, Caller caller, int maxBodyChars) {
         super(delegate);
         this.ctx = ctx;
         this.fullMethodName = fullMethodName;
@@ -89,6 +100,7 @@ public class GrpcServerCallListener<ReqT> extends ForwardingServerCallListener.S
         this.sessionContext = sessionContext;
         this.caller = caller;
         this.hit = sessionContext == null ? null : sessionContext.hit();
+        this.requestBodyLog = isBusinessRequest && log.isInfoEnabled() ? BodyLogBudget.firstMessages(maxBodyChars) : null;
     }
 
     @Override
@@ -108,17 +120,11 @@ public class GrpcServerCallListener<ReqT> extends ForwardingServerCallListener.S
     public void onMessage(ReqT message) {
         applyLogContext("onMessage", true);
         Context previous = this.ctx.attach();
-        if (isBusinessRequest && message != null && log.isInfoEnabled()) {
-            if (httpPostRequestBodyList == null) {
-                httpPostRequestBodyList = new ArrayList<>();
-            }
-            String bodyStr = message.toString();
-            httpPostRequestBodyList.add(bodyStr);
-            totalBodyLength += bodyStr.length(); // Required character count (for log truncation and quota estimation)
-            // totalBodyLength += com.google.common.base.Utf8.encodedLength(bodyStr); // Requires the precise number of UTF-8 bytes (for scenarios involving a mix of Chinese and English)
-        }
 
         try {
+            if (requestBodyLog != null) {
+                requestBodyLog.add(message); // REF284-NC4: the text of a message that does not fit in the budget is not even built, see BodyLogBudget
+            }
             super.onMessage(message);
         } finally {
             this.ctx.detach(previous);
@@ -245,7 +251,10 @@ public class GrpcServerCallListener<ReqT> extends ForwardingServerCallListener.S
         //line4
         sessionContext.reportPOI(null, sb);
         String sanitizedUserInput = null;
-        if (httpPostRequestBodyList != null) {
+        long requestDataBytes = 0L;
+        if (requestBodyLog != null) { // REF284-NC4: the size is the size of the messages in bytes (it was the characters of their text), the text is what fits in gRpc.server.log.maxBodyChars
+            requestDataBytes = requestBodyLog.bytes();
+            List<String> httpPostRequestBodyList = requestBodyLog.texts();
             int size = httpPostRequestBodyList.size();
             if (size == 1) {
                 sanitizedUserInput = sanitizeUserInput(httpPostRequestBodyList.get(0));// CWE-117 False Positive prove
@@ -257,11 +266,19 @@ public class GrpcServerCallListener<ReqT> extends ForwardingServerCallListener.S
                 }
                 sanitizedUserInput = sb2.toString();
             }
+            String omitted = requestBodyLog.omittedNote(); // not user input: it is not sanitized
+            if (omitted != null) {
+                sanitizedUserInput = sanitizedUserInput == null ? omitted : sanitizedUserInput.endsWith(BootConstants.BR) ? sanitizedUserInput + omitted : sanitizedUserInput + BootConstants.BR + omitted;
+            }
         }
 
-        long requestDataBytes = totalBodyLength;
         String responseBody = sessionContext.txt();
         long responseDataBytes = responseBody == null ? 0 : responseBody.length();
+        BodyLogBudget responseBodyLog = sessionContext.sessionAttribute(BodyLogBudget.RESPONSE_ATTRIBUTE); // REF284-NC4: set by GrpcServerInterceptor
+        if (responseBodyLog != null && responseBodyLog.messages() > 0) {
+            responseBody = responseBodyLog.responseLog();
+            responseDataBytes = responseBodyLog.bytes();
+        }
         buildClientServerCommunication(fullMethodName, requestHeaders, requestDataBytes, sanitizedUserInput, sessionContext.responseHeaders(), responseDataBytes, responseBody, sessionContext, sb, isTraceAll);
         sessionContext.reportMemo(sb, log.getLevel());
         sessionContext.reportError(sb);

@@ -22,9 +22,15 @@ import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.SimpleChannelInboundHandler;
 import io.netty.handler.codec.http.HttpObject;
 import io.netty.handler.codec.http.HttpRequest;
+import io.netty.handler.codec.http.HttpResponseStatus;
+import io.netty.handler.codec.http.multipart.HttpPostRequestDecoder;
 import io.netty.util.ReferenceCountUtil;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.summerboot.jexpress.api.common.BootErrorCode;
+import org.summerboot.jexpress.api.common.Err;
+import org.summerboot.jexpress.api.common.SessionContext;
+import org.summerboot.jexpress.boot.BootConstants;
 import org.summerboot.jexpress.infra.netty.util.NioHttpUtil;
 import org.summerboot.jexpress.webserver.multipart.MultipartUtil;
 
@@ -58,7 +64,16 @@ public class BootHttpFileUploadRejector extends SimpleChannelInboundHandler<Http
         boolean isMultipart = false;
         if (httpObject instanceof HttpRequest) {
             HttpRequest request = (HttpRequest) httpObject;
-            isMultipart = MultipartUtil.isMultipart(request);
+            try {
+                isMultipart = MultipartUtil.isMultipart(request);
+            } catch (HttpPostRequestDecoder.ErrorDataDecoderException ex) {
+                // REF284-M7: declared multipart, with a boundary that has no value: it was an exception that nobody answered, the request waited for the idle timeout
+                ReferenceCountUtil.release(httpObject);
+                SessionContext context = SessionContext.build(BootConstants.APP_ID + "-upload-reject", 0);
+                context.error(new Err(BootErrorCode.NIO_FILE_UPLOAD_BAD_REQUEST, null, "Invalid multipart request: " + ex.getMessage(), null)).status(HttpResponseStatus.BAD_REQUEST);
+                NioHttpUtil.sendResponse(ctx, false, context, null, null); // the answer ends the connection: what the client sends next is not a request
+                return;
+            }
             if (isMultipart) {
                 ReferenceCountUtil.release(httpObject);
                 //NioHttpUtil.sendError(ctx, HttpResponseStatus.FORBIDDEN, BootErrorCode.NIO_EXCEED_FILE_SIZE_LIMIT, "file upload not supported", null);

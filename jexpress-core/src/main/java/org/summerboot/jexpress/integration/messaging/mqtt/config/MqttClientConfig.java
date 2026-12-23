@@ -85,7 +85,7 @@ abstract public class MqttClientConfig extends BootConfig {
     @Config(key = KEY_kmf_key, StorePwdKey = KEY_kmf_StorePwdKey, AliasKey = KEY_kmf_AliasKey, AliasPwdKey = KEY_kmf_AliasPwdKey,
             desc = DESC_KMF_CLIENT,
             callbackMethodName4Dump = "generateTemplate_keystore")
-    //@JsonIgnore
+    @JsonIgnore // REF284-NM4: it was commented out, the dump had the 4.7 KB of the properties of the JSSE provider in it
     protected volatile KeyManagerFactory kmf;
 
     protected void generateTemplate_keystore(StringBuilder sb, Properties currentValues) {
@@ -148,10 +148,6 @@ abstract public class MqttClientConfig extends BootConfig {
             SslUtil.logEffectiveGroups("MQTT client", "JDK", tlsGroups); // REF283-6
             socketFactory = new SslConnectionFactory(keyManagers, trustManagers, tlsProtocol, tlsCipherSuites, tlsGroups); // REF283-3.P1, REF283-11
         }
-    }
-
-    @Override
-    public void shutdown() {
     }
 
     public MqttAsyncClient build() throws MqttException {

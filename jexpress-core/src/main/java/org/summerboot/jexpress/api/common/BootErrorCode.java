@@ -72,6 +72,7 @@ public interface BootErrorCode {
     int SERVICE_UNAVAILABLE = getErrorCode(NIO_BASE + 12);
     int SERVICE_HEALTH_CHECK_FAILED = getErrorCode(NIO_BASE + 13);
     int SERVICE_PAUSED = getErrorCode(NIO_BASE + 14);
+    int SERVICE_TIMEOUT = getErrorCode(NIO_BASE + 15); // REF284-NM1: the request ran over nio.server.BizExecutor.TaskTimeoutSeconds
 
     //IO
     int IO_BASE = getErrorCode(20, true);

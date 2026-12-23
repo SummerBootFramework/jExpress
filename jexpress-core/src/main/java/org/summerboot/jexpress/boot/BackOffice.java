@@ -23,6 +23,8 @@ import org.summerboot.jexpress.annotation.config.ConfigHeader;
 import org.summerboot.jexpress.api.common.BootErrorCode;
 import org.summerboot.jexpress.boot.config.BootConfig;
 import org.summerboot.jexpress.boot.config.ConfigUtil;
+import org.summerboot.jexpress.boot.lifecycle.app.ShutdownCoordinator;
+import org.summerboot.jexpress.util.concurrent.BoundedVirtualThreadExecutor;
 import org.summerboot.jexpress.util.reflect.ReflectionUtil;
 
 import java.io.File;
@@ -32,7 +34,9 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 /**
@@ -44,6 +48,8 @@ public class BackOffice extends BootConfig {
         String t = generateTemplate(BackOffice.class, "\n");
         System.out.println(t);
     }
+
+    protected static final int DEFAULT_SHUTDOWN_TIMEOUT_SECONDS = 30; // REF284-R3M1, it was the one of NioConfig (REF284-M5)
 
     public static final BackOffice agent = new BackOffice();
 
@@ -74,14 +80,26 @@ public class BackOffice extends BootConfig {
             throw new IllegalArgumentException("efault.lineSeparator=" + lineSeparator + ", available values: system, Linux, Windows");
         }
 
-        tpe = buildThreadPoolExecutor(tpe, "BackOffice", tpeThreadingMode,
+        // REF284-4: the tasks of the application are not rejected (the waiting list was unbounded, the policy of a full pool DiscardPolicy): VirtualThread = one virtual thread for every task, a Semaphore with the larger of
+        // core and max permits (32 by default) limits how many of them run at the same time, the others wait for a permit in their own virtual thread
+        // REF284-logging: this runs in the static initializer of SummerSingularity, before the logging is initialized: what is built here must not create a Log4j Logger (use DeferredLog)
+        tpe = buildExecutor(tpe, "BackOffice", tpeThreadingMode,
                 tpeCore, tpeMax, tpeQueue, tpeKeepAliveSeconds, new ThreadPoolExecutor.DiscardPolicy(),
-                prestartAllCoreThreads, allowCoreThreadTimeOut, false);
+                tpePrestartAllCoreThreads, tpeAllowCoreThreadTimeOut, false, BoundedVirtualThreadExecutor.Overflow.WAIT);
 
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-                    tpe.shutdown();
-                }, "ShutdownHook.BackOffice")
-        );
+        // REF284-5: not in shutdown(): BootConfig.load(file, false) calls shutdown() when it is done, and the agent is loaded that way when the application starts (SummerSingularity)
+        // REF284-R3M1: the EXECUTORS phase of the shutdown of the process, after the servers drained and the application was told (it was a hook of its own, at the same time as the servers): what is queued (an
+        // e-mail) is done, within the time of the phase. The agent, not this instance: the instance that checks a file has the same name, it replaces the registration with the same task
+        ShutdownCoordinator.JVM.register(ShutdownCoordinator.Phase.EXECUTORS, "BackOffice.executor", timeLeftMillis -> {
+            ExecutorService executor = agent.tpe;
+            if (executor != null) {
+                executor.shutdown();
+                executor.awaitTermination(timeLeftMillis, TimeUnit.MILLISECONDS);
+            }
+        });
+        if (shutdownDelaySeconds < 0 || shutdownTimeoutSeconds < 0) {
+            helper.addError("shutdown.DelaySeconds and shutdown.TimeoutSeconds must not be negative: " + shutdownDelaySeconds + ", " + shutdownTimeoutSeconds, null);
+        }
         jboListenerLogLevel = Level.getLevel(jboListenerLogLevelString);
         if (sensitiveHeaders == null || sensitiveHeaders.isEmpty()) { // REF283-18.2
             warnAfterLoad("SECURITY WARNING: logging.http.sensitiveHeaders is empty, the values of the headers (token, cookie, API key) are written to the access log as they are");
@@ -129,10 +147,6 @@ public class BackOffice extends BootConfig {
         }
     }
 
-    @Override
-    public void shutdown() {
-    }
-
     public static void execute(Runnable task) {
         if (agent.tpe == null || agent.tpe.isShutdown()) {
             throw new IllegalStateException("BackOffice.tpe is down:" + agent.tpe);
@@ -140,7 +154,7 @@ public class BackOffice extends BootConfig {
         agent.tpe.execute(task);
     }
 
-    protected ThreadPoolExecutor tpe;
+    protected ExecutorService tpe; // REF284-4: a BoundedVirtualThreadExecutor (VirtualThread), or a ThreadPoolExecutor of platform threads
     private Set<String> loadBalancingPingEndpoints;
     private String version;
     private String versionShort;
@@ -245,7 +259,10 @@ public class BackOffice extends BootConfig {
     @Config(key = "default.lineSeparator", defaultValue = "LF", desc = "available values: system (based on OS), LF (default), CRLF, CR, Linux (same as LF), Mac (same as LF), Windows (same as CRLF), ClassicMac (same as CR)")
     private String lineSeparator = "\n";
 
-    @Config(key = "default.ConfigChangeMonitor.Throttle.Milliseconds", defaultValue = "100")
+    @Config(key = "default.ConfigChangeMonitor.Throttle.Milliseconds", defaultValue = "100",
+            desc = "REF284-NM3: the time in milliseconds that a config file has to be quiet (nobody writes it) before it is reloaded, the command line option -monitorInterval sets it too. "
+                    + "A file that is written in several steps (an editor, cp and kubectl cp truncate it and then write it) is reloaded once, with what it has in the end. "
+                    + "It was reloaded at once, empty or not complete, and the events that followed were dropped, so the service kept the wrong settings until the next change")
     private long CfgChangeMonitorThrottleMilliseconds = 100;
 
     @Config(key = "default.web.resource.ttl.sec", defaultValue = "3600")
@@ -284,33 +301,45 @@ public class BackOffice extends BootConfig {
     private String portInUseAlertMessage = ALERT_MSG_PORT_IN_USE;
 
     @Config(key = "backoffice.executor.mode", defaultValue = "VirtualThread",
-            desc = "valid value = VirtualThread (default for Java 21+), CPU, IO and Mixed (default for old Java) \nuse CPU core + 1 when application is CPU bound\n"
-                    + "use CPU core x 2 + 1 when application is I/O bound\n"
-                    + "need to find the best value based on your performance test result when nio.server.BizExecutor.mode=Mixed")
+            desc = DESC_EXECUTOR_MODE + "\nThe tasks of the application are not rejected: with VirtualThread the others wait for a permit in their own virtual thread (REF284-4)")
     protected volatile ThreadingMode tpeThreadingMode = ThreadingMode.VirtualThread;
 
-    @Config(key = "backoffice.executor.core", defaultValue = "32",
+    @Config(key = "backoffice.executor.CoreSize", defaultValue = "32",
             desc = "0 = current computer/VM's available processors + 1")
     private int tpeCore = 32;
 
-    @Config(key = "backoffice.executor.max", defaultValue = "32",
+    @Config(key = "backoffice.executor.MaxSize", defaultValue = "32",
             desc = "0 = current computer/VM's available processors + 1")
     private int tpeMax = 32;
 
-    @Config(key = "backoffice.executor.queue", defaultValue = "" + Integer.MAX_VALUE)
+    @Config(key = "backoffice.executor.QueueSize", defaultValue = "" + Integer.MAX_VALUE)
     private int tpeQueue = Integer.MAX_VALUE;
 
-    @Config(key = "backoffice.executor.keepAliveTimeSec", defaultValue = "60")
+    @Config(key = "backoffice.executor.KeepAliveSeconds", defaultValue = "60", desc = DESC_EXECUTOR_KEEP_ALIVE)
     private int tpeKeepAliveSeconds = 60;
 
-    @Config(key = "backoffice.executor.prestartAllCoreThreads", defaultValue = "false")
-    private boolean prestartAllCoreThreads = false;
+    @Config(key = "backoffice.executor.prestartAllCoreThreads", defaultValue = "false", desc = DESC_EXECUTOR_POOL_ONLY)
+    private boolean tpePrestartAllCoreThreads = false;
 
-    @Config(key = "backoffice.executor.allowCoreThreadTimeOut", defaultValue = "false")
-    private boolean allowCoreThreadTimeOut = false;
+    @Config(key = "backoffice.executor.allowCoreThreadTimeOut", defaultValue = "false", desc = DESC_EXECUTOR_POOL_ONLY)
+    private boolean tpeAllowCoreThreadTimeOut = false;
 
     @Config(key = "backoffice.IdleMonotor.Config0.Reload.IntervalSec", defaultValue = "30")
     private int idleConfig0ReloadIntervalSec = 30;
+
+    @ConfigHeader(title = "3.1 Graceful shutdown")
+    @Config(key = "shutdown.DelaySeconds", defaultValue = "0",
+            desc = "REF284-R3M1: when the JVM is asked to stop (SIGTERM, Ctrl+C), the servers (HTTP and gRPC) first answer their ping with 503 (gRPC: UNAVAILABLE) and end the HTTP connections with the answers, the scheduler fires "
+                    + "no new job, and the servers keep serving for this time, so that a load balancer takes the instance out (set it to a little more than the health check interval of the load balancer, e.g. 5). "
+                    + "Then they stop listening. 0 = at once (default)")
+    protected volatile int shutdownDelaySeconds = 0;
+
+    @Config(key = "shutdown.TimeoutSeconds", defaultValue = "" + DEFAULT_SHUTDOWN_TIMEOUT_SECONDS,
+            desc = "REF284-R3M1: the most time that the servers wait, after they stopped listening, for the requests and the gRPC calls in progress, and the scheduler for the jobs that run, all of them at the same time. "
+                    + "What is not done by then is cut (a gRPC call is cancelled). Then the application is told (AppLifecycleListener.onApplicationStop), the executors, the clients of the other services and what the "
+                    + "configurations hold (JPA, Redis ...) are released, and Log4j last: the JVM does not exit before. 0 = no waiting. In Kubernetes keep terminationGracePeriodSeconds above "
+                    + "DelaySeconds + TimeoutSeconds + 15")
+    protected volatile int shutdownTimeoutSeconds = DEFAULT_SHUTDOWN_TIMEOUT_SECONDS;
 
     @ConfigHeader(title = "4.1 Default Path/File Naming")
     @Config(key = "naming.file.defaultMasterPasswordFile", defaultValue = "master.password")
@@ -592,6 +621,20 @@ public class BackOffice extends BootConfig {
 
     public long getProcessTimeoutMilliseconds() {
         return processTimeoutMilliseconds;
+    }
+
+    /**
+     * REF284-R3M1: the time that the servers keep serving, answering 503 / UNAVAILABLE to their ping, before they stop listening
+     */
+    public int getShutdownDelaySeconds() {
+        return shutdownDelaySeconds;
+    }
+
+    /**
+     * REF284-R3M1: the most time that the servers wait for the requests and the calls in progress when the process shuts down, 0 = they do not wait
+     */
+    public int getShutdownTimeoutSeconds() {
+        return shutdownTimeoutSeconds;
     }
 
     public long getCachePingTtlMilliseconds() {
