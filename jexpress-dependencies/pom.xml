@@ -97,7 +97,7 @@
         <freemarker.version>2.3.35</freemarker.version>
         <jsoup.version>1.24.1</jsoup.version>
         <!-- Barcode -->
-        <zxing.version>3.5.4</zxing.version>
+        <zxing.version>3.6.0</zxing.version>
         <!-- PDF - PDFBox -->
         <pdfbox.version>3.0.8</pdfbox.version>
         <!-- PDF - io.github.openhtmltopdf -->
