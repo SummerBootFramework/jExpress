@@ -792,12 +792,12 @@ public abstract class BootConfig implements JExpressConfig {
     /**
      * REF284-4: the description of the {@code KeepAliveSeconds} key of an executor
      */
-    protected static final String DESC_EXECUTOR_KEEP_ALIVE = "CPU, IO and Mixed only: how long an idle thread of the pool waits for a task. VirtualThread does not use it, a virtual thread ends with its task (REF284-4)";
+    protected static final String DESC_EXECUTOR_KEEP_ALIVE = "Only for CPU, IO and Mixed mode: how long an idle thread of the pool waits for a task. VirtualThread does not use it, a virtual thread ends with its task (REF284-4)";
 
     /**
      * REF284-4: the description of the keys {@code prestartAllCoreThreads} and {@code allowCoreThreadTimeOut} of an executor
      */
-    protected static final String DESC_EXECUTOR_POOL_ONLY = "CPU, IO and Mixed only. VirtualThread does not use it (REF284-4)";
+    protected static final String DESC_EXECUTOR_POOL_ONLY = "Only for CPU, IO and Mixed mode. VirtualThread does not use it (REF284-4)";
 
     /**
      * REF284-NM1: the default of the key {@code TaskTimeoutSeconds} of the executor of a server

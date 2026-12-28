@@ -122,19 +122,19 @@ public class GrpcServerConfig extends BootConfig {
     protected volatile ThreadingMode tpeThreadingMode = ThreadingMode.VirtualThread;
 
     @Config(key = ID + ".BizExecutor.CoreSize", predefinedValue = "0",
-            desc = "CPU, IO and Mixed: CoreSize 0 = current computer/VM's available processors x 2 + 1\n"
-                    + "VirtualThread: keep 0 (default), it is not used: a virtual thread is started for every call, there are no core threads and no idle thread (REF284-C2: a pool kept an idle thread for every call for 60 seconds, "
+            desc = "When BizExecutor mode is CPU, IO and Mixed: CoreSize 0 = current computer/VM's available processors x 2 + 1\n"
+                    + "When BizExecutor mode is VirtualThread: keep 0 (default), it is not used: a virtual thread is started for every call, there are no core threads and no idle thread (REF284-C2: a pool kept an idle thread for every call for 60 seconds, "
                     + "REF284-4: there is no pool). When MaxSize is 0 and CoreSize is above 0, CoreSize is the limit of the calls that are processed at the same time")
     protected volatile int tpeCore = 0; // REF284-4: 0 = not set
 
-    @Config(key = ID + ".BizExecutor.MaxSize", predefinedValue = "0",
-            desc = "CPU, IO and Mixed: MaxSize 0 = current computer/VM's available processors x 2 + 1\n"
-                    + "VirtualThread: the most calls that are processed at the same time (the permits of a Semaphore, the larger of CoreSize and MaxSize), 0 = " + BootConfig.DEFAULT_VIRTUAL_THREAD_MAX_SIZE + ". A call above the limit is rejected at once: the client gets the status INTERNAL "
+    @Config(key = ID + ".BizExecutor.MaxSize", predefinedValue = "" + DEFAULT_VIRTUAL_THREAD_MAX_SIZE,
+            desc = "When BizExecutor mode is CPU, IO and Mixed: MaxSize 0 = current computer/VM's available processors x 2 + 1\n"
+                    + "When BizExecutor mode is VirtualThread: the most calls that are processed at the same time (the permits of a Semaphore, the larger of CoreSize and MaxSize), 0 = " + BootConfig.DEFAULT_VIRTUAL_THREAD_MAX_SIZE + ". A call above the limit is rejected at once: the client gets the status INTERNAL "
                     + "(RST_STREAM, INTERNAL_ERROR) and grpc-java logs a warning for it, the other calls of the connection are not affected (REF284-C2: there was no limit)")
-    protected volatile int tpeMax = 0;
+    protected volatile int tpeMax = DEFAULT_VIRTUAL_THREAD_MAX_SIZE;
 
     @Config(key = ID + ".BizExecutor.QueueSize", defaultValue = "" + DEFAULT_TPE_QUEUE,
-            desc = "CPU, IO and Mixed only: the waiting list size when the pool is full, a call that does not fit in is rejected (REF284-C2: it was unlimited, Integer.MAX_VALUE, so an overload piled up calls and their messages in memory). "
+            desc = "Only for CPU, IO and Mixed mode: the waiting list size when the pool is full, a call that does not fit in is rejected (REF284-C2: it was unlimited, Integer.MAX_VALUE, so an overload piled up calls and their messages in memory). "
                     + "0 or less = no waiting list. VirtualThread does not use it (REF284-4: it has no waiting list, a call above " + ID + ".BizExecutor.MaxSize is rejected)")
     protected volatile int tpeQueue = DEFAULT_TPE_QUEUE;
 
