@@ -31,6 +31,7 @@ import org.summerboot.jexpress.boot.BackOffice;
 import org.summerboot.jexpress.boot.BootConstants;
 import org.summerboot.jexpress.boot.SummerApplication;
 import org.summerboot.jexpress.boot.lifecycle.app.AppLifecycleListener;
+import org.summerboot.jexpress.boot.lifecycle.app.ShutdownCoordinator;
 import org.summerboot.jexpress.infra.netty.config.NioConfig;
 import org.summerboot.jexpress.util.concurrent.Timeout;
 import org.summerboot.jexpress.util.lang.BeanUtil;
@@ -66,7 +67,7 @@ public class HealthMonitor {
     protected static final ExecutorService tpe = Executors.newSingleThreadExecutor();
     protected static final LinkedBlockingQueue<HealthChecker> HEALTH_CHECKER_QUEUE = new LinkedBlockingQueue<>();
     protected static final Set<HealthChecker> REGISTERED_HEALTH_CHECKERS = new HashSet<>();
-    private static boolean keepRunning = false;
+    private static volatile boolean keepRunning = false; // REF284-R3M1: volatile, the thread of the checks reads it when shutdown() sets it
     private static volatile boolean started = false;
 
     /*
@@ -74,6 +75,7 @@ public class HealthMonitor {
      */
     protected static volatile boolean isHealthCheckSuccess = true;
     protected static volatile boolean isServicePaused = false;
+    protected static volatile boolean shuttingDown = false; // REF284-M5
     protected static volatile ServiceError statusReasonHealthCheck;
     protected static volatile ServiceError statusReasonPaused;
     protected static volatile String statusReasonLastKnown;
@@ -209,14 +211,14 @@ public class HealthMonitor {
 
     public static void shutdown() {
         keepRunning = false;
-        tpe.shutdown();
+        tpe.shutdownNow(); // REF284-R3M1: the thread waits in take(), shutdown() left it there (it is not a daemon: a process that was stopped by the application did not exit)
     }
 
     static {
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-                    shutdown();
-                }, "HealthMonitor.shutdownHook")
-        );
+        // REF284-R3M1: the shutdown of the process (it was a hook of its own, at the same time as the others): its ANNOUNCE phase says that the servers are shutting down (their ping answers 503 / UNAVAILABLE, the
+        // HTTP answers end their connections), its RESOURCES phase stops the health checks, after the servers drained
+        ShutdownCoordinator.JVM.register(ShutdownCoordinator.Phase.ANNOUNCE, "HealthMonitor.shuttingDown", timeLeftMillis -> setShuttingDown(true));
+        ShutdownCoordinator.JVM.register(ShutdownCoordinator.Phase.RESOURCES, "HealthMonitor", timeLeftMillis -> shutdown());
     }
 
     private static final Runnable AsyncTask = () -> {
@@ -306,7 +308,9 @@ public class HealthMonitor {
                 TimeUnit.SECONDS.sleep(inspectionIntervalSeconds);
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
-                log.error("HealthMonitor interrupted", ex);
+                if (keepRunning) { // REF284-R3M1: not when the process shuts down, that is what stops it
+                    log.error("HealthMonitor interrupted", ex);
+                }
             }
         } while (keepRunning);
     };
@@ -417,7 +421,20 @@ public class HealthMonitor {
     }
 
     public static boolean isServiceAvailable() {
-        return isHealthCheckSuccess && !isServicePaused;
+        return isHealthCheckSuccess && !isServicePaused && !shuttingDown;
+    }
+
+    /**
+     * REF284-M5: the HTTP server is shutting down (it has been asked to stop, it is draining its requests): the ping answers 503 so that a load balancer takes the instance out, and the responses end
+     * their connections. It is cleared when the application stopped the server. REF284-R3M1: the shutdown of the process sets it first (ANNOUNCE), for every server (the ping of gRPC answers UNAVAILABLE),
+     * and it stays set until the process exits.
+     */
+    public static boolean isShuttingDown() {
+        return shuttingDown;
+    }
+
+    public static void setShuttingDown(boolean shuttingDown) {
+        HealthMonitor.shuttingDown = shuttingDown;
     }
 
     public static String getServiceStatusReason() {

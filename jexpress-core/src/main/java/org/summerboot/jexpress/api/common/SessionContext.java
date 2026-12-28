@@ -532,24 +532,35 @@ public class SessionContext {
         return response(path.toFile(), downloadMode);
     }
 
+    /**
+     * REF284-R3Minor6: answers with the bytes: a download ({@code Content-Disposition: attachment}, the name of {@link #downloadFleName}, the reference of the request when there is none), or shown when
+     * {@link #downloadMode(boolean)} is false before it. The content type is the one that was set before ({@link #contentType(String)}), {@code application/octet-stream} when there is none. It threw a
+     * NullPointerException: it reset the content type and the name of the download to null before it put them in the headers (and a header can not be null), so no application could use it.
+     */
     public SessionContext response(byte[] data) {
+        if (data == null) {
+            return this;
+        }
+        final String type = contentType;
+        final String description = contentDescription;
+        final boolean download = downloadMode;
         resetResponse(false);
         this.data = data;
+        this.contentType = StringUtils.isBlank(type) ? MediaType.APPLICATION_OCTET_STREAM : type;
+        this.contentDescription = description;
+        this.downloadMode = download;
         if (responseHeaders == null) {
             responseHeaders = new DefaultHttpHeaders();
         }
         long dataSize = data.length;
         memo("data." + (downloadMode ? "download" : "view"), "" + dataSize + " bytes, contentDescription=" + contentDescription);
-        if (responseHeaders == null) {
-            responseHeaders = new DefaultHttpHeaders();
-        }
         if (dataSize > Integer.MAX_VALUE) {
             responseHeaders.set(HttpHeaderNames.CONTENT_LENGTH, String.valueOf(dataSize));
         } else {
             responseHeaders.setInt(HttpHeaderNames.CONTENT_LENGTH, (int) dataSize);
         }
         responseHeaders.set(HttpHeaderNames.CONTENT_TYPE, contentType);
-        if (downloadMode) {
+        if (downloadMode && contentDescription != null) {
             responseHeaders.set(HttpHeaderNames.CONTENT_DISPOSITION, contentDescription);
         }
         return this;

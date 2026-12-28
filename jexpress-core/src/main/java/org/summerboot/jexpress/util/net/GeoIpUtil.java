@@ -16,8 +16,6 @@
  */
 package org.summerboot.jexpress.util.net;
 
-import org.summerboot.jexpress.security.SecurityUtil;
-
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -30,7 +28,6 @@ import java.net.URISyntaxException;
 import java.net.URL;
 import java.net.UnknownHostException;
 import java.util.Enumeration;
-import java.util.Set;
 
 /**
  * @author Changski Tie Zheng Zhang 张铁铮, 魏泽北, 杜旺财, 杜富贵
@@ -136,7 +133,14 @@ public class GeoIpUtil {
     }
 
     public static enum CallerAddressFilterOption {
-        String, HostString, HostName, AddressString, HostAddress, AddrHostName, CanonicalHostName
+        String, HostString, HostName, AddressString, HostAddress, AddrHostName, CanonicalHostName;
+
+        /**
+         * REF284-R3Minor4: the text of the address is the name of the caller, that is looked up in the DNS (it blocks the thread that asks for it)
+         */
+        public boolean isLookup() {
+            return this == HostName || this == AddrHostName || this == CanonicalHostName;
+        }
     }
 
     public static String getAddress(SocketAddress callerAddr, CallerAddressFilterOption option) {
@@ -166,29 +170,103 @@ public class GeoIpUtil {
     }
 
     /**
-     * Simple filter for caller address
+     * Simple filter for caller address. REF284-R3Minor4: an address or a network entry is compared with the address of the caller (whatever the option is, no DNS lookup), a host name or a regex entry with
+     * the text of the address that the option gives (see {@link CallerAddressRules}). A caller that an entry of the blacklist matches is blocked, then a caller that no entry of a whitelist matches.
      *
      * @param callerAddr
-     * @param whiteList
-     * @param blackList
-     * @param option
+     * @param whiteList  null or {@link CallerAddressRules#NONE}: no whitelist
+     * @param blackList  null or {@link CallerAddressRules#NONE}: no blacklist
+     * @param option     the text of the address for the host name and the regex entries, null = HostAddress
      * @return null if OK, otherwise return the reason
      */
-    public static String callerAddressFilter(SocketAddress callerAddr, Set<String> whiteList, Set<String> blackList, CallerAddressFilterOption option) {
-        String host = getAddress(callerAddr, option);
-        return callerAddressFilter(host, whiteList, blackList);
+    public static String callerAddressFilter(SocketAddress callerAddr, CallerAddressRules whiteList, CallerAddressRules blackList, CallerAddressFilterOption option) {
+        return callerAddressFilter(callerAddr, whiteList, blackList, option, true);
+    }
+
+    /**
+     * REF284-R3Minor4: the filter on a thread that must not wait for the DNS (an event loop)
+     *
+     * @param lookup false: when the option looks the name of the caller up in the DNS, the host name and the regex entries are not compared, the caller is filtered again with all of them when that can
+     *               wait (its request): a caller that only they block passes, and so does a caller that only they could let in (it is not known yet). The address and the network entries are compared.
+     * @return null if OK (or not known yet), otherwise return the reason
+     */
+    public static String callerAddressFilter(SocketAddress callerAddr, CallerAddressRules whiteList, CallerAddressRules blackList, CallerAddressFilterOption option, boolean lookup) {
+        if ((whiteList == null || whiteList.isEmpty()) && (blackList == null || blackList.isEmpty())) {
+            return null;
+        }
+        final CallerAddressFilterOption textOption = option == null ? CallerAddressFilterOption.HostAddress : option;
+        InetAddress address = callerAddr instanceof InetSocketAddress socketAddress && !socketAddress.isUnresolved() ? socketAddress.getAddress() : null;
+        return filter(new Caller(callerAddr, textOption, address, null), lookup || !textOption.isLookup(), whiteList, blackList);
     }
 
     /**
      * Simple filter for caller address
      *
-     * @param host
+     * @param host      REF284-R3Minor4: an IP address (the address and the network entries are compared with it), or a host name; the host name and the regex entries are compared with it as it is
      * @param whiteList
      * @param blackList
      * @return null if OK, otherwise return the reason
      */
-    public static String callerAddressFilter(String host, Set<String> whiteList, Set<String> blackList) {
-        return SecurityUtil.whitelistbalcklistilter("caller address", host, whiteList, blackList);
+    public static String callerAddressFilter(String host, CallerAddressRules whiteList, CallerAddressRules blackList) {
+        if ((whiteList == null || whiteList.isEmpty()) && (blackList == null || blackList.isEmpty())) {
+            return null;
+        }
+        return filter(new Caller(null, null, IpRange.parseLiteral(host), host == null ? "" : host), true, whiteList, blackList);
+    }
+
+    /**
+     * the caller, and the text of its address, that is asked for once and only when an entry needs it (a lookup option looks the name of the caller up in the DNS)
+     */
+    private static final class Caller {
+        private final SocketAddress socketAddress;
+        private final CallerAddressFilterOption option;
+        private final InetAddress address;
+        private String text;
+
+        Caller(SocketAddress socketAddress, CallerAddressFilterOption option, InetAddress address, String text) {
+            this.socketAddress = socketAddress;
+            this.option = option;
+            this.address = address;
+            this.text = text;
+        }
+
+        String text() {
+            if (text == null) {
+                text = getAddress(socketAddress, option);
+            }
+            return text;
+        }
+
+        /**
+         * @return the caller in a message: the text of its address when it was asked for, else its IP address (no lookup for a message)
+         */
+        String shown() {
+            return text != null ? text : address != null ? address.getHostAddress() : java.lang.String.valueOf(socketAddress);
+        }
+    }
+
+    private static String filter(Caller caller, boolean textAllowed, CallerAddressRules whiteList, CallerAddressRules blackList) {
+        CallerAddressRules white = whiteList == null ? CallerAddressRules.NONE : whiteList;
+        CallerAddressRules black = blackList == null ? CallerAddressRules.NONE : blackList;
+        String entry = black.matchAddress(caller.address);
+        if (entry == null && textAllowed && black.hasTextEntries()) {
+            entry = black.matchText(caller.text());
+        }
+        if (entry != null) {
+            return "caller address (" + caller.shown() + ") is in black list: " + entry;
+        }
+        if (white.isEmpty() || white.matchAddress(caller.address) != null) {
+            return null;
+        }
+        if (white.hasTextEntries()) {
+            if (!textAllowed) {
+                return null; // its name is not known without a lookup: it is filtered again when its request is processed
+            }
+            if (white.matchText(caller.text()) != null) {
+                return null;
+            }
+        }
+        return "caller address (" + caller.shown() + ") is not in white list";
     }
 
 }

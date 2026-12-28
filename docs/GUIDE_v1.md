@@ -1076,25 +1076,26 @@ public record UrlSanitized(String cleanPath, String cleanQuery, String cleanedUR
 
 ### 18.2 Caller Address Filter
 
-Whitelist/blacklist of the caller address (HTTP and gRPC), of the request (`Method+Path`, e.g. `GET/service1/action1/x`) and of a JWT claim or header parameter (`jwt.all.parse.filter.*`). An entry is
-a fixed value or a regex (REF283-19.3):
+Whitelist/blacklist of the caller address (HTTP and gRPC), of the request (`Method+Path`, e.g. `GET/service1/action1/x`) and of a JWT claim or header parameter (`jwt.all.parse.filter.*`). An entry of
+the request and JWT filters is a fixed value or a regex (REF283-19.3); an entry of the caller address filter has a kind of its own (2.8.4, REF284-R3Minor4, see the last bullet):
 
-- **Whitelist**: the target must equal an entry or match an entry **entirely**. `10\\.0\\.0\\.5` accepts only 10.0.0.5, write `192\\.168\\.1\\..*` for a prefix and `GET/service1/.*` for a method and
-  path prefix. `acme` does not accept `evilacme`.
+- **Whitelist**: the target must equal an entry or match an entry **entirely**. `GET/service1/.*` for a method and path prefix. `acme` does not accept `evilacme`.
 - **Blacklist**: the target is blocked when it equals an entry or an entry is found anywhere in it (`/admin` blocks `GET/x/admin/y`), a partial match can only block more.
 - A whitelisted target is still checked against the blacklist.
 - A JWT claim or header parameter that is a list (`aud`, `groups`) is checked value by value, in any order (REF284-3): the whitelist needs at least one whitelisted value, the blacklist blocks the
   token when
   any value is blacklisted. An entry is matched against a value, not against the text of the list (`orders-api`, not `\\[orders-api\\]`).
-- `CallerAddress.option` selects the address that is filtered: `HostAddress` (default) is the plain IP such as `10.0.0.5`; `String` is `InetSocketAddress.toString()` such as `/10.0.0.5:54321`, then a
-  whitelist entry must match all of it (e.g. `/10\\.0\\.0\\.5:\\d+`). The other values are `HostString`, `HostName`, `AddressString`, `AddrHostName` and `CanonicalHostName`.
+- **Caller address** (2.8.4, REF284-R3Minor4): an entry is an IP address (`10.0.0.5`, `2001:db8::1`: that address only, an IPv6 address whatever way it is written), a network in the CIDR notation
+  (`192.168.1.0/24`), a host name (`api.example.com`, with a `CallerAddress.option` that looks the name up: `HostName`, `AddrHostName`, `CanonicalHostName`) or `regex:<pattern>` (it matches the whole text of
+  the address that `CallerAddress.option` gives: `HostAddress`, the default, is the plain IP such as `10.0.0.5`; `String` is `InetSocketAddress.toString()` such as `/10.0.0.5:54321`). Anything else stops the
+  start: the regexes of 2.8.3 (`192\\.168\\.1\\..*`) are written `192.168.1.0/24` or `regex:192\\.168\\.1\\..*`. See [GUIDE.md](GUIDE.md) section 9.3.
 
 ```properties
 # cfg_nio.properties
 nio.server.filter.CallerAddress.option=HostAddress
-nio.server.filter.CallerAddress.Whitelist=127.0.0.1, 192\\.168\\.1\\..*
+nio.server.filter.CallerAddress.Whitelist=127.0.0.1, 192.168.1.0/24
 # cfg_grpc.properties
-gRpc.server.CallerAddressFilter.option=HostAddress
+gRpc.server.filter.CallerAddress.option=HostAddress
 ```
 
 ### 18.3 File Download Security

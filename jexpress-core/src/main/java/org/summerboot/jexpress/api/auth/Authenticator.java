@@ -143,6 +143,9 @@ public interface Authenticator {
 
     /**
      * in production, call redis.getdel("ws:token:" + key), the key must be bound to the wsURI (REF283-18.7), so a token of one WebSocket endpoint is rejected at another
+     * <p>
+     * REF284-C4: called on a business thread (the business executor), never on a Netty event loop thread, so it may block (Redis). It is called by many threads at the same time (as it
+     * was by many event loops), so it must be thread-safe. A return of null, or an exception, rejects the handshake (the connection is closed).
      *
      * @param wsURI        the registered WebSocket URI that the client connects to
      * @param oneTimeToken

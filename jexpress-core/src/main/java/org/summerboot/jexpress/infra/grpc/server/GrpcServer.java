@@ -32,11 +32,14 @@ import io.grpc.stub.StreamObserver;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.summerboot.jexpress.annotation.rest.RequiresHealthCheck;
+import org.summerboot.jexpress.boot.BackOffice;
 import org.summerboot.jexpress.boot.BootConstants;
 import org.summerboot.jexpress.boot.lifecycle.app.IdleEventMonitor;
+import org.summerboot.jexpress.boot.lifecycle.app.ShutdownCoordinator;
 import org.summerboot.jexpress.infra.grpc.server.config.GrpcServerConfig;
 import org.summerboot.jexpress.infra.metrics.NioStatusListener;
 import org.summerboot.jexpress.security.ssl.SslUtil;
+import org.summerboot.jexpress.util.concurrent.ExecutorStatus;
 import org.summerboot.jexpress.util.concurrent.NamedDefaultThreadFactory;
 
 import javax.net.ssl.KeyManagerFactory;
@@ -47,9 +50,9 @@ import java.lang.reflect.Method;
 import java.net.InetSocketAddress;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -69,7 +72,25 @@ public class GrpcServer {
 
     protected final ServerBuilder serverBuilder;
 
-    protected Server server = null;
+    /**
+     * REF284-R3M4: the server that runs, null when it does not run. The one that takes it out of here stops it: two callers at the same time (the shutdown of the process and the application) were an NPE
+     */
+    protected final AtomicReference<Server> serverRef = new AtomicReference<>();
+
+    /**
+     * REF284-R3M4: the server that is being stopped, a second caller waits for it
+     */
+    private volatile Server draining;
+
+    /**
+     * REF284-R3M4: what the DRAIN phase of the shutdown of the process runs to stop this server (it was a hook of the JVM for every start, never removed)
+     */
+    private volatile ShutdownCoordinator.Registration shutdownRegistration;
+
+    /**
+     * REF284-R3M4: the time that the calls that are cancelled get to end, after the time of the calls is over
+     */
+    protected static final long FORCED_TERMINATION_SECONDS = 2;
 
     protected ScheduledExecutorService statusReporter = null;
     //protected boolean servicePaused = false;
@@ -78,7 +99,7 @@ public class GrpcServer {
     public static final IdleEventMonitor IDLE_EVENT_MONITOR = new IdleEventMonitor(IDLE_EVENT_MONITOR_ID) {
         @Override
         public long getIdleIntervalMillis() {
-            return TimeUnit.SECONDS.toMillis(GrpcServerConfig.cfg.getIdleThresholdSecond());
+            return TimeUnit.SECONDS.toMillis(GrpcServerConfig.cfg.getIdleThresholdSeconds());
         }
     };
 
@@ -86,7 +107,7 @@ public class GrpcServer {
         return serviceCounter;
     }
 
-    public GrpcServer(String bindingAddr, int port, KeyManagerFactory kmf, TrustManagerFactory tmf, ThreadPoolExecutor tpe, boolean useVirtualThread, boolean generateReport, NioStatusListener nioListener, ServerInterceptor... serverInterceptors) {
+    public GrpcServer(String bindingAddr, int port, KeyManagerFactory kmf, TrustManagerFactory tmf, ExecutorService tpe, boolean useVirtualThread, boolean generateReport, NioStatusListener nioListener, ServerInterceptor... serverInterceptors) {
         // REF283-5
         this(bindingAddr, port, kmf, tmf, null, null, null, tpe, useVirtualThread, generateReport, nioListener, serverInterceptors);
     }
@@ -98,16 +119,18 @@ public class GrpcServer {
      * @param tlsGroups    TLS key exchange groups (e.g. X25519MLKEM768), applied with both the OPENSSL provider (context option) and the JDK provider (per SSLEngine)
      * @param sslProvider  OPENSSL, OPENSSL_REFCNT or JDK, null for the gRPC default
      */
-    public GrpcServer(String bindingAddr, int port, KeyManagerFactory kmf, TrustManagerFactory tmf, String[] tlsProtocols, String[] tlsGroups, SslProvider sslProvider, ThreadPoolExecutor tpe, boolean useVirtualThread, boolean generateReport, NioStatusListener nioListener, ServerInterceptor... serverInterceptors) {
+    public GrpcServer(String bindingAddr, int port, KeyManagerFactory kmf, TrustManagerFactory tmf, String[] tlsProtocols, String[] tlsGroups, SslProvider sslProvider, ExecutorService tpe, boolean useVirtualThread, boolean generateReport, NioStatusListener nioListener, ServerInterceptor... serverInterceptors) {
         this(bindingAddr, port, kmf, tmf, tlsProtocols, tlsGroups, null, sslProvider, tpe, useVirtualThread, generateReport, nioListener, serverInterceptors);
     }
 
     /**
      * REF283-11
      *
-     * @param tlsCipherSuites TLS cipher suites, null or empty for SecurityUtil.CIPHER_SUITES
+     * @param tlsCipherSuites  TLS cipher suites, null or empty for SecurityUtil.CIPHER_SUITES
+     * @param tpe              REF284-4: the executor of the calls (a thread pool, or a BoundedVirtualThreadExecutor), it was a ThreadPoolExecutor. The server does not own it: the configuration shuts it down
+     * @param useVirtualThread REF284-4: not used any more, the timer of the status report is a platform thread (the parameter stays for the callers of the constructor)
      */
-    public GrpcServer(String bindingAddr, int port, KeyManagerFactory kmf, TrustManagerFactory tmf, String[] tlsProtocols, String[] tlsGroups, String[] tlsCipherSuites, SslProvider sslProvider, ThreadPoolExecutor tpe, boolean useVirtualThread, boolean generateReport, NioStatusListener nioListener, ServerInterceptor... serverInterceptors) {
+    public GrpcServer(String bindingAddr, int port, KeyManagerFactory kmf, TrustManagerFactory tmf, String[] tlsProtocols, String[] tlsGroups, String[] tlsCipherSuites, SslProvider sslProvider, ExecutorService tpe, boolean useVirtualThread, boolean generateReport, NioStatusListener nioListener, ServerInterceptor... serverInterceptors) {
         this.bindingAddr = bindingAddr;
         this.port = port;
         boolean customTls = tlsProtocols != null || tlsGroups != null || sslProvider != null;
@@ -123,6 +146,8 @@ public class GrpcServer {
             serverCredentials = initTLS(kmf, tmf);
             if (serverCredentials == null) {
                 serverBuilder = NettyServerBuilder.forAddress(new InetSocketAddress(bindingAddr, port));
+                // REF284-Minor7: a keystore that is not set (the configuration of the server gives no KeyManagerFactory then) is a server that listens in plaintext, and nothing said so
+                log.warn("SECURITY WARNING: gRpc.server.ssl.KeyStore is not set, {}:{} accepts plaintext gRPC: the calls, their messages and the tokens in their metadata are not encrypted", bindingAddr, port);
             } else {
                 serverBuilder = Grpc.newServerBuilderForPort(port, serverCredentials);
             }
@@ -161,20 +186,20 @@ public class GrpcServer {
     }
 
     /**
-     * @param tpe
-     * @param useVirtualThread
+     * @param tpe              the executor of the calls
+     * @param useVirtualThread REF284-4: not used any more, the timer of the report is a platform thread of the daemon kind: a scheduled executor with one thread gets nothing from a virtual thread
      * @param nioListener
      * @param bindingAddr
      * @param port
      */
-    protected void report(ThreadPoolExecutor tpe, boolean useVirtualThread, NioStatusListener nioListener, String bindingAddr, int port) {
+    protected void report(ExecutorService tpe, boolean useVirtualThread, NioStatusListener nioListener, String bindingAddr, int port) {
         int interval = 1;
         final AtomicReference<Long> lastBizHitRef = new AtomicReference<>();
         lastBizHitRef.set(-1L);
         long totalChannel = -1;//NioServerContext.COUNTER_TOTAL_CHANNEL.get();
         long activeChannel = -1;//NioServerContext.COUNTER_ACTIVE_CHANNEL.get();
         ScheduledExecutorService old2 = statusReporter;
-        statusReporter = Executors.newSingleThreadScheduledExecutor(NamedDefaultThreadFactory.build("Netty-gRPC.QPS_SERVICE@" + bindingAddr + ":" + port, useVirtualThread));
+        statusReporter = Executors.newSingleThreadScheduledExecutor(NamedDefaultThreadFactory.buildDaemon("Netty-gRPC.QPS_SERVICE@" + bindingAddr + ":" + port));
         final AtomicLong lastChecksum = new AtomicLong(0);
         String appInfo = "gRPC@" + BootConstants.VERSION + " " + BootConstants.PID;
         statusReporter.scheduleAtFixedRate(() -> {
@@ -189,18 +214,18 @@ public class GrpcServer {
             long pingHit = serviceCounter.getPing();
             long totalHit = bizHit + pingHit;
 
-            int active = tpe.getActiveCount();
-            int queue = tpe.getQueue().size();
+            ExecutorStatus biz = ExecutorStatus.of(tpe); // REF284-4: a thread pool, or a virtual thread executor
+            long active = biz.active();
+            long queue = biz.queue();
             //if (hps > 0 || tps > 0 || active > 0 || queue > 0 || servicePaused) {
 //                long totalChannel = NioServerContext.COUNTER_TOTAL_CHANNEL.get();
 //                long activeChannel = NioServerContext.COUNTER_ACTIVE_CHANNEL.get();
-            long pool = tpe.getPoolSize();
-            int core = tpe.getCorePoolSize();
-            //int queueRemainingCapacity = tpe.getQueue().remainingCapacity();
-            long max = tpe.getMaximumPoolSize();
-            long largest = tpe.getLargestPoolSize();
-            long task = tpe.getTaskCount();
-            long completed = tpe.getCompletedTaskCount();
+            long pool = biz.pool();
+            long core = biz.core();
+            long max = biz.max();
+            long largest = biz.largest();
+            long task = biz.task();
+            long completed = biz.completed();
             long checksum = hps + tps + bizHit + /*task + completed*/ +queue + active + core + max /*+ largest*/;
             if (log.isTraceEnabled()) {
                 checksum += pool;
@@ -231,45 +256,94 @@ public class GrpcServer {
      * @throws IOException
      */
     public void start(boolean isBlockingMode, StringBuilder memo) throws IOException {
-        if (server != null) {
-            shutdown();
-        }
+        shutdown(); // a server that runs is stopped first
         String appInfo = BootConstants.VERSION + " " + BootConstants.PID;
-        server = serverBuilder.build().start();
+        Server started = serverBuilder.build().start();
+        serverRef.set(started);
         String schema = serverCredentials == null ? "grpc" : "grpcs";
         String info = "Netty GRPC server [" + appInfo + "] is listening on " + schema + "://" + bindingAddr + ":" + port;
         memo.append(BootConstants.BR).append(info);
         log.info(info);
-        Runtime.getRuntime().addShutdownHook(
-                new Thread(() -> {
-                    shutdown();
-                }, "GrpcServer.shutdown and stop listening on " + schema + "://" + bindingAddr + ":" + port));
+        // REF284-R3M4: the DRAIN phase of the shutdown of the process stops it: after the delay (shutdown.DelaySeconds, its ping answers UNAVAILABLE), at the same time as the other servers, within shutdown.TimeoutSeconds,
+        // and before its business executor and what the calls use are released. It was a hook of the JVM, added at every start and never removed, that stopped it at once, waited 5 s, and ran at the same time as
+        // the hook that shut its business executor down
+        shutdownRegistration = ShutdownCoordinator.JVM.register(ShutdownCoordinator.Phase.DRAIN, "GrpcServer " + schema + "://" + bindingAddr + ":" + port + "@" + Integer.toHexString(System.identityHashCode(this)),
+                this::drain);
         if (isBlockingMode) {
             try {
-                server.awaitTermination();
+                started.awaitTermination();
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
             }
         }
     }
 
+    /**
+     * REF284-R3M4: the application stops this server, with the time of boot.conf ({@code shutdown.TimeoutSeconds}); the shutdown of the process stops it in its DRAIN phase. See {@link #drain(long)}
+     */
     public void shutdown() {
-        if (server == null) {
+        ShutdownCoordinator.Registration registration = shutdownRegistration;
+        shutdownRegistration = null;
+        if (registration != null) {
+            registration.unregister(); // the shutdown of the process has nothing left to do here
+        }
+        drain(TimeUnit.SECONDS.toMillis(BackOffice.agent.getShutdownTimeoutSeconds()));
+    }
+
+    /**
+     * REF284-R3M4: the server takes no new call, the calls in progress have {@code timeoutMillis} to end; the ones that are left are cancelled then (the clients get CANCELLED, they were cut when the JVM exited 5 s
+     * after, with no status), and they get {@link #FORCED_TERMINATION_SECONDS} to end. A second caller (the shutdown of the process while the application stops the server) waits for the first one: what the calls use is
+     * not released while they run.
+     *
+     * @param timeoutMillis the time of the calls in progress, 0: they are cancelled at once
+     */
+    protected void drain(long timeoutMillis) {
+        final Server running;
+        final Server other;
+        synchronized (serverRef) { // a second caller sees the server in one of the two places
+            running = serverRef.getAndSet(null);
+            if (running != null) {
+                draining = running;
+            }
+            other = draining;
+        }
+        if (running == null) {
+            if (other != null) {
+                try {
+                    other.awaitTermination(Math.max(0, timeoutMillis) + TimeUnit.SECONDS.toMillis(FORCED_TERMINATION_SECONDS), TimeUnit.MILLISECONDS);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+            }
             return;
         }
+        final String where = bindingAddr + ":" + port;
+        System.out.println(Thread.currentThread().getName() + ": shutdown gRPC server " + where + ", timeout=" + timeoutMillis + "ms");
+        running.shutdown();
         try {
-            server.shutdown();
+            if (!running.awaitTermination(Math.max(0, timeoutMillis), TimeUnit.MILLISECONDS)) {
+                log.warn("gRPC server {}: the calls that are still in progress after {} ms are cancelled", where, timeoutMillis);
+                running.shutdownNow();
+                if (!running.awaitTermination(FORCED_TERMINATION_SECONDS, TimeUnit.SECONDS)) {
+                    log.warn("gRPC server {}: not terminated {} s after its calls were cancelled", where, FORCED_TERMINATION_SECONDS);
+                }
+            }
+        } catch (InterruptedException ex) {
+            running.shutdownNow();
+            Thread.currentThread().interrupt();
+        } finally {
+            draining = null;
             if (statusReporter != null) {
                 statusReporter.shutdown();
             }
-            log.warn("*** GrpcServer shutdown " + bindingAddr + ":" + port);
-            server.awaitTermination(5, TimeUnit.SECONDS);
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            System.err.println("GrpcServer shutdown timeout " + bindingAddr + ":" + port);
-        } finally {
-            server = null;
         }
+    }
+
+    /**
+     * REF284-R3M4: the registration of this server in the shutdown of the process, null when it does not run
+     */
+    ShutdownCoordinator.Registration shutdownRegistration() {
+        return shutdownRegistration;
     }
 
     public void registerService(ServerServiceDefinition serviceDefinition) {

@@ -72,9 +72,12 @@ public interface AuthTokenCache extends HealthChecker {
 
     /**
      * call redis.getdel("ws:token:" + oneTimeToken)
+     * <p>
+     * REF284-C4: called on a business thread, before the caller has any credentials: it must not wait long, and must not retry (a retry of a call that consumes the token is not safe). A token that is not
+     * valid (unknown, expired, used) is a null. A cache that can not be reached throws: the handshake is answered 503 (it is not a token that is unknown, 401).
      *
      * @param key
-     * @return
+     * @return the caller, or null
      */
     Caller oneTimeTokenVerifyAndDestroy(String key);
 }

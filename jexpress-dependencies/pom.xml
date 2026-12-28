@@ -62,7 +62,7 @@
         <!-- gRPC and protobuf -->
         <grpc.version>1.86.0</grpc.version>
 
-        <protobuf.version>4.37.0</protobuf.version>
+        <protobuf.version>4.37.1</protobuf.version>
         <!-- Web JAX-RS -->
         <swagger.core.version>3.0.0</swagger.core.version>
         <!-- MIME-Type -->
@@ -97,18 +97,18 @@
         <freemarker.version>2.3.35</freemarker.version>
         <jsoup.version>1.24.1</jsoup.version>
         <!-- Barcode -->
-        <zxing.version>3.5.4</zxing.version>
+        <zxing.version>3.6.0</zxing.version>
         <!-- PDF - PDFBox -->
         <pdfbox.version>3.0.8</pdfbox.version>
         <!-- PDF - io.github.openhtmltopdf -->
-        <openhtml.version>1.2.8</openhtml.version>
+        <openhtml.version>1.5.7</openhtml.version>
         <batik.version>1.20</batik.version>
         <!-- PDF - iText -->
         <itext-core.version>9.8.2</itext-core.version>
         <itext-html2pdf.version>6.3.4</itext-html2pdf.version>
         <veracode.version>1.2.1</veracode.version>
         <!-- Testing  -->
-        <testng.version>7.12.0</testng.version>
+        <testng.version>7.13.0</testng.version>
         <jsonassert.version>2.0-rc1</jsonassert.version>
         <jdbc.version>26.10.0</jdbc.version>
         <mockito.version>5.25.0</mockito.version>

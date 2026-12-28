@@ -29,12 +29,14 @@ import org.apache.logging.log4j.core.Appender;
 import org.apache.logging.log4j.core.Filter;
 import org.apache.logging.log4j.core.appender.ConsoleAppender;
 import org.apache.logging.log4j.core.filter.LevelRangeFilter;
+import org.quartz.Scheduler;
 import org.quartz.SchedulerException;
 import org.summerboot.jexpress.api.common.BootErrorCode;
 import org.summerboot.jexpress.api.mail.PostOffice;
 import org.summerboot.jexpress.boot.config.ConfigUtil;
 import org.summerboot.jexpress.boot.lifecycle.app.AppLifecycleListener;
 import org.summerboot.jexpress.boot.lifecycle.app.IdleEventMonitor;
+import org.summerboot.jexpress.boot.lifecycle.app.ShutdownCoordinator;
 import org.summerboot.jexpress.infra.grpc.server.GrpcServer;
 import org.summerboot.jexpress.infra.grpc.server.config.GrpcServerConfig;
 import org.summerboot.jexpress.infra.metrics.NioStatusListener;
@@ -259,6 +261,7 @@ abstract public class SummerApplication extends SummerBigBang {
     }
 
     private AppContext appContext;
+    private final List<ShutdownCoordinator.Registration> schedulerRegistrations = new ArrayList<>(); // REF284-R3M1
 
     public AppContext getRunnerContext() {
         return appContext;
@@ -281,15 +284,12 @@ abstract public class SummerApplication extends SummerBigBang {
         log.trace("1. init email");
         if (postOffice != null) {
             postOffice.setAppVersion(super.appVersion);
-            //gracefully shutdown
-            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-                        if (appLifecycleListener != null) {
-                            appLifecycleListener.onApplicationStop(appContext, super.appVersion);
-                        }
-                    }, "ShutdownHook.BootApp")
-            );
         }
         if (appLifecycleListener != null) {
+            // REF284-R3M1: the APPLICATION phase of the shutdown of the process: after the servers drained, before what the application uses is closed (it was a hook of its own, that ran while the servers
+            // drained and the resources were closed, and only with a PostOffice). One application of the process is told: the last one that started
+            ShutdownCoordinator.JVM.register(ShutdownCoordinator.Phase.APPLICATION, "AppLifecycleListener.onApplicationStop",
+                    timeLeftMillis -> appLifecycleListener.onApplicationStop(appContext, super.appVersion));
             HealthMonitor.setAppLifecycleListener(appLifecycleListener);
         }
         try {
@@ -312,6 +312,11 @@ abstract public class SummerApplication extends SummerBigBang {
             log.trace("3b. start scheduler");
             if (schedulerTriggers > 0) {
                 scheduler.start();
+                // REF284-R3M1: the shutdown of the process: no job is fired from its ANNOUNCE phase, the jobs that run are waited for in its DRAIN phase, with the requests (the scheduler was not shut down: the
+                // jobs were cut when the JVM halted, while what they used was closed)
+                final Scheduler started = scheduler;
+                schedulerRegistrations.add(ShutdownCoordinator.JVM.register(ShutdownCoordinator.Phase.ANNOUNCE, "Quartz.standby", timeLeftMillis -> started.standby()));
+                schedulerRegistrations.add(ShutdownCoordinator.JVM.register(ShutdownCoordinator.Phase.DRAIN, "Quartz", timeLeftMillis -> started.shutdown(true)));
                 StringBuilder sb = new StringBuilder();
                 sb.append("Scheduled jobs next fire time by ").append(schedulerTriggers).append(" triggers: ");
                 QuartzUtil.getNextFireTimes(scheduler, sb);
@@ -342,7 +347,7 @@ abstract public class SummerApplication extends SummerBigBang {
                     try (var a = Timeout.watch("starting gRPC Server at " + host + ":" + port, timeoutMs).withDesc(timeoutDesc)) {
                         boolean useVirtualThread = grpcServerConfig.getTpeThreadingMode().equals(GrpcServerConfig.ThreadingMode.VirtualThread);
                         // REF283-5
-                        GrpcServer grpcServer = new GrpcServer(host, port, grpcServerConfig.getKmf(), grpcServerConfig.getTmf(), grpcServerConfig.getTlsProtocols(), grpcServerConfig.getTlsGroups(), grpcServerConfig.getTlsCipherSuites(), grpcServerConfig.getSslProvider(), grpcServerConfig.getTpe(), useVirtualThread, doReport, nioListener, serverInterceptor);
+                        GrpcServer grpcServer = new GrpcServer(host, port, grpcServerConfig.getKmf(), grpcServerConfig.getTmf(), grpcServerConfig.getTlsProtocols(), grpcServerConfig.getTlsGroups(), grpcServerConfig.getTlsCipherSuites(), grpcServerConfig.getSslProvider(), grpcServerConfig.getBizExecutor(), useVirtualThread, doReport, nioListener, serverInterceptor);
                         grpcServer.overrideDefaultConfig(grpcServerConfig);
                         doReport = false;
                         for (Class<? extends BindableService> c : grpcBindableServiceImplClasses) {
@@ -432,6 +437,10 @@ abstract public class SummerApplication extends SummerBigBang {
         return appContext;
     }
 
+    /**
+     * Stops the servers, JMX and the scheduler of this application. REF284-R3M1: it is not the shutdown of the process ({@link ShutdownCoordinator}, the hook of the JVM: the executors, the clients, the resources of the
+     * configurations, the logs), an application can be started again in the same JVM (the tests do).
+     */
     public void shutdown() {
         log.trace("");
         if (grpcServerList != null && !grpcServerList.isEmpty()) {
@@ -445,6 +454,8 @@ abstract public class SummerApplication extends SummerBigBang {
         if (instrumentationMgr != null) {
             instrumentationMgr.shutdown();
         }
+        schedulerRegistrations.forEach(ShutdownCoordinator.Registration::unregister);
+        schedulerRegistrations.clear();
         if (scheduler != null) {
             try {
                 scheduler.shutdown();

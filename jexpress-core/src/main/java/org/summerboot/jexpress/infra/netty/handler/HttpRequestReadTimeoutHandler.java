@@ -21,6 +21,8 @@ import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandler;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
+import io.netty.handler.codec.http.HttpContent;
+import io.netty.handler.codec.http.HttpRequest;
 import io.netty.handler.codec.http.LastHttpContent;
 import io.netty.handler.codec.http.websocketx.WebSocketServerProtocolHandler;
 import io.netty.util.AttributeKey;
@@ -30,6 +32,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 /**
  * REF283-V6-04: closes an HTTP connection whose client sends a request too slowly. {@link HttpIdleStateHandler} closes a connection that does nothing, but a client that sends one byte of the header every
@@ -40,6 +43,10 @@ import java.util.concurrent.TimeUnit;
  * <p>
  * It has to be added before the HTTP codec (it counts the bytes, the header of a request is not decoded while it trickles in) together with {@link #END_OF_REQUEST} after the codec, which tells it that
  * a request has arrived completely. A connection that was upgraded to WebSocket is left alone. The time is kept by the checks that are scheduled on the event loop of the channel, not by a clock.
+ * <p>
+ * REF284-R3Minor7: the bytes of the connection are counted until the head of the request is decoded, then the content that the codec decodes ({@link #END_OF_REQUEST} counts it): the chunk sizes, the chunk
+ * extensions (up to the length of a line for every chunk) and the trailers of a chunked body earned the time of a request that delivered next to nothing (an upload that kept its place with one byte of
+ * content and thousands of bytes of extensions a second), and so did the bytes that the codec drops after a request that it could not decode.
  */
 public class HttpRequestReadTimeoutHandler extends ChannelInboundHandlerAdapter {
 
@@ -60,7 +67,8 @@ public class HttpRequestReadTimeoutHandler extends ChannelInboundHandlerAdapter 
     protected final long minRecheckNanos; // a check is not repeated faster than this, the part that it gives for free has to be paid by the bytes that arrive after it
 
     private ChannelHandlerContext ctx;
-    private boolean receiving; // the first byte of a request was read, the last content of it was not
+    private volatile boolean receiving; // the first byte of a request was read, the last content of it was not (REF284-M5: read by the thread that shuts the server down)
+    private boolean inBody; // REF284-R3Minor7: the head of the request was decoded: its content is counted, not the bytes of the connection
     private long bytes; // received since the first byte of the request
     private long checkedBytes; // the part of them that was already turned into time
     private long debtNanos; // the time that was given beyond what the bytes have earned
@@ -78,16 +86,45 @@ public class HttpRequestReadTimeoutHandler extends ChannelInboundHandlerAdapter 
     }
 
     /**
+     * REF284-M5: a request of the channel is being received (its first byte was read, its last content was not): the server that shuts down does not cut it. false when the handler is not in the pipeline
+     * (the time to receive a request is not limited), or the channel is a WebSocket.
+     */
+    public static boolean isReceiving(Channel channel) {
+        HttpRequestReadTimeoutHandler handler = channel.attr(HANDLER).get();
+        return handler != null && handler.receiving;
+    }
+
+    /**
      * the request of the channel was received completely (its last content was decoded), what comes next is the processing of it, not a slow client
      */
     public static void requestReceived(Channel channel) {
+        onTheEventLoop(channel, HttpRequestReadTimeoutHandler::stop);
+    }
+
+    /**
+     * REF284-R3Minor7: the head of a request of the channel was decoded: its body is measured by its content (see {@link #contentReceived}), the bytes of the connection are not counted until it ends
+     */
+    public static void headReceived(Channel channel) {
+        onTheEventLoop(channel, HttpRequestReadTimeoutHandler::bodyStarts);
+    }
+
+    /**
+     * REF284-R3Minor7: a part of the body of the request of the channel was decoded
+     *
+     * @param bytes the length of the content of that part
+     */
+    public static void contentReceived(Channel channel, int bytes) {
+        onTheEventLoop(channel, handler -> handler.content(bytes));
+    }
+
+    private static void onTheEventLoop(Channel channel, Consumer<HttpRequestReadTimeoutHandler> action) {
         HttpRequestReadTimeoutHandler handler = channel.attr(HANDLER).get();
         if (handler != null) {
             EventExecutor executor = handler.ctx.executor();
             if (executor.inEventLoop()) {
-                handler.stop();
+                action.accept(handler);
             } else {
-                executor.execute(handler::stop);
+                executor.execute(() -> action.accept(handler));
             }
         }
     }
@@ -116,8 +153,8 @@ public class HttpRequestReadTimeoutHandler extends ChannelInboundHandlerAdapter 
             if (ctx.pipeline().get(WebSocketServerProtocolHandler.class) != null) {
                 webSocket = true; // the bytes are not HTTP any more
                 stop();
-            } else {
-                bytesRead(buf.readableBytes()); // before the codec takes the bytes
+            } else if (!inBody) {
+                bytesRead(buf.readableBytes()); // before the codec takes the bytes: the head of a request is not decoded while it trickles in
             }
         }
         try {
@@ -131,12 +168,35 @@ public class HttpRequestReadTimeoutHandler extends ChannelInboundHandlerAdapter 
 
     private void bytesRead(int n) {
         if (!receiving) {
-            receiving = true;
-            bytes = 0;
-            checkedBytes = 0;
-            debtNanos = 0;
+            start();
         }
         bytes += n;
+    }
+
+    private void start() {
+        receiving = true;
+        bytes = 0;
+        checkedBytes = 0;
+        debtNanos = 0;
+    }
+
+    /**
+     * REF284-R3Minor7: the head of the request was decoded. A head that arrived in the read that ended the request before it starts the time of its request here
+     */
+    private void bodyStarts() {
+        if (!receiving) {
+            start();
+        }
+        inBody = true;
+    }
+
+    /**
+     * REF284-R3Minor7: content of the body of the request was decoded
+     */
+    private void content(int n) {
+        if (inBody) {
+            bytes += n;
+        }
     }
 
     /**
@@ -170,6 +230,7 @@ public class HttpRequestReadTimeoutHandler extends ChannelInboundHandlerAdapter 
 
     private void stop() {
         receiving = false;
+        inBody = false;
         if (timer != null) {
             timer.cancel(false);
             timer = null;
@@ -180,6 +241,12 @@ public class HttpRequestReadTimeoutHandler extends ChannelInboundHandlerAdapter 
     private static final class EndOfRequest extends ChannelInboundHandlerAdapter {
         @Override
         public void channelRead(ChannelHandlerContext ctx, Object msg) {
+            if (msg instanceof HttpRequest) {
+                headReceived(ctx.channel()); // REF284-R3Minor7
+            }
+            if (msg instanceof HttpContent content) {
+                contentReceived(ctx.channel(), content.content().readableBytes()); // REF284-R3Minor7: the content, without the chunk sizes, the chunk extensions and the trailers around it
+            }
             if (msg instanceof LastHttpContent) {
                 requestReceived(ctx.channel());
             }

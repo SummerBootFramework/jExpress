@@ -19,6 +19,7 @@ package org.summerboot.jexpress.boot.lifecycle.http;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
 import io.netty.channel.ChannelHandlerContext;
+import io.netty.handler.codec.http.HttpHeaderNames;
 import io.netty.handler.codec.http.HttpHeaders;
 import io.netty.handler.codec.http.HttpMethod;
 import io.netty.handler.codec.http.HttpResponseStatus;
@@ -32,9 +33,11 @@ import org.summerboot.jexpress.api.common.SessionContext;
 import org.summerboot.jexpress.api.mail.PostOffice;
 import org.summerboot.jexpress.integration.HealthMonitor;
 import org.summerboot.jexpress.integration.mail.config.SmtpClientConfig;
+import org.summerboot.jexpress.util.concurrent.BoundedVirtualThreadExecutor;
 
 import javax.naming.AuthenticationException;
 import javax.naming.NamingException;
+import javax.naming.ServiceUnavailableException;
 import java.io.IOException;
 import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpTimeoutException;
@@ -63,6 +66,9 @@ public class HttpExceptionHandler implements HttpExceptionListener {
         if (ex instanceof AuthenticationException) {
             Err e = new Err(BootErrorCode.AUTH_LOGIN_FAILED, null, "Authentication failed", null, "Authentication failed: " + httpMethod + " " + httpRequestPath);
             context.error(e).status(HttpResponseStatus.UNAUTHORIZED);
+        } else if (ex instanceof ServiceUnavailableException) { // REF284-NM1: ldap.maxConcurrent connections are open (or the directory server is busy): the login is turned away, not failed
+            Err e = new Err(BootErrorCode.ACCESS_ERROR_LDAP, null, "LDAP is busy, try again later", ex, "LDAP is busy: " + ex.getMessage());
+            context.error(e).status(HttpResponseStatus.SERVICE_UNAVAILABLE).level(Level.WARN).responseHeader(HttpHeaderNames.RETRY_AFTER.toString(), 1);
         } else {
             Throwable cause = ExceptionUtils.getRootCause(ex);
             if (cause == null) {
@@ -163,7 +169,7 @@ public class HttpExceptionHandler implements HttpExceptionListener {
         Err e = new Err(appErrorCode, null, null, ex, errorMessage);
         context.status(httpResponseStatus).level(Level.FATAL).error(e);
         // 2. send sendAlertAsync
-        if (po != null) {
+        if (po != null && !BoundedVirtualThreadExecutor.isCurrentTaskTimedOut()) { // REF284-NM1: the interrupt of the limit of the time of a task, not a failure: no alert for every request that ran over the limit
             // build email content
             String briefContent = "caller=" + context.callerId() + ", request#" + context.txId() + ": " + content;
             po.sendAlertAsync(emailTo, errorMessage, briefContent, ex, true);

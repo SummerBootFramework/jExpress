@@ -54,12 +54,9 @@ public abstract class IdleEventMonitor {
     private static final Map<IdleEventMonitor, State> stateMap = new ConcurrentHashMap<>();
     private static final Map<IdleEventMonitor, Thread> threadMap = new ConcurrentHashMap<>();
 
-    // Register a JVM shutdown hook to gracefully stop all active monitors on exit
+    // REF284-R3M1: the ANNOUNCE phase of the shutdown of the process stops all the monitors: no idle event while the process shuts down (it was a hook of its own)
     static {
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            log.info("JVM shutting down, stopping all IdleEventMonitors...");
-            stopAll();
-        }, "idle-monitor-shutdown"));
+        ShutdownCoordinator.JVM.register(ShutdownCoordinator.Phase.ANNOUNCE, "IdleEventMonitor.stopAll", timeLeftMillis -> stopAll());
     }
 
     // 1. Dedicated monotonic timer for idle countdown (updated by both onCall and internal resets)

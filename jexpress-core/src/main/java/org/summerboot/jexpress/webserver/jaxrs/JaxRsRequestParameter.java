@@ -242,26 +242,28 @@ class JaxRsRequestParameter {
                 return parse(v, defaultValue, context);
             case CookieParam:
                 String value = request.getHttpHeaders().get(HttpHeaderNames.COOKIE);
-                if (value == null) {
-                    return null;
-                }
-                Set<Cookie> cookies = ServerCookieDecoder.STRICT.decode(value);
-                for (Cookie cookie : cookies) {
-                    if (cookie.name().equals(key)) {
-                        if (cookieParamObj) {
-                            return cookie;
-                        } else {
-                            v = cookie.value();
-                            if (StringUtils.isBlank(v)) {
-                                if (defaultValue != null) {
-                                    v = defaultValue;
+                if (value != null) {
+                    Set<Cookie> cookies = ServerCookieDecoder.STRICT.decode(value);
+                    for (Cookie cookie : cookies) {
+                        if (cookie.name().equals(key)) {
+                            if (cookieParamObj) {
+                                return cookie;
+                            } else {
+                                v = cookie.value();
+                                if (StringUtils.isBlank(v)) {
+                                    if (defaultValue != null) {
+                                        v = defaultValue;
+                                    }
                                 }
+                                //return v;
+                                return parse(v, defaultValue, context);
                             }
-                            //return v;
-                            return parse(v, defaultValue, context);
                         }
                     }
                 }
+                // REF284-Minor1: the cookie is not in the request (no Cookie header, or the cookies of the header are other ones): the default value, or the 400 of a required parameter, as for the other parameters.
+                // After the loop it fell through to Body_JSON, and the request body became the value of the cookie
+                return parse(null, defaultValue, context);
             case Body_JSON:
                 Object postDataObj;
                 try {

@@ -45,10 +45,6 @@ class MasterPassword extends BootConfig {
         masterPassword = EncryptionUtil.base64Decode(base64EncodedAdminPwd);
     }
 
-    @Override
-    public void shutdown() {
-    }
-
     @ConfigHeader(title = "To protect configuration via Base64 encoded Master Password in a file:",
             desc = """ 
                     

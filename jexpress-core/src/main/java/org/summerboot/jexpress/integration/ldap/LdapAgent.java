@@ -24,6 +24,7 @@ import org.summerboot.jexpress.boot.lifecycle.auth.AuthenticatorListener;
 import org.summerboot.jexpress.security.SecurityUtil;
 import org.summerboot.jexpress.security.auth.BootAuthenticator;
 import org.summerboot.jexpress.security.auth.config.AuthConfig;
+import org.summerboot.jexpress.util.concurrent.ConcurrencyLimiter;
 
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
@@ -32,6 +33,7 @@ import javax.naming.Context;
 import javax.naming.NameAlreadyBoundException;
 import javax.naming.NamingEnumeration;
 import javax.naming.NamingException;
+import javax.naming.ServiceUnavailableException;
 import javax.naming.directory.Attribute;
 import javax.naming.directory.Attributes;
 import javax.naming.directory.BasicAttribute;
@@ -58,6 +60,7 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 
 /**
@@ -92,6 +95,27 @@ public class LdapAgent implements Closeable {
 
     protected static final DeferredLog log = DeferredLog.of(LdapAgent.class); // REF283-17: used while the configs are loading
 
+    // REF284-NM1: the properties of the JNDI LDAP provider (milliseconds)
+    static final String JNDI_CONNECT_TIMEOUT = "com.sun.jndi.ldap.connect.timeout";
+    static final String JNDI_READ_TIMEOUT = "com.sun.jndi.ldap.read.timeout";
+
+    /**
+     * REF284-NM1: the most entries that the lookup of the user of a login asks the directory server for. A login name matches one entry; the first of them is the user. A directory that has more of them is
+     * not right, the login fails (SizeLimitExceededException) instead of reading them all into memory
+     */
+    static final int LOGIN_MATCH_LIMIT = 10;
+
+    // REF284-NM1: the open connections of all the agents (ldap.maxConcurrent). Every connection of the JNDI provider has a thread of its own (a platform thread, not a virtual one) that reads from its socket: a
+    // directory server that does not answer would keep one of them for every login that waits for it
+    private static final ConcurrencyLimiter CONNECTIONS = new ConcurrencyLimiter("LdapAgent", AuthConfig.DEFAULT_LDAP_MAX_CONCURRENT);
+
+    /**
+     * @return the connections that are open (the tests: they are all given back)
+     */
+    static int openConnections() {
+        return CONNECTIONS.getInUse();
+    }
+
     public static String replaceO(String dn, String newO) {
         return dn.replaceFirst("(o=)([^,]*)", "$1" + Matcher.quoteReplacement(escapeDN(newO)));// REF283-18.1
     }
@@ -113,6 +137,14 @@ public class LdapAgent implements Closeable {
     }
 
     public static Properties buildCfg(String host, int port, boolean isSSLEnabled, String ldapSSLConnectionFactoryClassName, String sslProtocol, String bindingUserDN, String bindingPassword) {
+        return buildCfg(host, port, isSSLEnabled, ldapSSLConnectionFactoryClassName, sslProtocol, bindingUserDN, bindingPassword, AuthConfig.DEFAULT_LDAP_CONNECT_TIMEOUT_SECONDS, AuthConfig.DEFAULT_LDAP_READ_TIMEOUT_SECONDS);
+    }
+
+    /**
+     * @param connectTimeoutSeconds REF284-NM1: {@code com.sun.jndi.ldap.connect.timeout}: the time that the TCP connection and the answer to the bind of the connection may take, 0 = no limit
+     * @param readTimeoutSeconds    REF284-NM1: {@code com.sun.jndi.ldap.read.timeout}: the time that the answer to a request may take once the connection is made, 0 = no limit. It is also the time limit of a search
+     */
+    public static Properties buildCfg(String host, int port, boolean isSSLEnabled, String ldapSSLConnectionFactoryClassName, String sslProtocol, String bindingUserDN, String bindingPassword, int connectTimeoutSeconds, int readTimeoutSeconds) {
         Properties tempCfg = new Properties();
         tempCfg.put(Context.INITIAL_CONTEXT_FACTORY, "com.sun.jndi.ldap.LdapCtxFactory");
         String providerUrl = isSSLEnabled
@@ -138,8 +170,12 @@ public class LdapAgent implements Closeable {
         } else {
             log.warn("SECURITY WARNING: LDAP ssl.protocol is blank, {}:{} is accessed with clear-text simple bind: the binding and user passwords are sent unencrypted", host, port); // REF283-16.4
         }
-//        tempCfg.put("com.sun.jndi.ldap.read.timeout", "20000");
-//        tempCfg.put("com.sun.jndi.ldap.connect.timeout", "15000");
+        if (connectTimeoutSeconds > 0) { // REF284-NM1: without them a directory server that does not answer blocks the caller for ever
+            tempCfg.put(JNDI_CONNECT_TIMEOUT, String.valueOf(TimeUnit.SECONDS.toMillis(connectTimeoutSeconds)));
+        }
+        if (readTimeoutSeconds > 0) {
+            tempCfg.put(JNDI_READ_TIMEOUT, String.valueOf(TimeUnit.SECONDS.toMillis(readTimeoutSeconds)));
+        }
         return tempCfg;
     }
 
@@ -153,6 +189,7 @@ public class LdapAgent implements Closeable {
     protected final String algorithmPasswordDigest; // the scheme of the userPassword that this agent writes, see generatePasswordHash
     protected LdapContext m_ctx = null;//not thread safe
     protected String uidKey;
+    private boolean connectionPermit; // REF284-NM1: this agent holds one of the permits of CONNECTIONS
 
     public LdapContext getLdapContext() {
         return m_ctx;
@@ -203,23 +240,49 @@ public class LdapAgent implements Closeable {
 
     @Override
     public void close() {
-        if (m_ctx != null) {
-            log.debug("processing...");
-            try {
-                m_ctx.close();
-            } catch (NamingException ex) {
-                log.error("failed to close LDAP ctx", ex);
-            } finally {
-                m_ctx = null;
+        try {
+            if (m_ctx != null) {
+                log.debug("processing...");
+                try {
+                    m_ctx.close();
+                } catch (NamingException ex) {
+                    log.error("failed to close LDAP ctx", ex);
+                } finally {
+                    m_ctx = null;
+                }
+                log.debug("success");
             }
-            log.debug("success");
+        } finally {
+            releaseConnection();
         }
     }
 
+    private void releaseConnection() {
+        if (connectionPermit) {
+            connectionPermit = false;
+            CONNECTIONS.release();
+        }
+    }
+
+    /**
+     * @throws ServiceUnavailableException REF284-NM1: ldap.maxConcurrent connections are open
+     */
     protected void connect() throws NamingException {
         close();
         log.debug(baseDN + ", isAD=" + isAD);
-        m_ctx = new InitialLdapContext(cfg, null);
+        // REF284-NM1: the limit of the open connections, a connection above it fails at once. The limit of the configuration is read here: a reload applies to the next connection
+        int max = AuthConfig.cfg.getLdapMaxConcurrent();
+        CONNECTIONS.setLimit(max < 1 ? Integer.MAX_VALUE : max);
+        if (!CONNECTIONS.tryAcquire()) {
+            throw new ServiceUnavailableException("LDAP is busy: " + CONNECTIONS.getLimit() + " connections are open (ldap.maxConcurrent), try again later");
+        }
+        connectionPermit = true;
+        try {
+            m_ctx = new InitialLdapContext(cfg, null);
+        } catch (NamingException | RuntimeException ex) {
+            releaseConnection(); // the connection was not made: the permit goes back
+            throw ex;
+        }
         log.debug("success");
         // Start TLS
 //        StartTlsResponse tls = (StartTlsResponse) m_ctx.extendedOperation(new StartTlsRequest());
@@ -252,13 +315,20 @@ public class LdapAgent implements Closeable {
     }
 
     public List<Attributes> queryPerson(String key, String value) throws NamingException {
+        return queryPerson(key, value, 0);
+    }
+
+    /**
+     * @param countLimit REF284-NM1: the most entries that the directory server is asked for, 0 = no limit. More entries than that is a SizeLimitExceededException
+     */
+    public List<Attributes> queryPerson(String key, String value, long countLimit) throws NamingException {
         //String sFilter = "(&(objectClass=inetOrgPerson)&(" + key + "=" + value + "))";
         //String sFilter = "(&(objectClass=organizationalPerson)&(" + key + "=" + value + "))";
         key = escapeQuery(key);// CWE-90 False Positive prove
         value = escapeQuery(value);// CWE-90 False Positive prove
         String objectClass = isAD ? "organizationalPerson" : "inetOrgPerson";
         String sFilter = "(&(objectClass=" + objectClass + ")&(" + key + "=" + value + "))";
-        return query(sFilter);
+        return query(sFilter, countLimit);
     }
 
     public List<Attributes> getUserRoleGroups(String userDN) throws NamingException {
@@ -279,6 +349,14 @@ public class LdapAgent implements Closeable {
      *               veracode.suppress CWE-90 Justification: Filter is pre-escaped before method call.
      */
     public List<Attributes> query(final String filter) throws NamingException {
+        return query(filter, 0);
+    }
+
+    /**
+     * @param filter     LDAP filter string, already properly escaped or constructed safely.
+     * @param countLimit REF284-NM1: the most entries that the directory server is asked for, 0 = no limit. More entries than that is a SizeLimitExceededException
+     */
+    public List<Attributes> query(final String filter, final long countLimit) throws NamingException {
         if (log.isDebugEnabled()) {
             String logTxt = SecurityUtil.sanitizeCRLF("base=" + baseDN + "\n\t filter=" + filter);
             log.debug(logTxt);
@@ -286,6 +364,8 @@ public class LdapAgent implements Closeable {
         List<Attributes> ret = new ArrayList<>();
         SearchControls ctrls = new SearchControls();
         ctrls.setSearchScope(SearchControls.SUBTREE_SCOPE);
+        ctrls.setTimeLimit(searchTimeLimitMillis()); // REF284-NM1: the directory server stops a search that takes longer than this
+        ctrls.setCountLimit(countLimit);
         NamingEnumeration<SearchResult> results = m_ctx.search(baseDN, filter, ctrls);// CWE-90 False Positive - Util Feature: use with escapeQuery()
         while (results.hasMore()) {
             SearchResult sr = results.next();
@@ -296,6 +376,21 @@ public class LdapAgent implements Closeable {
             attr.put(DN, dn);
         }
         return ret;
+    }
+
+    /**
+     * REF284-NM1: the time that a search may take, asked of the directory server: the read timeout of the connection ({@code com.sun.jndi.ldap.read.timeout}, the JNDI provider sends whole seconds), 0 = none
+     */
+    protected int searchTimeLimitMillis() {
+        Object timeout = cfg == null ? null : cfg.get(JNDI_READ_TIMEOUT);
+        if (timeout == null) {
+            return 0;
+        }
+        try {
+            return Math.max(0, Integer.parseInt(timeout.toString().trim()));
+        } catch (NumberFormatException ex) {
+            return 0;
+        }
     }
 
     public String getAttr(Attributes attrs, String id) throws NamingException {
@@ -518,7 +613,7 @@ public class LdapAgent implements Closeable {
             }
             return null;
         }
-        List<Attributes> userAttrs = queryPerson(uidKey, username);//key =[uid, mail, email, employeeNumber, etc.]
+        List<Attributes> userAttrs = queryPerson(uidKey, username, LOGIN_MATCH_LIMIT);//key =[uid, mail, email, employeeNumber, etc.]
         int size = userAttrs.size();
         String[] ret = new String[size];
         for (int i = 0; i < size; i++) {

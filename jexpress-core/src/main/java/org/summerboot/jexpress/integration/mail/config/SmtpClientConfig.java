@@ -65,10 +65,6 @@ public class SmtpClientConfig extends BootConfig {
     protected SmtpClientConfig() {
     }
 
-    @Override
-    public void shutdown() {
-    }
-
     @JsonIgnore
     protected volatile Session mailSession;
 

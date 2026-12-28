@@ -14,7 +14,7 @@
  * limitations under the License.
  *
  */
-package org.summerboot.jexpress.infra.grpc.server.interceptor;
+package org.summerboot.jexpress.infra.grpc.client;
 
 import io.grpc.CallCredentials;
 import io.grpc.Metadata;

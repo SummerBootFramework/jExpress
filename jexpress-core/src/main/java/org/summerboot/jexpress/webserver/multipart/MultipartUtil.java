@@ -32,6 +32,8 @@ public class MultipartUtil {
      *
      * @param request
      * @return True if the request is a Multipart request
+     * @throws HttpPostRequestDecoder.ErrorDataDecoderException REF284-M7: the request is declared multipart, and its Content-Type can not be understood: the boundary has no value, or a parameter is empty
+     *                                                          ({@code multipart/form-data; ;}). The request can not be decoded, answer it with 400
      */
     public static boolean isMultipart(HttpRequest request) {
         String mimeType = request.headers().get(HttpHeaderNames.CONTENT_TYPE);
@@ -83,15 +85,17 @@ public class MultipartUtil {
                 return null;
             }
             String boundary = StringUtils.substringAfter(headerContentType[mrank], '=');
-            if (boundary == null) {
-                throw new HttpPostRequestDecoder.ErrorDataDecoderException("Needs a boundary value");
-            }
-            if (boundary.charAt(0) == '"') {
+            // REF284-M7: commons-lang3 returns "" for what is not there, Netty's own StringUtil returns null: "boundary=" (no value) went on to boundary.charAt(0), and "boundary=\"" to substring(1, 0):
+            // StringIndexOutOfBoundsException, from the first handler of the pipeline, for a request that needs no credentials. It is the error that Netty raises for a boundary without a value.
+            if (boundary.length() > 1 && boundary.charAt(0) == '"') {
                 String bound = boundary.trim();
                 int index = bound.length() - 1;
-                if (bound.charAt(index) == '"') {
+                if (index > 0 && bound.charAt(index) == '"') {
                     boundary = bound.substring(1, index);
                 }
+            }
+            if (boundary.isEmpty() || "\"".equals(boundary)) {
+                throw new HttpPostRequestDecoder.ErrorDataDecoderException("Needs a boundary value");
             }
             final String charsetHeader = HttpHeaderValues.CHARSET.toString();
             if (headerContentType[crank].regionMatches(true, 0, charsetHeader, 0, charsetHeader.length())) {
@@ -109,6 +113,9 @@ public class MultipartUtil {
      * Split the very first line (Content-Type value) in 3 Strings
      *
      * @return the array of 3 Strings
+     * @throws HttpPostRequestDecoder.ErrorDataDecoderException REF284-M7: a parameter is empty ({@code multipart/form-data; ;}). The method that this one was copied from (the HttpPostRequestDecoder of Netty,
+     *                                                          which has the same flaw: its own decoder throws it for such a request) took the end of that parameter for a position before its start:
+     *                                                          StringIndexOutOfBoundsException, from the first handler of the pipeline, for a request that needs no credentials, which nobody answered
      */
     protected static String[] splitHeaderContentType(String sb) {
         int aStart;
@@ -123,19 +130,26 @@ public class MultipartUtil {
             return new String[]{sb, "", ""};
         }
         bStart = HttpPostBodyUtil.findNonWhitespace(sb, aEnd + 1);
-        if (sb.charAt(aEnd - 1) == ' ') {
+        if (aEnd > 0 && sb.charAt(aEnd - 1) == ' ') {
             aEnd--;
         }
         bEnd = sb.indexOf(';', bStart);
         if (bEnd == -1) {
             bEnd = HttpPostBodyUtil.findEndOfString(sb);
-            return new String[]{sb.substring(aStart, aEnd), sb.substring(bStart, bEnd), ""};
+            return new String[]{part(sb, aStart, aEnd), part(sb, bStart, bEnd), ""};
         }
         cStart = HttpPostBodyUtil.findNonWhitespace(sb, bEnd + 1);
         if (sb.charAt(bEnd - 1) == ' ') {
             bEnd--;
         }
         cEnd = HttpPostBodyUtil.findEndOfString(sb);
-        return new String[]{sb.substring(aStart, aEnd), sb.substring(bStart, bEnd), sb.substring(cStart, cEnd)};
+        return new String[]{part(sb, aStart, aEnd), part(sb, bStart, bEnd), part(sb, cStart, cEnd)};
+    }
+
+    private static String part(String sb, int start, int end) {
+        if (start > end) {
+            throw new HttpPostRequestDecoder.ErrorDataDecoderException("Invalid Content-Type: a parameter is empty"); // not the value of the header: it is the client's
+        }
+        return sb.substring(start, end);
     }
 }

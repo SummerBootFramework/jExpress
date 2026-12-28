@@ -40,7 +40,7 @@ import java.net.InetSocketAddress;
 import java.security.GeneralSecurityException;
 import java.util.List;
 import java.util.Properties;
-import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.ExecutorService;
 
 /**
  * For testing gRPC with two-way TLS.
@@ -318,7 +318,7 @@ public abstract class GrpcTestHelper {
             return null;
         }
         // 1. config server
-        ThreadPoolExecutor tpe = BootConfig.buildThreadPoolExecutor("");
+        ExecutorService tpe = BootConfig.buildExecutor(""); // REF284-4
         /*ServerInterceptor serverInterceptor = new BootAuthenticator() {
             @Override
             protected Caller authenticate(String username, String password, Object metaData, AuthenticatorListener listener, SessionContext context) throws NamingException {

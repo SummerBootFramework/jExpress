@@ -77,7 +77,9 @@ public class BootHttpPingHandler extends SimpleChannelInboundHandler<HttpObject>
                     HttpResponseStatus status = HttpResponseStatus.OK;
                     String internalReason = null;// Do NOT expose internal information to external caller!
                     ServiceError se = null;
-                    if (NioConfig.cfg.isPingSyncPauseStatus() && HealthMonitor.isServicePaused()) {
+                    if (HealthMonitor.isShuttingDown()) { // REF284-M5: the server is draining, a load balancer takes the instance out (it is not a pause: the reason is not an error to report)
+                        status = HttpResponseStatus.SERVICE_UNAVAILABLE;
+                    } else if (NioConfig.cfg.isPingSyncPauseStatus() && HealthMonitor.isServicePaused()) {
                         status = HttpResponseStatus.SERVICE_UNAVAILABLE;
                         se = HealthMonitor.getStatusReasonPaused();
                     } else if (!HealthMonitor.isHealthCheckSuccess()) {
@@ -105,7 +107,7 @@ public class BootHttpPingHandler extends SimpleChannelInboundHandler<HttpObject>
                         DefaultHttpHeaders responseHeaders = new DefaultHttpHeaders();
                         responseHeaders.set(BootConstants.RESPONSE_HEADER_KEY_REF, BootConstants.APP_ID);
                         responseHeaders.set(BootConstants.RESPONSE_HEADER_KEY_TS, OffsetDateTime.now().format(TimeUtil.ISO_ZONED_DATE_TIME3));
-                        NioHttpUtil.sendText(ctx, HttpUtil.isKeepAlive((HttpRequest) req), responseHeaders, status, internalReason, null, null, true, null);
+                        NioHttpUtil.sendText(ctx, HttpUtil.isKeepAlive((HttpRequest) req) && !HealthMonitor.isShuttingDown(), responseHeaders, status, internalReason, null, null, true, null);
                         httpLifecycleListener.afterSendPingResponse(ctx, req.uri(), hit, status);
                     }
                 } finally {

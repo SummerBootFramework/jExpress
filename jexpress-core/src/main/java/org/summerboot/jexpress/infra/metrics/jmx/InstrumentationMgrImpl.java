@@ -18,6 +18,7 @@ package org.summerboot.jexpress.infra.metrics.jmx;
 
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
+import org.summerboot.jexpress.boot.lifecycle.app.ShutdownCoordinator;
 
 import javax.management.InstanceAlreadyExistsException;
 import javax.management.InstanceNotFoundException;
@@ -49,11 +50,8 @@ public class InstrumentationMgrImpl implements InstrumentationMgr {
         //ObjectName poolName = new ObjectName("com.zaxxer.hikari:type=Pool (foo)");
         //HikariPoolMXBean poolProxy = JMX.newMXBeanProxy(mBeanServer, poolName, HikariPoolMXBean.class);
         //int idleConnections = poolProxy.getIdleConnections();
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-                    System.out.println(Thread.currentThread().getName() + ": shutdown JMX");
-                    shutdown();
-                }, "ShutdownHook.JMX")
-        );
+        // REF284-R3M1: the RESOURCES phase of the shutdown of the process (it was a hook of its own)
+        ShutdownCoordinator.JVM.register(ShutdownCoordinator.Phase.RESOURCES, "JMX " + mbeanName, timeLeftMillis -> shutdown());
     }
 
     @Override

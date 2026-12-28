@@ -35,6 +35,7 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
 import java.security.GeneralSecurityException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -51,6 +52,13 @@ public class RedisConfig implements JExpressConfig {
 
     protected static final String PK = "primary";
 
+    /**
+     * REF284-C4: the time that a call waits for a connection of the pool of a node (key {@code redis.Pool.MaxWait.Millis}). The pool of Jedis waits for ever by default, 8 connections at most: when Redis answers
+     * slowly (every call takes the 2 seconds of the socket timeout) the calls that wait for a connection pile up, and the one-time tokens of WebSocket handshakes (they are verified before the caller has any
+     * credentials) hold the threads of the business executor. A negative value waits for ever (the old behavior), 0 does not wait.
+     */
+    public static final int DEFAULT_POOL_MAX_WAIT_MILLIS = 2000;
+
     protected static Logger log = LogManager.getLogger(RedisConfig.class);
     protected File cfgFile;
     protected volatile List<JedisPool> jedisPools;
@@ -58,8 +66,24 @@ public class RedisConfig implements JExpressConfig {
     protected volatile List<String> nodes;
     protected volatile int reconnectRetryIntervalMinutes;
     protected volatile int sendAlertIntervalMinutes;
+    protected volatile int poolMaxWaitMillis = DEFAULT_POOL_MAX_WAIT_MILLIS;
 
     public static final RedisConfig cfg = new RedisConfig();
+
+    /**
+     * REF284-C4: the configuration of the pool of a node: what Jedis gives, and the time that a call waits for a connection
+     *
+     * @param maxWaitMillis negative = for ever
+     */
+    protected static JedisPoolConfig poolConfig(int maxWaitMillis) {
+        JedisPoolConfig poolConfig = new JedisPoolConfig();
+        poolConfig.setMaxWait(Duration.ofMillis(maxWaitMillis));
+        return poolConfig;
+    }
+
+    public int getPoolMaxWaitMillis() {
+        return poolMaxWaitMillis;
+    }
 
     public RedisConfig() {
     }
@@ -111,6 +135,7 @@ public class RedisConfig implements JExpressConfig {
         ConfigUtil helper = new ConfigUtil(this.cfgFile.getAbsolutePath());
         reconnectRetryIntervalMinutes = helper.getAsInt(props, "redis.Reconnect.Retry.IntervalMinutes", 1);
         sendAlertIntervalMinutes = helper.getAsInt(props, "redis.SendAlert.IntervalMinutes", 10);
+        poolMaxWaitMillis = helper.getAsInt(props, "redis.Pool.MaxWait.Millis", DEFAULT_POOL_MAX_WAIT_MILLIS); // REF284-C4
 
         masterPool = null;
 
@@ -136,7 +161,7 @@ public class RedisConfig implements JExpressConfig {
                 }
                 String host = f2[1];
                 int port = Integer.parseInt(fields[2]);
-                JedisPool jp = new JedisPool(new JedisPoolConfig(),
+                JedisPool jp = new JedisPool(poolConfig(poolMaxWaitMillis), // REF284-C4
                         host,
                         port,
                         Protocol.DEFAULT_TIMEOUT,

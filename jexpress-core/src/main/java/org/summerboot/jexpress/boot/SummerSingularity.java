@@ -27,6 +27,7 @@ import org.apache.commons.cli.help.HelpFormatter;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.apache.logging.log4j.core.impl.Log4jContextFactory;
 import org.summerboot.jexpress.annotation.Controller;
 import org.summerboot.jexpress.annotation.GrpcService;
 import org.summerboot.jexpress.annotation.Service;
@@ -38,6 +39,7 @@ import org.summerboot.jexpress.api.common.BootErrorCode;
 import org.summerboot.jexpress.boot.config.ConfigUtil;
 import org.summerboot.jexpress.boot.config.DeferredLog;
 import org.summerboot.jexpress.boot.config.JExpressConfig;
+import org.summerboot.jexpress.boot.lifecycle.app.ShutdownCoordinator;
 import org.summerboot.jexpress.infra.grpc.server.config.GrpcServerConfig;
 import org.summerboot.jexpress.infra.netty.config.NioConfig;
 import org.summerboot.jexpress.integration.mail.config.SmtpClientConfig;
@@ -75,6 +77,21 @@ import java.util.stream.Collectors;
  * @author Changski Tie Zheng Zhang 张铁铮, 魏泽北, 杜旺财, 杜富贵
  */
 abstract public class SummerSingularity {
+
+    /**
+     * REF284-R3M1: the property of Log4j that turns its shutdown hook off
+     */
+    static final String LOG4J_SHUTDOWN_HOOK_ENABLED = "log4j2.shutdownHookEnabled";
+    private static final boolean LOG4J_SHUTDOWN_HOOK_SET_BY_USER = System.getProperty(LOG4J_SHUTDOWN_HOOK_ENABLED) != null || System.getProperty("log4j.shutdownHookEnabled") != null;
+
+    static {
+        // REF284-R3M1: Log4j is stopped by the LOGGING phase of the shutdown of the process, last. Its own hook ran at the same time as the others: the logs of the shutdown were lost. Set before Log4j is
+        // initialized (the first static field below loads boot.conf)
+        if (!LOG4J_SHUTDOWN_HOOK_SET_BY_USER) {
+            System.setProperty(LOG4J_SHUTDOWN_HOOK_ENABLED, "false");
+        }
+        ShutdownCoordinator.JVM.register(ShutdownCoordinator.Phase.LOGGING, "Log4j", timeLeftMillis -> LogManager.shutdown());
+    }
 
     public static final String HOST = jExpressInit();
 
@@ -363,6 +380,10 @@ abstract public class SummerSingularity {
         log = LogManager.getLogger(SummerApplication.class);// init log
         DeferredLog.enableAll();// REF283-17: logs what the classes used by the configs queued before the logging was initialized
         log.info("Logging initialized from {}", userSpecifiedConfigDir);
+        if (!LOG4J_SHUTDOWN_HOOK_SET_BY_USER && LogManager.getFactory() instanceof Log4jContextFactory factory && factory.isShutdownHookEnabled()) {
+            // REF284-R3M1: Log4j was initialized before this class, its hook runs at the same time as the shutdown of the process
+            log.warn("Log4j was initialized before jExpress, it stops when the JVM exits, not after the shutdown of the service: its last logs can be lost. Add -D" + LOG4J_SHUTDOWN_HOOK_ENABLED + "=false to the command line");
+        }
         Locale userSpecifiedResourceBundle = null;
         memo.append(BootConstants.BR).append("\t- ").append(I18n.info.launchingLog.format(userSpecifiedResourceBundle, System.getProperty(BootConstants.LOG4J2_KEY)));
     }
